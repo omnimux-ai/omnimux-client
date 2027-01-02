@@ -325,7 +325,7 @@ export function guardSubmit(request, opts = {}) {
     if (
       effectiveImage?.version === 'invalid'
       || modelAdmit.model.effectiveImageVersion === 'invalid'
-      || (effectiveImage && modelAdmit.model.effectiveImageVersion !== effectiveImage.version)
+      || modelAdmit.model.effectiveImageVersion !== effectiveImage?.version
     ) {
       return reject({
         code: GUARD_CODES.OPERATION_INCOMPATIBLE,
@@ -342,12 +342,15 @@ export function guardSubmit(request, opts = {}) {
     const inlineGroup = parseModelAndGroup(request?.model).group
     const fieldGroup = typeof request?.group === 'string' ? request.group.trim() : ''
     const hasAllowed = request?.allowedGroups !== undefined && request?.allowedGroups !== null
-    const allowedList = hasAllowed && Array.isArray(request.allowedGroups)
-      ? request.allowedGroups.map((g) => (typeof g === 'string' ? g.trim() : '')).filter(Boolean)
+    const allowedHasInvalidEntry = hasAllowed && (!Array.isArray(request.allowedGroups)
+      || request.allowedGroups.length === 0
+      || request.allowedGroups.some((g) => typeof g !== 'string' || !g.trim()))
+    const allowedList = hasAllowed && !allowedHasInvalidEntry
+      ? request.allowedGroups.map((g) => g.trim())
       : null
     if (
       (inlineGroup && fieldGroup && inlineGroup.toLowerCase() !== fieldGroup.toLowerCase())
-      || (hasAllowed && (!allowedList || allowedList.length === 0))
+      || allowedHasInvalidEntry
     ) {
       return reject({
         code: GUARD_CODES.OPERATION_INCOMPATIBLE,
@@ -369,9 +372,25 @@ export function guardSubmit(request, opts = {}) {
     /** @type {string[]} */
     let candidateGroups = []
     if (explicitGroup) {
+      if (explicitGroup.toLowerCase() === 'auto') {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
       candidateGroups = [explicitGroup]
     } else if (allowedList) {
       candidateGroups = allowedList.filter((g) => g.toLowerCase() !== 'auto')
+      if (candidateGroups.length === 0) {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
     } else {
       const explicitDefault = projectedEnabled.find((line) => line.default === true)
       if (explicitDefault) {

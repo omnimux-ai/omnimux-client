@@ -305,6 +305,25 @@ describe('workflow effective_image narrowing and reconciliation', () => {
     })
     assert.equal(switched?.params.aspectRatio, '1:1')
     assert.equal(switched?.params.resolution, '2K')
+
+    const textOnly = buildCanvasErrorLineSwitchPatch({
+      catalog,
+      targetGroupId: 'gpt-image-2.6-eco',
+      nodeData: {
+        materialType: 'image',
+        status: 'failed',
+        slotBindings: {
+          prompt: [{ edgeId: 'e-text', sourceNodeId: 't1', use: 'active' }],
+        },
+        params: {
+          model: 'gpt-image-2.6',
+          aspectRatio: 'auto',
+          resolution: '2K',
+          routing: { strategy: 'auto', allowedGroups: ['default'] },
+        },
+      },
+    })
+    assert.equal(textOnly?.params.aspectRatio, 'auto')
   })
 
   it('resolveExecutorSubmission narrows image catalog before inferring omitted operation', () => {

@@ -784,9 +784,10 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       const saved = params[field];
       const nextVal = imageEffectiveParams[field];
       if (typeof saved !== 'string' || !saved.trim() || !Array.isArray(options) || options.length === 0) continue;
+      const trimmedSaved = saved.trim();
       const caseInsensitive = Boolean((def as { caseInsensitive?: boolean } | undefined)?.caseInsensitive);
       const matched = options.find((opt) =>
-        caseInsensitive ? opt.value.toLowerCase() === saved.toLowerCase() : opt.value === saved);
+        caseInsensitive ? opt.value.toLowerCase() === trimmedSaved.toLowerCase() : opt.value === trimmedSaved);
       if (matched) {
         if (matched.value !== saved) patch[field] = matched.value;
       } else if (

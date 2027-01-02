@@ -100,15 +100,19 @@ export function buildCanvasErrorLineSwitchPatch(
     model: model.id,
     routing: baseRouting,
   };
-  const hasActiveSlotBinding = args.nodeData.slotBindings && typeof args.nodeData.slotBindings === 'object'
-    ? Object.values(args.nodeData.slotBindings).some((items) =>
-      Array.isArray(items) && items.some((occupant) => occupant && occupant.use !== 'inactive'))
+  const hasActiveImageSlotBinding = args.nodeData.slotBindings && typeof args.nodeData.slotBindings === 'object'
+    ? Object.entries(args.nodeData.slotBindings).some(([slotKey, items]) =>
+      slotKey !== 'prompt'
+      && !slotKey.toLowerCase().includes('text')
+      && Array.isArray(items)
+      && items.some((occupant) => occupant && occupant.use !== 'inactive'
+        && (occupant as { type?: string }).type !== 'text'))
     : false;
   const resolvedOperation = typeof currentParams.operation === 'string' && currentParams.operation.trim()
     ? currentParams.operation.trim()
     : args.nodeData.materialType === 'image'
       ? (args.nodeData.executionErrorDetail?.operation?.trim()
-        || (hasActiveSlotBinding ? 'image_to_image' : 'text_to_image'))
+        || (hasActiveImageSlotBinding ? 'image_to_image' : 'text_to_image'))
       : undefined;
   const contract = buildChannelContract(
     model.id,

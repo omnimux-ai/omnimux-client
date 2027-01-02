@@ -270,6 +270,29 @@ test('guardSubmit enforces per-group effective_image params while preserving def
   }, { index: emptyDefRuntime.index, snapshot: emptyDefSnap, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
   assert.equal(emptyDefReject.ok, false)
   assert.equal(emptyDefReject.details?.reason, 'effective_image_group_unavailable')
+
+  // allowedGroups: ['auto'] and malformed non-string entries must fail closed
+  const autoOnly = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'image_to_image',
+    allowedGroups: ['auto'],
+    prompt: 'edit',
+    aspectRatio: 'auto',
+    assets: [refAsset],
+  }, { index: runtime.index, snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(autoOnly.ok, false)
+  assert.equal(autoOnly.details?.reason, 'effective_image_group_unavailable')
+
+  const badAllowedElem = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'image_to_image',
+    allowedGroups: ['default', 123],
+    prompt: 'edit',
+    aspectRatio: 'auto',
+    assets: [refAsset],
+  }, { index: runtime.index, snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(badAllowedElem.ok, false)
+  assert.equal(badAllowedElem.details?.reason, 'effective_image_group_unavailable')
 })
 
 test('malformed effective_image groups and index/snapshot version drift fail closed', () => {
@@ -305,6 +328,18 @@ test('malformed effective_image groups and index/snapshot version drift fail clo
   }, { index: runtimeA.index, snapshot: snapB, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
   assert.equal(driftGuard.ok, false)
   assert.equal(driftGuard.details?.reason, 'effective_image_group_unavailable')
+
+  const droppedPayload = buildPayload()
+  delete droppedPayload.data[0].effective_image
+  const { snapshot: snapDropped } = normalizePricingPayload(droppedPayload)
+  const droppedGuard = guardSubmit({
+    model: 'gpt-image-2.6',
+    group: 'default',
+    operation: 'text_to_image',
+    prompt: 'landscape',
+  }, { index: runtimeA.index, snapshot: snapDropped, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(droppedGuard.ok, false)
+  assert.equal(droppedGuard.details?.reason, 'effective_image_group_unavailable')
 })
 
 test('effective_image derives semantic K-tier resolution from output.sizes but never synthesizes 1K from pixel lists', () => {
