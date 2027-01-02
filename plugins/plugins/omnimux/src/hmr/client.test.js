@@ -516,20 +516,26 @@ test('transient unavailable probe without disconnect retries reconcile to recove
   ])
 })
 
-test('persistent 404 without disconnect surfaces snapshot error after retry delay', async t => {
+test('persistent 404 or 503 without disconnect surfaces snapshot error after retry delay', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const f = multiPluginFixture(t, ['omnimux-assets'])
-  f.ctx.modules.prefetch = async () => { throw bundleLoadError('omnimux-assets', 'v2') }
-  f.setFetch(async () => ({ ok: false, status: 404 }))
-  f.mount()
-  f.rebuilt('omnimux-assets', 'v2')
-  await settle()
-  assert.deepEqual(f.errors, [])
+  for (const status of [404, 503]) {
+    const f = multiPluginFixture(t, ['omnimux-assets'])
+    f.ctx.modules.prefetch = async () => { throw bundleLoadError('omnimux-assets', 'v2') }
+    f.setFetch(async () => ({ ok: false, status }))
+    f.mount()
+    f.rebuilt('omnimux-assets', 'v2')
+    await settle()
+    assert.deepEqual(f.errors, [])
 
-  t.mock.timers.tick(1500)
-  await settle()
+    t.mock.timers.tick(1500)
+    await settle()
 
-  assert.ok(f.errors.some(error => String(error).includes('HMR snapshot HTTP 404')))
+    assert.ok(
+      f.errors.some(error => String(error).includes(`HMR snapshot HTTP ${status}`)),
+      `expected persistent HTTP ${status} retry to surface snapshot error`,
+    )
+    f.dispose()
+  }
 })
 
 test('disconnect aborts a stalled availability probe that ignores signal and unblocks reconnect reloads', async t => {

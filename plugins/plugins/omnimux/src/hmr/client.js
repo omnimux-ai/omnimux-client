@@ -62,7 +62,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
     if (disposed || connectionLost || retryTimer !== null) return
     retryTimer = setTimeout(() => {
       retryTimer = null
-      if (!disposed && !connectionLost) void reconcile()
+      if (!disposed && !connectionLost) void reconcile({ reportUnavailable: true })
     }, SHUTDOWN_RETRY_DELAY_MS)
   }
 
@@ -151,7 +151,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
       ctx.logger.error(error)
     })
   }
-  async function reconcile() {
+  async function reconcile({ reportUnavailable = false } = {}) {
     clearRetryTimer()
     snapshotRequest?.abort()
     const request = new AbortController()
@@ -160,7 +160,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
     const timer = setTimeout(() => request.abort(), 5000)
     try {
       const response = await fetchSnapshot('/omnimux/hmr/revisions', { signal: request.signal })
-      if (response.status === 503) return
+      if (response.status === 503 && !reportUnavailable) return
       if (!response.ok) throw new Error(`HMR snapshot HTTP ${response.status}`)
       const snapshot = await response.json()
       if (disposed || connectionLost || snapshotRequest !== request) return
