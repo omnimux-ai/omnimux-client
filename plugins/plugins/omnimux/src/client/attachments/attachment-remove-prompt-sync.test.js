@@ -174,7 +174,7 @@ test('AttachmentTray remove button clears unmodified auto-populated template pro
     })
 
     // 1. Removing an unmodified Featured template chip clears both chip and auto-populated prompt
-    env.store.addAttachment('sess-ui5', payload)
+    await act(async () => { env.store.addAttachment('sess-ui5', payload) })
     await env.rerender()
     let removeBtns = env.dom.window.document.querySelectorAll('.omx-att-card__remove-btn')
     assert.equal(removeBtns.length, 1)
@@ -184,7 +184,7 @@ test('AttachmentTray remove button clears unmodified auto-populated template pro
     assert.equal(env.getDraft(), '')
 
     // 2. Removing after user edits the prompt clears chip while preserving the edited text verbatim
-    env.store.addAttachment('sess-ui5', payload)
+    await act(async () => { env.store.addAttachment('sess-ui5', payload) })
     await env.setDraft('我手动改写后的跑鞋视频要求')
     removeBtns = env.dom.window.document.querySelectorAll('.omx-att-card__remove-btn')
     assert.equal(removeBtns.length, 1)
@@ -194,7 +194,7 @@ test('AttachmentTray remove button clears unmodified auto-populated template pro
     assert.equal(env.getDraft(), '我手动改写后的跑鞋视频要求')
 
     // 3. Removing when user appended custom text on another line removes only the template line
-    env.store.addAttachment('sess-ui5', payload)
+    await act(async () => { env.store.addAttachment('sess-ui5', payload) })
     await env.setDraft(`${prompt}\n补充：加上防水卖点`)
     removeBtns = env.dom.window.document.querySelectorAll('.omx-att-card__remove-btn')
     assert.equal(removeBtns.length, 1)
@@ -204,8 +204,10 @@ test('AttachmentTray remove button clears unmodified auto-populated template pro
     assert.equal(env.getDraft(), '补充：加上防水卖点')
 
     // 4. Two attachments sharing the same autoPrompt: removing the first keeps prompt, second clears it
-    env.store.addAttachment('sess-ui5', { ...payload, entityId: 'tpl-mic-a' })
-    env.store.addAttachment('sess-ui5', { ...payload, entityId: 'tpl-mic-b' })
+    await act(async () => {
+      env.store.addAttachment('sess-ui5', { ...payload, entityId: 'tpl-mic-a' })
+      env.store.addAttachment('sess-ui5', { ...payload, entityId: 'tpl-mic-b' })
+    })
     await env.setDraft(prompt)
     removeBtns = env.dom.window.document.querySelectorAll('.omx-att-card__remove-btn')
     assert.equal(removeBtns.length, 2)
@@ -227,7 +229,7 @@ test('AttachmentTray remove button clears unmodified auto-populated template pro
       title: '运动鞋',
       raw: { id: 'prod-plain', name: '运动鞋', price: '399' },
     })
-    env.store.addAttachment('sess-ui5', plainProduct)
+    await act(async () => { env.store.addAttachment('sess-ui5', plainProduct) })
     await env.setDraft('围绕运动鞋写三段脚本')
     removeBtns = env.dom.window.document.querySelectorAll('.omx-att-card__remove-btn')
     assert.equal(removeBtns.length, 1)

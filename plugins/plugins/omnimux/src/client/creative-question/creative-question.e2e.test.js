@@ -440,6 +440,7 @@ test('CreativeQuestionComposer wraps options/materials/custom in scrollable .omx
     const cqBodyCss = blockOf('.omx-cq-body')
     assert.match(cqBodyCss, /overflow-y:\s*auto/)
     assert.match(cqBodyCss, /min-height:\s*0/)
+    assert.match(cqBodyCss, /padding:\s*2px/)
 
     const cqHeadCss = blockOf('.omx-cq-head')
     assert.match(cqHeadCss, /flex:\s*none/)
@@ -447,10 +448,14 @@ test('CreativeQuestionComposer wraps options/materials/custom in scrollable .omx
     const cqFooterCss = blockOf('.omx-cq-footer')
     assert.match(cqFooterCss, /flex:\s*none/)
 
-    const approvalCardCss = blockOf('.omx-approval-card')
-    assert.match(approvalCardCss, /box-sizing:\s*border-box/)
-    assert.match(approvalCardCss, /min-width:\s*0/)
-    assert.match(approvalCardCss, /max-height:/)
+    const baseApprovalCardCss = blockOf('.omx-approval-card')
+    assert.doesNotMatch(baseApprovalCardCss, /\bmargin:/)
+    assert.doesNotMatch(baseApprovalCardCss, /\bmax-height:/)
+
+    const scopedApprovalCardCss = blockOf('.omx-approval-card[data-omnimux-composer-card="approval"]')
+    assert.match(scopedApprovalCardCss, /box-sizing:\s*border-box/)
+    assert.match(scopedApprovalCardCss, /min-width:\s*0/)
+    assert.match(scopedApprovalCardCss, /max-height:/)
   } finally {
     await act(async () => root.unmount())
     globalThis.window = prevWindow

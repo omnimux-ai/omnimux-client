@@ -8,7 +8,7 @@ import { UrlToVideoModal } from './UrlToVideoModal.jsx'
 import { RecreateViralAdsModal } from './RecreateViralAdsModal.jsx'
 import { BulkCreateAdsModal } from './BulkCreateAdsModal.jsx'
 import { CreativePresetsModal } from '@omnimux/client-shared/presets'
-import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
+import { ExploreTemplatesSection, attachCardToConversation, buildCardAttachmentPayload, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
 import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '@omnimux/client-shared/library-prompt'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
 import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '@omnimux/client-shared/split-compact-layout'
@@ -183,11 +183,17 @@ function BlankSessionGuide({
     if (!attStore || typeof attStore.getSnapshot !== 'function' || typeof attStore.subscribe !== 'function') {
       return undefined
     }
+    const targetPayload = buildCardAttachmentPayload(dockedItem)
     const targetId = String(
-      dockedItem.id || dockedItem.entityId || dockedItem.template?.id || dockedItem.trending?.id || '',
+      targetPayload?.entityId || dockedItem.id || dockedItem.entityId || dockedItem.template?.id || dockedItem.trending?.id || '',
     )
     if (!targetId) return undefined
-    const matchesTarget = (att) => Boolean(att && String(att.entityId || '') === targetId)
+    const matchesTarget = (att) => {
+      if (!att || String(att.entityId || '') !== targetId) return false
+      if (targetPayload?.sourcePlugin && att.sourcePlugin && targetPayload.sourcePlugin !== att.sourcePlugin) return false
+      if (targetPayload?.kind && att.kind && targetPayload.kind !== att.kind) return false
+      return true
+    }
     const check = () => {
       const primaryRows = attStore.getSnapshot(sessionId) || []
       const defaultRows = sessionId && sessionId !== 'default' ? (attStore.getSnapshot('default') || []) : []

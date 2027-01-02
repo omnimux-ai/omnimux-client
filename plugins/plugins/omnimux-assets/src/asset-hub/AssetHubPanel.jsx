@@ -14,6 +14,7 @@ import {
   mergeLibraryPrompt,
   promptForCard,
   removeLibraryPrompt,
+  resolveAttachmentAutoPrompt,
 } from '@omnimux/client-shared/library-prompt'
 import {
   publishActiveSkill,
@@ -502,7 +503,9 @@ export function AssetHubPanel(props) {
     )
     if (existingAttachment) {
       attachmentStore.removeAttachment(resolvedSessionId, existingAttachment.id)
-      if (prompt) {
+      const remaining = attachmentStore.getSnapshot(resolvedSessionId) || []
+      const stillShared = Boolean(prompt && remaining.some((att) => resolveAttachmentAutoPrompt(att) === prompt))
+      if (prompt && !stillShared) {
         const { handled } = dispatchPromptEvent('remove')
         if (!handled && draftContainsLibraryPrompt(composerDraft, prompt)) {
           showNotice(isEn ? 'Cannot remove template automatically; edit the composer directly' : '当前输入框暂无法自动撤回，请手动编辑')

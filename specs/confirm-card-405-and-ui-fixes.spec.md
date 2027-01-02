@@ -5,7 +5,7 @@
 桌面端真实界面验收与 B2 单图链路排查暴露出三项阻塞或影响核心交互体验的缺陷：
 
 1. **P0 — 确认卡片提交与取消接口返回 HTTP 405**：`creative-brief-http.js` 与 `interactive-confirm-http.js` 将 `kind: 'prefix'` 路由注册为带尾部斜杠的 `'/omnimux/creative-briefs/'` 与 `'/omnimux/approvals/'`。DSH `WebServer` 按 `pathname === prefix || pathname.startsWith(prefix + '/')` 匹配前缀，尾部斜杠导致双斜杠失配，使 `POST /omnimux/creative-briefs/:id/resolve` 与 `POST /omnimux/approvals/:id/resolve` 落入静态资源处理器并返回 `HTTP 405 (Allow: GET, HEAD)`。全仓 19 个文件 22 处 `kind: 'prefix'` 注册排查确认仅此两处存在尾部斜杠。
-2. **P1 — 创作提问确认卡在 390px 窄屏横向裁切且高度无上限**：`.omx-cq-card` 缺少 `box-sizing: border-box`、`min-width: 0`、宽度约束与内部滚动体，导致在 `390×844` 视口下右缘超出屏幕且整卡高达 1349.5px，顶部标题与前两个选项被推出可视区。同级审批卡片 `.omx-approval-card` 同步补齐容器尺寸与最大高度防护。
+2. **P1 — 创作提问确认卡在 390px 窄屏横向裁切且高度无上限**：`.omx-cq-card` 缺少 `box-sizing: border-box`、`min-width: 0`、宽度约束与内部滚动体，导致在 `390×844` 视口下右缘超出屏幕且整卡高达 1349.5px，顶部标题与前两个选项被推出可视区。同级审批卡片按 `.omx-approval-card[data-omnimux-composer-card="approval"]` 精确限定作用域并补齐容器尺寸与最大高度防护，避免影响 `omnimux-bots` 复用的同名 `.omx-approval-card` 样式。
 3. **P1 — 精选模板附件移除后未同步撤回未修改的自动预填提示词**：从托盘点击移除按钮时仅调用 `store.removeAttachment`，未派发 `LIBRARY_STAGE_PROMPT_EVENT`（`mode: 'remove'`），导致未改动的自动预填文本残留；同时 `SessionGuide` 的 `dockedItem` 未随外部移除释放，再次点击同卡片会被误判为反悔收起。
 
 ## 假设
@@ -47,7 +47,7 @@
 
 ### 缺陷 3：CreativeQuestionComposer 与审批卡片缺少窄屏约束与内部滚动体
 
-- 输入范围：渲染包含 3 个带预览图选项、素材区与自定义补充框的 `CreativeQuestionComposer`，核验 `.omx-cq-head`、`.omx-cq-body`、`.omx-cq-footer` DOM 层级，并校验 `styles.js` 中 `.omx-cq-card`、`.omx-cq-body`、`.omx-cq-head`、`.omx-cq-footer` 与兄弟 `.omx-approval-card` 的 `box-sizing`、`min-width: 0`、`max-width`、`max-height`、`overflow-y: auto` 与 `flex: none` 规则。
+- 输入范围：渲染包含 3 个带预览图选项、素材区与自定义补充框的 `CreativeQuestionComposer`，核验 `.omx-cq-head`、`.omx-cq-body`、`.omx-cq-footer` DOM 层级，并校验 `styles.js` 中 `.omx-cq-card`、`.omx-cq-body`、`.omx-cq-head`、`.omx-cq-footer` 与作用域限定的 `.omx-approval-card[data-omnimux-composer-card="approval"]` 的 `box-sizing`、`min-width: 0`、`max-width`、`max-height`、`overflow-y: auto`、`padding: 2px` 与 `flex: none` 规则，同时断言裸 `.omx-approval-card` 不含 `margin:` 与 `max-height:`。
 - 性质：确认卡片在窄屏下不得撑破容器宽边界，选项区可在受限最大高度内独立滚动且头尾保持固定可见。
 - 属性用例：`plugins/plugins/omnimux/src/client/creative-question/creative-question.e2e.test.js`
 - 撤回后失败：将 `CreativeQuestionComposer.jsx` 与 `styles.js` 回退至 `origin/main` 后运行 `node --test plugins/plugins/omnimux/src/client/creative-question/creative-question.e2e.test.js`，新增用例失败（`AssertionError [ERR_ASSERTION]` 缺少 `.omx-cq-body` 包装，`pass 2, fail 1`）。

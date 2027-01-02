@@ -523,7 +523,7 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
 
   const handleRemoveOmnimux = useCallback(
     (attachmentId: string) => {
-      const removed = omnimuxAttachments.find((att) => att.id === attachmentId);
+      const removed = (store.getSnapshot(currentSessionId) || []).find((att) => att.id === attachmentId);
       store.removeAttachment(currentSessionId, attachmentId);
       const autoPrompt = resolveAttachmentAutoPrompt(removed);
       if (!autoPrompt || typeof window === 'undefined' || typeof window.CustomEvent !== 'function') {
@@ -539,7 +539,7 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
         cancelable: true,
       }));
     },
-    [store, currentSessionId, omnimuxAttachments],
+    [store, currentSessionId],
   );
 
   const handleOpenOmnimux = useCallback((attachment: ConversationAttachment) => {

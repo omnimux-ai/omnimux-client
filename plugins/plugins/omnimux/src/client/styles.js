@@ -3253,14 +3253,6 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
 
 /* Interactive cost/risk confirmation card */
 .omx-approval-card {
-  box-sizing: border-box;
-  width: 100%;
-  max-width: min(var(--dsh-composer-card-max-width, 760px), 100%);
-  min-width: 0;
-  margin: 0 auto 8px;
-  max-height: min(72dvh, calc(100dvh - 136px));
-  overflow-y: auto;
-  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -3269,6 +3261,16 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
   border: 1px solid var(--dsw-alias-state-warn-primary);
   background: var(--dsw-alias-card-fill, var(--dsw-alias-bg-layer-1));
   color: var(--dsw-alias-label-primary);
+}
+.omx-approval-card[data-omnimux-composer-card="approval"] {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: min(var(--dsh-composer-card-max-width, 760px), 100%);
+  min-width: 0;
+  margin: 0 auto 8px;
+  max-height: min(72dvh, calc(100dvh - 136px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .omx-approval-card--danger {
   border-color: var(--dsw-alias-state-error-primary);
@@ -3383,7 +3385,7 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
   gap: 8px;
 }
 @media (max-width: 640px) {
-  .omx-approval-card {
+  .omx-approval-card[data-omnimux-composer-card="approval"] {
     padding: 12px;
     gap: 10px;
   }
@@ -3418,6 +3420,7 @@ body[data-ds-dark-theme] .omx-agent-brand-image.is-light { display: none; }
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
+  padding: 2px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
