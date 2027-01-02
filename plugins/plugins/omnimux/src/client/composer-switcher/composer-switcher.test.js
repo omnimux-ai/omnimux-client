@@ -522,3 +522,117 @@ test('hook-bearing useDocumentPortal toggles safely, AuthChip honors available=f
   assert.match(dom.window.document.querySelector('[data-omx-cs-auth-error="true"]').textContent, /login-blocked/)
   store.dispose()
 })
+
+test('ComposerSwitcherPopover and ComposerAuthChip open below on top-seated 1440x900 home and above at bottom', async (t) => {
+  const { mod, cleanup: cleanupBundle } = await loadBundledComponents()
+  t.after(cleanupBundle)
+  const { dom, cleanup: cleanupDom } = setupDom()
+  let root = null
+  t.after(() => {
+    try {
+      if (root) act(() => root.unmount())
+    } finally {
+      cleanupDom()
+    }
+  })
+
+  const store = createComposerSwitcherStore({
+    eventTarget: dom.window,
+    pollIntervalMs: 60_000,
+    fetchApi: async (url) => {
+      if (url.startsWith('/omnimux/agents?')) {
+        return {
+          updatingIds: [],
+          agents: [
+            {
+              id: 'antigravity',
+              name: 'Antigravity CLI',
+              installed: true,
+              version: 'agy 1.6.4',
+              auth: { state: 'signed-in' },
+              authMethods: { binaryName: 'agy', version: 'v1.6.4', activeMethod: 'google-account', methods: [{ id: 'google-account', detected: true }] },
+            },
+          ],
+        }
+      }
+      return { ok: true }
+    },
+  })
+  const dir = makeDirectory({
+    current: { provider: 'antigravity-cli', model: 'gemini-neon' },
+    groups: [{ id: 'antigravity-cli', name: 'Antigravity', models: [{ id: 'gemini-neon', name: 'Gemini Neon' }] }],
+    failures: [],
+    status: 'ready',
+    pending: null,
+    error: null,
+  })
+
+  dom.window.innerWidth = 1440
+  dom.window.innerHeight = 900
+
+  root = createRoot(dom.window.document.getElementById('app'))
+  await act(async () => {
+    root.render(
+      React.createElement(
+        'div',
+        { 'data-omnimux-starter-host': '' },
+        React.createElement(
+          'div',
+          { 'data-composer-seat': '' },
+          React.createElement(
+            'div',
+            { 'data-composer-card': '' },
+            React.createElement(mod.ComposerSwitcherTrigger, {
+              available: true,
+              sessionId: 's-top',
+              directory: dir.store,
+              load: () => {},
+              select: async () => ({ ok: true }),
+              refreshCatalog: async () => {},
+              isBlank: () => true,
+              t: tZh,
+              store,
+              popoverComponent: mod.ComposerSwitcherPopover,
+            }),
+            React.createElement(mod.ComposerAuthChip, {
+              available: true,
+              directory: dir.store,
+              refreshCatalog: async () => {},
+              t: tZh,
+              store,
+            }),
+          ),
+        ),
+      ),
+    )
+  })
+
+  const card = dom.window.document.querySelector('[data-composer-card]')
+  // availAbove = 230 (>= old 220 flip threshold), which previously flipped upward and clipped title
+  card.getBoundingClientRect = () => ({ top: 250, bottom: 360, left: 380, right: 1060, width: 680, height: 110 })
+  const authBtn = dom.window.document.querySelector('[data-omx-composer-auth-trigger="antigravity"]')
+  authBtn.getBoundingClientRect = () => ({ top: 320, bottom: 348, left: 820, right: 920, width: 100, height: 28 })
+
+  const switcherBtn = dom.window.document.querySelector('[data-omx-composer-switcher-trigger="true"]')
+  await act(async () => { switcherBtn.click() })
+  const switcherPop = dom.window.document.querySelector('[data-omx-composer-switcher-popover="true"]')
+  assert.equal(switcherPop.getAttribute('data-placement'), 'bottom')
+  assert.equal(switcherPop.style.top, '368px')
+  assert.equal(switcherPop.style.bottom, 'auto')
+
+  await act(async () => { authBtn.click() })
+  const authMenu = dom.window.document.querySelector('[data-omx-composer-auth-menu="antigravity"]')
+  assert.equal(authMenu.getAttribute('data-placement'), 'bottom')
+  assert.equal(authMenu.style.top, '368px')
+  assert.equal(authMenu.style.bottom, 'auto')
+
+  // Move card to bottom -> both flip upward
+  card.getBoundingClientRect = () => ({ top: 760, bottom: 880, left: 380, right: 1060, width: 680, height: 120 })
+  authBtn.getBoundingClientRect = () => ({ top: 840, bottom: 868, left: 820, right: 920, width: 100, height: 28 })
+  await act(async () => { dom.window.dispatchEvent(new dom.window.Event('resize')) })
+  assert.equal(switcherPop.getAttribute('data-placement'), 'top')
+  assert.equal(switcherPop.style.top, 'auto')
+  assert.equal(authMenu.getAttribute('data-placement'), 'top')
+  assert.equal(authMenu.style.top, 'auto')
+  store.dispose()
+})

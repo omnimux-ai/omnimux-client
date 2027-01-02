@@ -130,6 +130,16 @@ export const QUICK_PROMPTS_CSS = `
   from { opacity: 0; transform: translateY(4px) scale(0.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+.omx-qp-popover[data-placement="bottom"] {
+  top: var(--omnimux-qp-top, 12px);
+  bottom: auto;
+  max-height: min(560px, calc(100vh - var(--omnimux-qp-top, 12px) - 16px));
+  animation: omx-qp-pop-in-below 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes omx-qp-pop-in-below {
+  from { opacity: 0; transform: translateY(-4px) scale(0.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 
 .omx-qp-search-bar {
   display: flex;
@@ -480,7 +490,8 @@ export const QUICK_PROMPTS_CSS = `
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .omx-qp-popover {
+  .omx-qp-popover,
+  .omx-qp-popover[data-placement="bottom"] {
     animation: none;
   }
   .omx-qp-chip,

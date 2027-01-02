@@ -6,6 +6,7 @@ import React, {
   useState,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { resolveComposerCard, shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry';
 import {
   getBrandMonogram,
   isValidBrandId,
@@ -257,7 +258,7 @@ function ModelPickerPanel({
       };
   const panelRef = useRef(null);
   const [tab, setTab] = useState('video');
-  const [pos, setPos] = useState({ left: 0, top: 0, width: 480 });
+  const [pos, setPos] = useState({ left: 0, top: 0, width: 480, maxHeight: 480, placement: 'top' });
 
   useEffect(() => {
     if (!open) return;
@@ -277,18 +278,33 @@ function ModelPickerPanel({
       const panel = panelRef.current;
       if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return;
       const r = anchor.getBoundingClientRect();
+      const card = resolveComposerCard(anchor);
+      const cardRect = card?.getBoundingClientRect?.() ?? r;
       const width = Math.min(520, Math.max(400, Math.min(480, window.innerWidth - 16)));
       const height = panel ? panel.offsetHeight : 460;
       let left = r.left;
       if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
       if (left < 8) left = 8;
-      let top = r.top - height - 8;
-      if (top < 8) top = Math.min(r.bottom + 8, window.innerHeight - height - 8);
-      setPos({ left, top: Math.max(8, top), width });
+      const availAbove = Math.floor(cardRect.top - 16);
+      const availBelow = Math.floor(window.innerHeight - cardRect.bottom - 16);
+      if (shouldOpenComposerMenuBelow(card || anchor, window) || (availAbove < 160 && availBelow > availAbove)) {
+        const top = Math.max(8, Math.round(cardRect.bottom + 8));
+        const maxHeight = Math.min(480, Math.max(160, Math.floor(window.innerHeight - top - 12)));
+        setPos({ left, top, width, maxHeight, placement: 'bottom' });
+        return;
+      }
+      const maxHeight = Math.min(480, Math.max(160, availAbove));
+      const effectiveHeight = Math.min(height, maxHeight);
+      const top = Math.max(8, Math.round(cardRect.top - effectiveHeight - 8));
+      setPos({ left, top, width, maxHeight, placement: 'top' });
     };
     place();
     window.addEventListener('resize', place);
-    return () => window.removeEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
   }, [open, tab, anchorRef, modelsData]);
 
   useEffect(() => {
@@ -379,8 +395,9 @@ function ModelPickerPanel({
       role="dialog"
       aria-label={labels.title}
       aria-modal="true"
+      data-placement={pos.placement}
       tabIndex={-1}
-      style={{ left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px` }}
+      style={{ left: `${pos.left}px`, top: `${pos.top}px`, width: `${pos.width}px`, maxHeight: `${pos.maxHeight}px` }}
     >
       <div className="sh-model-picker-header">
         <div className="sh-model-picker-title">{labels.title}</div>

@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry'
 import { IconSparkleMedium } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Button } from 'dsh-ui-kit/button'
 import { clipMentionRef } from './clipMentionSource.ts'
@@ -45,7 +46,7 @@ export function ClipContextChip(props) {
     : Boolean(snapshot?.anchor === internalAnchor && (snapshot?.pinned === true || clip?.frozen === true))
 
   const [popoverOpen, setPopoverOpen] = useState(false)
-  const [popoverPos, setPopoverPos] = useState({ left: 12, top: 12, width: 300, maxHeight: 360 })
+  const [popoverPos, setPopoverPos] = useState({ left: 12, top: 12, width: 300, maxHeight: 360, placement: 'top' })
   const cardRef = useRef(null)
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
@@ -71,18 +72,23 @@ export function ClipContextChip(props) {
       const availableWidth = Math.max(200, window.innerWidth - margin * 2)
       const width = Math.min(300, availableWidth)
       const popHeight = popoverRef.current?.getBoundingClientRect().height || 168
+      const composerCard = cardEl.closest?.('[data-composer-card]')
+      const composerRect = composerCard?.getBoundingClientRect?.()
+      const forceBelow = Boolean(composerCard && shouldOpenComposerMenuBelow(composerCard, window))
+      const belowAnchor = forceBelow ? Math.max(rect.bottom, composerRect?.bottom ?? rect.bottom) : rect.bottom
       const spaceAbove = rect.top - gap - margin
-      const spaceBelow = window.innerHeight - rect.bottom - gap - margin
-      const useAbove = spaceAbove >= popHeight || spaceAbove >= spaceBelow
+      const spaceBelow = window.innerHeight - belowAnchor - gap - margin
+      const useAbove = !forceBelow && (spaceAbove >= popHeight || spaceAbove >= spaceBelow)
+      const placement = useAbove ? 'top' : 'bottom'
       const maxHeight = Math.max(120, useAbove ? spaceAbove : spaceBelow)
       const top = useAbove
         ? Math.max(margin, rect.top - gap - Math.min(popHeight, maxHeight))
-        : Math.max(margin, Math.min(window.innerHeight - margin - Math.min(popHeight, maxHeight), rect.bottom + gap))
+        : Math.max(margin, Math.min(window.innerHeight - margin - Math.min(popHeight, maxHeight), belowAnchor + gap))
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
       setPopoverPos((prev) => (
-        prev.left === left && prev.top === top && prev.width === width && prev.maxHeight === maxHeight
+        prev.left === left && prev.top === top && prev.width === width && prev.maxHeight === maxHeight && prev.placement === placement
           ? prev
-          : { left, top, width, maxHeight }
+          : { left, top, width, maxHeight, placement }
       ))
     }
     reposition()
@@ -168,6 +174,7 @@ export function ClipContextChip(props) {
       className="omx-clip-context-popover"
       role="dialog"
       aria-label={dialogLabel}
+      data-placement={popoverPos.placement}
       style={/* exempt-ui02: 动态视口锚定坐标 */ {
         position: 'fixed',
         left: `${popoverPos.left}px`,

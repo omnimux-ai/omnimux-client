@@ -1,5 +1,6 @@
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { resolveNativeFilesBridge } from '../attachments/native-files-bridge.js'
+import { resolveComposerCard, shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry'
 import { COMPOSER_OVERLAY_OPEN_EVENT, triggerNativeFileInput } from '../composer-commands-i18n.js'
 import { inferKindFromName, MAX_ATTACHMENTS } from './kind.js'
 
@@ -188,6 +189,7 @@ function ensurePopoverStyles(doc) {
 function positionPopover(popover, doc, win) {
   const anchor = doc.querySelector?.('[data-composer-card] button[aria-haspopup="listbox"]')
     || doc.querySelector?.('[data-composer-card]')
+  const card = resolveComposerCard(anchor, doc)
   const vWidth = win?.innerWidth || 1024
   const vHeight = win?.innerHeight || 768
   const rect = anchor?.getBoundingClientRect?.()
@@ -199,10 +201,12 @@ function positionPopover(popover, doc, win) {
   const width = 192
   const height = 88
   const left = Math.min(Math.max(8, Math.round(rect.left)), Math.max(8, vWidth - width - 8))
-  const placeAbove = rect.top > height + 16
-  const top = placeAbove
-    ? Math.max(8, Math.round(rect.top - height - 6))
-    : Math.min(Math.max(8, vHeight - height - 8), Math.round(rect.bottom + 6))
+  const cardRect = card?.getBoundingClientRect?.() ?? rect
+  const placeBelow = shouldOpenComposerMenuBelow(card || anchor, win, { minSpaceBelow: height + 16 })
+  const top = placeBelow
+    ? Math.min(Math.max(8, vHeight - height - 8), Math.round(Math.max(rect.bottom, cardRect.bottom) + 6))
+    : Math.max(8, Math.round(Math.min(rect.top, cardRect.top) - height - 6))
+  popover.setAttribute('data-placement', placeBelow ? 'bottom' : 'top')
   popover.style.left = `${left}px`
   popover.style.top = `${top}px`
 }

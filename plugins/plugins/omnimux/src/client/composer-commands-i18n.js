@@ -1,4 +1,5 @@
 import { createElement } from 'react'
+import { shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry'
 import { publishActiveSkill, readActiveSkill } from '@omnimux/client-shared/skill-event'
 import { draftHasSkillToken, removeSkillTokenFromDraft } from './composer-add/skill-token.ts'
 
@@ -443,7 +444,11 @@ export function ensurePlacementStyles(doc) {
       height: 100% !important;
       pointer-events: none !important;
     }
-    /* 仅底选弹窗菜单（如+号命令卡片）在特定条件下方展开 */
+    /* 当顶部输入框展开输入触发菜单（+、/、@）时抬高卡片自身层叠上下文，防止下方引导条压住菜单 */
+    [data-composer-card][data-menu-placement="bottom"]:has([data-trigger-menu], [class*="overlayAnchor"] > [role="listbox"], [class*="overlayAnchor"] > [class*="_card"]) {
+      z-index: 300 !important;
+    }
+    /* 顶部输入框下所有候选菜单（+ 命令、/ 斜杠联想、@ 提及）统一在输入框下方展开 */
     [data-menu-placement="bottom"] [class*="overlayAnchor"] > [class*="_card"],
     [data-menu-placement="bottom"] [class*="overlayAnchor"] > [role="listbox"],
     [data-composer-card] [class*="overlayAnchor"] > [class*="_card"][data-placement="bottom"],
@@ -453,8 +458,7 @@ export function ensurePlacementStyles(doc) {
       pointer-events: auto !important;
       z-index: 1000 !important;
     }
-    /* 默认（斜杠联想、输入框在底部）贴在输入框上方。
-       输入框在页面顶部且加号处于展开时，同一菜单改到输入框下方，避免被顶出可视区域。 */
+    /* 默认（输入框在底部）贴在输入框上方；输入框在顶部时统一改到输入框下方，避免被顶出可视区域或遮挡标题 */
     [data-composer-card] [data-trigger-menu],
     [data-composer-card] [class*="overlayAnchor"] > [class*="_menu"],
     [data-trigger-menu] {
@@ -463,8 +467,8 @@ export function ensurePlacementStyles(doc) {
       pointer-events: auto !important;
       z-index: 1000 !important;
     }
-    [data-composer-card]:has(button[aria-haspopup="listbox"][aria-expanded="true"])[data-menu-placement="bottom"] [data-trigger-menu],
-    [data-composer-card]:has(button[aria-haspopup="listbox"][aria-expanded="true"])[data-menu-placement="bottom"] [class*="overlayAnchor"] > [class*="_menu"],
+    [data-composer-card][data-menu-placement="bottom"] [data-trigger-menu],
+    [data-composer-card][data-menu-placement="bottom"] [class*="overlayAnchor"] > [class*="_menu"],
     [data-trigger-menu][data-placement="bottom"],
     [data-composer-card] [class*="overlayAnchor"] > [class*="_menu"][data-placement="bottom"] {
       position: absolute !important;
@@ -473,7 +477,27 @@ export function ensurePlacementStyles(doc) {
       top: calc(100% + 4px) !important;
       bottom: auto !important;
     }
-    /* 所有输入框菜单均赋予最高层级（z-index: 1000），彻底杜绝被页面内胶囊栏（120）或卡片遮挡 */
+    /* 上游 portaled Menu（如权限预设、Agent 预设）在输入框位于顶部时，仅对精准命中 [data-composer-card] 锚点的菜单切到下方 */
+    @position-try --omnimux-composer-menu-wide-below {
+      top: max(var(--dsh-menu-window-top, 12px), calc(anchor(bottom) + var(--omnimux-menu-below-offset, 8px)));
+      bottom: 12px;
+      left: 12px;
+      right: 12px;
+      align-self: start;
+      justify-self: safe var(--dsh-menu-wide-align, end);
+    }
+    @position-try --omnimux-composer-menu-above {
+      top: var(--dsh-menu-window-top, 12px);
+      bottom: max(12px, calc(anchor(top) + 4px));
+      align-self: end;
+    }
+    [data-menu-material][data-omnimux-composer-menu-below="true"] {
+      top: max(var(--dsh-menu-window-top, 12px), calc(anchor(bottom) + var(--omnimux-menu-below-offset, 8px))) !important;
+      bottom: 12px !important;
+      align-self: start !important;
+      position-try-fallbacks: --omnimux-composer-menu-wide-below, --omnimux-composer-menu-above !important;
+    }
+    /* 所有输入框菜单均赋予最高层级（z-index: 1000），避免被页面内胶囊栏或卡片遮挡 */
     [data-composer-card] [data-trigger-menu],
     [data-composer-card] [class*="overlayAnchor"] > [class*="_menu"],
     [data-composer-card] [class*="overlayAnchor"] > [class*="_card"],
@@ -541,37 +565,83 @@ export function isPlusMenuContext(card, menu) {
 }
 
 /**
- * Determine whether the plus menu should open below the input box.
- * Rule:
- * 1. Slash / skill suggestions stay above the input box.
- * 2. The plus menu opens below whenever the composer still has room below it
- *    (the default/hero composer at the top of a page), and only stays above
- *    once the composer is docked near the bottom with too little room below.
- * 3. If less than 160px is available below, fall back to above.
- *
- * The decision keys off the space BELOW the composer, not the viewport
- * midpoint: a vertically centred hero composer sits exactly on the midpoint,
- * so a half-screen split flipped it back above and made the menu always open
- * upward. Space below is the same signal whether the composer is top-docked
- * (hero) or bottom-docked (session).
+ * Determine whether composer trigger menus (+, /, @) should open below the input box.
+ * Delegates to the shared `@omnimux/client-shared/composer-geometry` rule so every
+ * composer menu flips in unison when the composer sits at the top of the viewport.
  * @param {HTMLElement|null} card - The [data-composer-card] element
- * @param {HTMLElement|null} menu - The candidate menu element
+ * @param {HTMLElement|null} _menu - Unused candidate menu element (kept for caller compatibility)
  * @param {Window} [windowObj]
- * @returns {boolean} True if the plus menu should be placed below the composer card
+ * @returns {boolean}
  */
-export function shouldPlaceMenuBelow(card, menu, windowObj = (typeof window !== 'undefined' ? window : null)) {
+export function shouldPlaceMenuBelow(card, _menu, windowObj = (typeof window !== 'undefined' ? window : null)) {
   if (!card || !windowObj) return false
-  if (!isPlusMenuContext(card, menu)) return false
+  return shouldOpenComposerMenuBelow(card, windowObj)
+}
 
-  const cardRect = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null
-  if (!cardRect) return false
+function readAnchorProp(el, propName) {
+  const fromStyle = el?.style?.getPropertyValue?.(propName)?.trim()
+  if (fromStyle) return fromStyle
+  const raw = el?.getAttribute?.('style') || ''
+  const pattern = propName === 'position-anchor'
+    ? /position-anchor\s*:\s*(--[\w-]+)/i
+    : /anchor-name\s*:\s*(--[\w-]+)/i
+  const match = pattern.exec(raw)
+  return match ? match[1] : ''
+}
 
-  const viewportHeight = windowObj.innerHeight || windowObj.document?.documentElement?.clientHeight || 800
-  const spaceBelow = viewportHeight - cardRect.bottom
+function clearPortaledMenuBelow(menu) {
+  menu.removeAttribute?.('data-omnimux-composer-menu-below')
+  menu.style?.removeProperty?.('--omnimux-menu-below-offset')
+}
 
-  // 以「输入框下方是否还有足够空间」为准：顶部/默认 hero 输入框下方空间充足 →
-  // 向下展开；输入框贴到页面底部、下方不足 160px → 保持向上展开。
-  return spaceBelow >= 160
+/**
+ * Flip upstream portaled `<Menu side="top" portal>` popups (such as permission presets
+ * and agent preset composer pickers) below the composer card when the composer sits at
+ * the top. Strictly matches `position-anchor` against descendant `anchor-name` values
+ * inside `[data-composer-card]` and ignores context menus and non-composer menus.
+ * @param {Document} [doc]
+ * @returns {number} Count of portaled menus placed below
+ */
+export function syncComposerPortaledMenus(doc = (typeof document !== 'undefined' ? document : null)) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return 0
+  const menus = Array.from(
+    doc.querySelectorAll('[data-menu-material][data-anchor-side="top"]:not([data-context-menu]), [data-menu-material][data-omnimux-composer-menu-below="true"]'),
+  )
+  if (menus.length === 0) return 0
+
+  const cards = Array.from(doc.querySelectorAll('[data-composer-card]'))
+  const anchors = []
+  for (const card of cards) {
+    const candidates = Array.from(card.querySelectorAll('[style*="anchor-name"]'))
+    for (const el of candidates) {
+      const name = readAnchorProp(el, 'anchor-name')
+      if (name) anchors.push({ name, el, card })
+    }
+  }
+  const win = doc.defaultView || (typeof window !== 'undefined' ? window : null)
+  let placedBelowCount = 0
+
+  for (const menu of menus) {
+    if (menu.hasAttribute?.('data-context-menu')) {
+      clearPortaledMenuBelow(menu)
+      continue
+    }
+    const anchorName = readAnchorProp(menu, 'position-anchor')
+    const hit = anchorName ? anchors.find((item) => item.name === anchorName) : null
+    if (!hit || !shouldOpenComposerMenuBelow(hit.card, win)) {
+      clearPortaledMenuBelow(menu)
+      continue
+    }
+    const cardRect = hit.card.getBoundingClientRect?.()
+    const anchorRect = hit.el.getBoundingClientRect?.()
+    const offset = cardRect && anchorRect && Number.isFinite(cardRect.bottom) && Number.isFinite(anchorRect.bottom)
+      ? Math.max(4, Math.round(cardRect.bottom - anchorRect.bottom) + 8)
+      : 8
+    menu.setAttribute('data-omnimux-composer-menu-below', 'true')
+    menu.style?.setProperty?.('--omnimux-menu-below-offset', `${offset}px`)
+    placedBelowCount += 1
+  }
+  return placedBelowCount
 }
 
 /**
@@ -664,11 +734,12 @@ export function syncAllComposerMenus(doc = (typeof document !== 'undefined' ? do
       placedBelowCount++
     }
   }
+  placedBelowCount += syncComposerPortaledMenus(doc)
 
   // 菜单还没挂出来时，按输入框当前位置预先标好方向，避免第一帧弹错边。
-  // 输入框挪到底部后必须清掉旧标记，否则加号会沿用顶部时的向下展开。
-  const card = doc.querySelector?.('[data-composer-card]')
-  if (card) {
+  // 输入框挪到底部后必须清掉旧标记，否则加号或斜杠联想会沿用顶部时的向下展开。
+  const cards = Array.from(doc.querySelectorAll?.('[data-composer-card]') || [])
+  for (const card of cards) {
     const anchor = card.querySelector?.('[class*="overlayAnchor"]')
     if (shouldPlaceMenuBelow(card, null, doc.defaultView)) {
       card.dataset.menuPlacement = 'bottom'
@@ -711,14 +782,38 @@ export function installMenuAutoSync(doc = (typeof document !== 'undefined' ? doc
     })
   }
 
+  const isMenuNode = (node) => {
+    if (!node || node.nodeType !== 1) return false
+    return Boolean(
+      node.matches?.('[data-menu-material][data-anchor-side="top"], [data-trigger-menu]')
+      || node.querySelector?.('[data-menu-material][data-anchor-side="top"], [data-trigger-menu]'),
+    )
+  }
+
   let observer = null
   if (ObserverClass) {
     observer = new ObserverClass((mutations) => {
+      let hasMenuAdded = false
+      let needsSync = false
       for (const m of mutations) {
-        if (m.addedNodes.length > 0 || m.type === 'attributes') {
-          scheduleSync()
-          return
+        if (m.addedNodes.length > 0) {
+          needsSync = true
+          for (const node of m.addedNodes) {
+            if (isMenuNode(node)) {
+              hasMenuAdded = true
+              break
+            }
+          }
+        } else if (m.type === 'attributes') {
+          needsSync = true
         }
+        if (hasMenuAdded) break
+      }
+      if (hasMenuAdded) {
+        syncComposerPortaledMenus(doc)
+        syncAllComposerMenus(doc)
+      } else if (needsSync) {
+        scheduleSync()
       }
     })
 
@@ -726,7 +821,7 @@ export function installMenuAutoSync(doc = (typeof document !== 'undefined' ? doc
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'data-phase', 'style'],
+      attributeFilter: ['class', 'data-phase', 'data-anchor-side', 'data-omnimux-dock-open', 'style'],
     })
   }
 
@@ -781,7 +876,7 @@ export function installMenuAutoSync(doc = (typeof document !== 'undefined' ? doc
     // 2. 如果加号菜单当前正处于展开态，并且用户点击了底栏的其它交互按钮（如技能选择器、模型选择器等）
     // 由于原生 MenuView 的 click-outside 判定豁免了整个 [data-composer-card]，此处在捕获阶段立即帮加号菜单收起，
     // 彻底杜绝加号菜单与新激活浮层同时驻留并遮挡
-    if (target.closest?.('[data-omnimux-skill-picker], .sh-model-capsule-btn, .sh-model-picker-trigger, [data-composer-action-btn]')) {
+    if (target.closest?.('[data-omnimux-skill-picker], .sh-model-capsule-btn, .sh-model-picker-trigger, [data-composer-action-btn], [data-omx-composer-switcher-trigger], [data-omx-qp-trigger], [data-slot="conversation.input.permission"] button')) {
       dismissPlusMenu(doc)
     }
   }

@@ -261,3 +261,15 @@ test('VideoLinkPopover uses translator and keeps native button enter without sub
   await h.key('Escape');
   assert.equal(closeReasons[closeReasons.length - 1], 'cancel');
 });
+
+test('VideoLinkPopover opens below composer card when composer sits at top', async t => {
+  const h = await mount(t, { anchorRect: rect(420, 260, 80, 32), columnRect: rect(200, 0, 800, 900), width: 1440, height: 900 });
+  const card = document.createElement('div');
+  card.setAttribute('data-composer-card', '');
+  card.getBoundingClientRect = () => rect(360, 200, 680, 120);
+  h.anchor.parentElement.insertBefore(card, h.anchor);
+  card.appendChild(h.anchor);
+  await h.geometry(rect(420, 260, 80, 32), rect(200, 0, 800, 900), 'resize');
+  assert.equal(h.dialog().getAttribute('data-placement'), 'bottom');
+  assert.equal(h.dialog().style.top, '328px');
+});

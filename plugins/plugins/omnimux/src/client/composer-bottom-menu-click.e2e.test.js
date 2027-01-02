@@ -77,11 +77,14 @@ describe('e2e: 加号菜单跟随输入框位置', () => {
     assert.equal(menu.dataset.placement, undefined)
   })
 
-  it('斜杠联想不跟随加号，顶部输入框仍在上方', () => {
-    const { doc, menu } = page(80, 200, 'false')
+  it('斜杠联想跟随输入框位置，顶部输入框同样向下方展开', () => {
+    const { doc, card, menu } = page(80, 200, 'false')
     ensurePlacementStyles(doc)
-    assert.equal(syncMenuPlacement(menu, doc), false)
-    assert.equal(menu.dataset.placement, undefined)
+    assert.equal(syncMenuPlacement(menu, doc), true)
+    assert.equal(card.dataset.menuPlacement, 'bottom')
+    assert.equal(menu.dataset.placement, 'bottom')
+    assert.equal(menu.style.top, 'calc(100% + 4px)')
+    assert.equal(menu.style.bottom, 'auto')
   })
 
   it('从顶部回到底部后，点击层恢复，不再挡住页面', () => {

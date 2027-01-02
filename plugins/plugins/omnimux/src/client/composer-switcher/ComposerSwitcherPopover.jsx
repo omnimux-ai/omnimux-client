@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { computeComposerPopoverVertical, resolveComposerCard } from '@omnimux/client-shared/composer-geometry'
 import { Button } from 'dsh-ui-kit'
 import { formatAgentError } from '../agent-runtime-api.js'
 import { openAuthUrl } from '../use-omnimux-auth.js'
@@ -21,45 +22,34 @@ const POPOVER_EDGE_MARGIN = 12
 const POPOVER_GAP = 8
 const POPOVER_MAX_HEIGHT = 460
 const POPOVER_MIN_HEIGHT = 120
-const POPOVER_FLIP_THRESHOLD = 220
 
-function computePopoverStyle(anchorEl) {
-  if (!anchorEl || typeof window === 'undefined') return undefined
+function computePopoverLayout(anchorEl) {
+  if (!anchorEl || typeof window === 'undefined') return { style: undefined, placement: 'top' }
   const trigRect = anchorEl.getBoundingClientRect()
-  const cardEl = typeof anchorEl.closest === 'function' ? anchorEl.closest('[data-composer-card]') : null
+  const cardEl = resolveComposerCard(anchorEl)
   const cardRect = cardEl ? cardEl.getBoundingClientRect() : trigRect
   const vw = window.innerWidth || 1024
-  const vh = window.innerHeight || 768
-  const availAbove = Math.floor(cardRect.top - POPOVER_EDGE_MARGIN - POPOVER_GAP)
-  const availBelow = Math.floor(vh - cardRect.bottom - POPOVER_EDGE_MARGIN - POPOVER_GAP)
-  let vertical
-  if (availAbove >= POPOVER_FLIP_THRESHOLD || availAbove >= availBelow) {
-    if (availAbove < POPOVER_MIN_HEIGHT && availBelow < POPOVER_MIN_HEIGHT) {
-      vertical = {
-        top: `${POPOVER_EDGE_MARGIN}px`,
-        bottom: 'auto',
-        maxHeight: `${Math.max(POPOVER_MIN_HEIGHT, vh - POPOVER_EDGE_MARGIN * 2)}px`,
-      }
-    } else {
-      vertical = {
-        top: 'auto',
-        bottom: `${Math.max(POPOVER_EDGE_MARGIN, Math.round(vh - cardRect.top + POPOVER_GAP))}px`,
-        maxHeight: `${Math.min(POPOVER_MAX_HEIGHT, Math.max(POPOVER_MIN_HEIGHT, availAbove))}px`,
-      }
-    }
-  } else {
-    vertical = {
-      top: `${Math.max(POPOVER_EDGE_MARGIN, Math.round(cardRect.bottom + POPOVER_GAP))}px`,
-      bottom: 'auto',
-      maxHeight: `${Math.min(POPOVER_MAX_HEIGHT, Math.max(POPOVER_MIN_HEIGHT, availBelow))}px`,
-    }
-  }
+  const verticalCalc = computeComposerPopoverVertical(cardEl || anchorEl, window, {
+    gap: POPOVER_GAP,
+    edgeMargin: POPOVER_EDGE_MARGIN,
+    maxHeight: POPOVER_MAX_HEIGHT,
+    minHeight: POPOVER_MIN_HEIGHT,
+  })
+  const placement = verticalCalc?.placement || 'top'
+  const vertical = verticalCalc
+    ? (verticalCalc.top !== null
+        ? { top: `${verticalCalc.top}px`, bottom: 'auto', maxHeight: `${verticalCalc.maxHeight}px` }
+        : { top: 'auto', bottom: `${verticalCalc.bottom}px`, maxHeight: `${verticalCalc.maxHeight}px` })
+    : { top: 'auto', bottom: `${POPOVER_EDGE_MARGIN}px`, maxHeight: `${POPOVER_MAX_HEIGHT}px` }
   if (vw < 480) {
     return {
-      left: `${POPOVER_EDGE_MARGIN}px`,
-      right: `${POPOVER_EDGE_MARGIN}px`,
-      width: 'auto',
-      ...vertical,
+      placement,
+      style: {
+        left: `${POPOVER_EDGE_MARGIN}px`,
+        right: `${POPOVER_EDGE_MARGIN}px`,
+        width: 'auto',
+        ...vertical,
+      },
     }
   }
   const width = Math.min(POPOVER_MAX_WIDTH, vw - POPOVER_EDGE_MARGIN * 2)
@@ -67,10 +57,13 @@ function computePopoverStyle(anchorEl) {
   if (left < POPOVER_EDGE_MARGIN) left = POPOVER_EDGE_MARGIN
   if (left + width > vw - POPOVER_EDGE_MARGIN) left = vw - POPOVER_EDGE_MARGIN - width
   return {
-    left: `${Math.round(left)}px`,
-    right: 'auto',
-    width: `${Math.round(width)}px`,
-    ...vertical,
+    placement,
+    style: {
+      left: `${Math.round(left)}px`,
+      right: 'auto',
+      width: `${Math.round(width)}px`,
+      ...vertical,
+    },
   }
 }
 
@@ -126,7 +119,7 @@ export function ComposerSwitcherPopover({
   const [activeTabId, setActiveTabId] = useState(currentTabId)
   const [query, setQuery] = useState('')
   const [highlightedIdx, setHighlightedIdx] = useState(0)
-  const [positionStyle, setPositionStyle] = useState(() => computePopoverStyle(anchorRef?.current))
+  const [layout, setLayout] = useState(() => computePopoverLayout(anchorRef?.current))
   const [selectError, setSelectError] = useState('')
   const [oauthInput, setOauthInput] = useState('')
 
@@ -165,7 +158,7 @@ export function ComposerSwitcherPopover({
   }, [activeTabId])
 
   const updatePosition = useCallback(() => {
-    setPositionStyle(computePopoverStyle(anchorRef?.current))
+    setLayout(computePopoverLayout(anchorRef?.current))
   }, [anchorRef])
 
   useLayoutEffect(() => {
@@ -580,7 +573,8 @@ export function ComposerSwitcherPopover({
       role="dialog"
       aria-label={tr('composerSwitcher.dialogLabel', undefined, '选择智能体与模型')}
       data-omx-composer-switcher-popover="true"
-      style={positionStyle}
+      data-placement={layout.placement}
+      style={layout.style}
     >
       <div className="omx-cs-search-row">
         <span className="omx-cs-search-icon"><SearchIcon size={14} /></span>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { computeComposerPopoverVertical, resolveComposerCard } from '@omnimux/client-shared/composer-geometry'
 import { Button } from 'dsh-ui-kit'
 import { formatAgentError } from '../agent-runtime-api.js'
 import { openAuthUrl } from '../use-omnimux-auth.js'
@@ -13,43 +14,39 @@ const MENU_GAP = 8
 const MENU_WIDTH = 264
 const MENU_MAX_HEIGHT = 420
 const MENU_MIN_HEIGHT = 120
-const MENU_FLIP_THRESHOLD = 180
 
-function computeAuthMenuStyle(anchorEl) {
-  if (!anchorEl || typeof window === 'undefined') return undefined
+function computeAuthMenuLayout(anchorEl) {
+  if (!anchorEl || typeof window === 'undefined') return { style: undefined, placement: 'top' }
   const rect = anchorEl.getBoundingClientRect()
+  const cardEl = resolveComposerCard(anchorEl)
+  const cardRect = cardEl?.getBoundingClientRect?.() ?? null
+  const belowAnchorBottom = cardRect && Number.isFinite(cardRect.bottom)
+    ? Math.max(rect.bottom, cardRect.bottom)
+    : rect.bottom
   const vw = window.innerWidth || 1024
-  const vh = window.innerHeight || 768
-  const availAbove = Math.floor(rect.top - MENU_EDGE_MARGIN - MENU_GAP)
-  const availBelow = Math.floor(vh - rect.bottom - MENU_EDGE_MARGIN - MENU_GAP)
-  let vertical
-  if (availAbove >= MENU_FLIP_THRESHOLD || availAbove >= availBelow) {
-    if (availAbove < MENU_MIN_HEIGHT && availBelow < MENU_MIN_HEIGHT) {
-      vertical = {
-        top: `${MENU_EDGE_MARGIN}px`,
-        bottom: 'auto',
-        maxHeight: `${Math.max(MENU_MIN_HEIGHT, vh - MENU_EDGE_MARGIN * 2)}px`,
-      }
-    } else {
-      vertical = {
-        top: 'auto',
-        bottom: `${Math.max(MENU_EDGE_MARGIN, Math.round(vh - rect.top + MENU_GAP))}px`,
-        maxHeight: `${Math.min(MENU_MAX_HEIGHT, Math.max(MENU_MIN_HEIGHT, availAbove))}px`,
-      }
-    }
-  } else {
-    vertical = {
-      top: `${Math.max(MENU_EDGE_MARGIN, Math.round(rect.bottom + MENU_GAP))}px`,
-      bottom: 'auto',
-      maxHeight: `${Math.min(MENU_MAX_HEIGHT, Math.max(MENU_MIN_HEIGHT, availBelow))}px`,
-    }
-  }
+  const verticalCalc = computeComposerPopoverVertical(cardEl || anchorEl, window, {
+    gap: MENU_GAP,
+    edgeMargin: MENU_EDGE_MARGIN,
+    maxHeight: MENU_MAX_HEIGHT,
+    minHeight: MENU_MIN_HEIGHT,
+    aboveAnchorTop: rect.top,
+    belowAnchorBottom,
+  })
+  const placement = verticalCalc?.placement || 'top'
+  const vertical = verticalCalc
+    ? (verticalCalc.top !== null
+        ? { top: `${verticalCalc.top}px`, bottom: 'auto', maxHeight: `${verticalCalc.maxHeight}px` }
+        : { top: 'auto', bottom: `${verticalCalc.bottom}px`, maxHeight: `${verticalCalc.maxHeight}px` })
+    : { top: 'auto', bottom: `${MENU_EDGE_MARGIN}px`, maxHeight: `${MENU_MAX_HEIGHT}px` }
   if (vw < 480) {
     return {
-      left: `${MENU_EDGE_MARGIN}px`,
-      right: `${MENU_EDGE_MARGIN}px`,
-      width: 'auto',
-      ...vertical,
+      placement,
+      style: {
+        left: `${MENU_EDGE_MARGIN}px`,
+        right: `${MENU_EDGE_MARGIN}px`,
+        width: 'auto',
+        ...vertical,
+      },
     }
   }
   const width = Math.min(MENU_WIDTH, vw - MENU_EDGE_MARGIN * 2)
@@ -57,10 +54,13 @@ function computeAuthMenuStyle(anchorEl) {
   if (left < MENU_EDGE_MARGIN) left = MENU_EDGE_MARGIN
   if (left + width > vw - MENU_EDGE_MARGIN) left = vw - MENU_EDGE_MARGIN - width
   return {
-    left: `${Math.round(left)}px`,
-    right: 'auto',
-    width: `${Math.round(width)}px`,
-    ...vertical,
+    placement,
+    style: {
+      left: `${Math.round(left)}px`,
+      right: 'auto',
+      width: `${Math.round(width)}px`,
+      ...vertical,
+    },
   }
 }
 
@@ -91,7 +91,7 @@ export function ComposerAuthChip({
   const triggerRef = useRef(null)
   const menuRef = useRef(null)
   const prevAgentIdRef = useRef(null)
-  const [menuStyle, setMenuStyle] = useState(() => computeAuthMenuStyle(triggerRef.current))
+  const [menuLayout, setMenuLayout] = useState(() => computeAuthMenuLayout(triggerRef.current))
   // Always mount DSH's returned DocumentPortal component as JSX so its internal hooks live in its own fiber.
   const HostPortal = typeof useDocumentPortal === 'function' ? useDocumentPortal() : null
 
@@ -128,7 +128,7 @@ export function ComposerAuthChip({
 
   useLayoutEffect(() => {
     if (!open) return undefined
-    const update = () => setMenuStyle(computeAuthMenuStyle(triggerRef.current))
+    const update = () => setMenuLayout(computeAuthMenuLayout(triggerRef.current))
     update()
     if (typeof window === 'undefined') return undefined
     window.addEventListener('resize', update)
@@ -224,7 +224,8 @@ export function ComposerAuthChip({
       role="menu"
       aria-label={chip.title}
       data-omx-composer-auth-menu={chip.agentId}
-      style={menuStyle}
+      data-placement={menuLayout.placement}
+      style={menuLayout.style}
       onKeyDown={onMenuKeyDown}
     >
       <div className="omx-cs-auth-header">{chip.title}</div>

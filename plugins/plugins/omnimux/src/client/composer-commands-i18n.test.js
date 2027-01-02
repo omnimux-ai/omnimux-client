@@ -27,6 +27,7 @@ import {
   installMenuIconsAutoSync,
   ensurePlacementStyles,
   shouldPlaceMenuBelow,
+  syncComposerPortaledMenus,
   syncMenuPlacement,
   syncAllComposerMenus,
   installMenuAutoSync,
@@ -374,7 +375,11 @@ const PLUS_OPEN = '<button aria-haspopup="listbox" aria-expanded="true" aria-lab
 
 test('shouldPlaceMenuBelow follows composer position only while the plus menu is the one opening', () => {
   const dom = new JSDOM(`<!DOCTYPE html><html><body>
-    <div data-composer-card id="top-card">${PLUS_OPEN}</div>
+    <div data-omnimux-starter-host="">
+      <div data-composer-seat="">
+        <div data-composer-card id="top-card">${PLUS_OPEN}</div>
+      </div>
+    </div>
     <div data-composer-card id="bottom-card">${PLUS_OPEN}</div>
     <div data-composer-card id="slash-card"></div>
   </body></html>`)
@@ -385,28 +390,30 @@ test('shouldPlaceMenuBelow follows composer position only while the plus menu is
   const bottomCard = doc.getElementById('bottom-card')
   const slashCard = doc.getElementById('slash-card')
 
-  // 输入框在页面上半部：加号菜单在下方
+  // 输入框在顶部态：加号菜单在下方
   topCard.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 })
   assert.equal(shouldPlaceMenuBelow(topCard, null, win), true)
 
-  // 输入框在页面下半部：加号菜单保持在上方
+  // 输入框在页面下半部：菜单保持在上方
   bottomCard.getBoundingClientRect = () => ({ top: 850, bottom: 950, height: 100 })
   assert.equal(shouldPlaceMenuBelow(bottomCard, null, win), false)
 
-  // 回归：输入框位于下半部但并未贴底、下方仍有充足空间时，加号菜单应在下方展开。
-  // 旧实现用「是否在屏幕上半部」判断，会在这里错误地翻回上方（用户报告的“永远在上方”）。
+  // 非顶部态且输入框位于下半部（上方空间大于下方）时保持向上展开；
+  // 处于顶部落座（[data-omnimux-starter-host]）且下方 >= 160px 时即使过中线仍向下展开。
   bottomCard.getBoundingClientRect = () => ({ top: 600, bottom: 720, height: 120 })
-  assert.equal(shouldPlaceMenuBelow(bottomCard, null, win), true)
+  assert.equal(shouldPlaceMenuBelow(bottomCard, null, win), false)
+  topCard.getBoundingClientRect = () => ({ top: 600, bottom: 720, height: 120 })
+  assert.equal(shouldPlaceMenuBelow(topCard, null, win), true)
 
-  // 没有加号展开态（斜杠联想）：即使输入框在顶部也保持在上方
+  // 统一口径：斜杠联想在输入框处于顶部时也向下展开，避免被顶出或盖住标题
   slashCard.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 })
-  assert.equal(shouldPlaceMenuBelow(slashCard, null, win), false)
+  assert.equal(shouldPlaceMenuBelow(slashCard, null, win), true)
 
-  // 已挂出的菜单必须看加号是否展开。加号收起时不能因为按钮还在就被翻到下方。
   const openSlash = doc.createElement('div')
   openSlash.setAttribute('data-trigger-menu', '')
   topCard.querySelector('button').setAttribute('aria-expanded', 'false')
-  assert.equal(shouldPlaceMenuBelow(topCard, openSlash, win), false)
+  topCard.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 })
+  assert.equal(shouldPlaceMenuBelow(topCard, openSlash, win), true)
   topCard.querySelector('button').setAttribute('aria-expanded', 'true')
 
   // 顶部但下方不足 160px：保持在上方，不画出屏幕
@@ -481,18 +488,71 @@ test('syncMenuPlacement keeps slash suggestions above the input box even when th
   win.innerHeight = 1000
 
   const card = doc.querySelector('[data-composer-card]')
-  const anchor = doc.querySelector('.overlayAnchor')
   const menu = doc.querySelector('[data-trigger-menu]')
 
-  // Plus button is collapsed, so this open menu is the slash suggestion and stays above
+  // 顶部输入框下的斜杠联想统一向输入框下方展开
   card.getBoundingClientRect = () => ({ top: 80, bottom: 200, height: 120 })
-  const result = syncMenuPlacement(menu, doc)
-  assert.equal(result, false)
-  assert.equal(menu.dataset.placement, undefined)
-  assert.equal(menu.style.bottom, '')
-  assert.equal(menu.style.top, '')
+  const topResult = syncMenuPlacement(menu, doc)
+  assert.equal(topResult, true)
+  assert.equal(menu.dataset.placement, 'bottom')
+  assert.equal(menu.style.top, 'calc(100% + 4px)')
+  assert.equal(menu.style.bottom, 'auto')
   assert.equal(menu.style.pointerEvents, 'auto')
   assert.equal(menu.style.zIndex, '1000')
+
+  // 输入框在底部时斜杠联想恢复向上展开
+  card.getBoundingClientRect = () => ({ top: 850, bottom: 950, height: 100 })
+  const bottomResult = syncMenuPlacement(menu, doc)
+  assert.equal(bottomResult, false)
+  assert.equal(menu.dataset.placement, undefined)
+  assert.equal(menu.style.top, '')
+  assert.equal(menu.style.bottom, '')
+})
+
+test('syncComposerPortaledMenus flips only composer-owned top menus below and isolates sidebar/context/workspace menus', () => {
+  const dom = new JSDOM(`<!DOCTYPE html><html><body>
+    <div data-omnimux-starter-host="">
+      <div data-composer-seat="">
+        <div class="heroWorkspaceRow">
+          <span style="anchor-name: --dsh-menu-trigger-ws;"><button>社媒运营</button></span>
+        </div>
+        <div data-composer-card="">
+          <div data-slot="conversation.input.permission">
+            <span id="perm-anchor" style="anchor-name: --dsh-menu-trigger-perm;"><button>工作区内修改</button></span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <aside>
+      <span id="side-anchor" style="anchor-name: --dsh-menu-trigger-side;"><button>更多</button></span>
+    </aside>
+    <div id="perm-menu" data-menu-material="translucent" data-anchor-side="top" style="position-anchor: --dsh-menu-trigger-perm;"></div>
+    <div id="ws-menu" data-menu-material="translucent" data-anchor-side="top" style="position-anchor: --dsh-menu-trigger-ws;"></div>
+    <div id="side-menu" data-menu-material="translucent" data-anchor-side="top" style="position-anchor: --dsh-menu-trigger-side;"></div>
+    <div id="ctx-menu" data-menu-material="translucent" data-anchor-side="top" data-context-menu="" style="position-anchor: --dsh-menu-trigger-perm;"></div>
+  </body></html>`)
+  const doc = dom.window.document
+  dom.window.innerHeight = 900
+  const card = doc.querySelector('[data-composer-card]')
+  const permAnchor = doc.getElementById('perm-anchor')
+  card.getBoundingClientRect = () => ({ top: 220, bottom: 330, height: 110 })
+  permAnchor.getBoundingClientRect = () => ({ top: 290, bottom: 318, height: 28 })
+
+  const flippedCount = syncComposerPortaledMenus(doc)
+  const permMenu = doc.getElementById('perm-menu')
+  assert.equal(flippedCount, 1)
+  assert.equal(permMenu.getAttribute('data-omnimux-composer-menu-below'), 'true')
+  assert.equal(permMenu.style.getPropertyValue('--omnimux-menu-below-offset'), '20px')
+  assert.equal(doc.getElementById('ws-menu').getAttribute('data-omnimux-composer-menu-below'), null)
+  assert.equal(doc.getElementById('side-menu').getAttribute('data-omnimux-composer-menu-below'), null)
+  assert.equal(doc.getElementById('ctx-menu').getAttribute('data-omnimux-composer-menu-below'), null)
+
+  // Move composer to bottom -> portaled menu reverts upward and clears custom offset
+  card.getBoundingClientRect = () => ({ top: 760, bottom: 880, height: 120 })
+  permAnchor.getBoundingClientRect = () => ({ top: 840, bottom: 868, height: 28 })
+  assert.equal(syncComposerPortaledMenus(doc), 0)
+  assert.equal(permMenu.getAttribute('data-omnimux-composer-menu-below'), null)
+  assert.equal(permMenu.style.getPropertyValue('--omnimux-menu-below-offset'), '')
 })
 
 test('bottom composer leftover overlay still leaves the menu clickable', () => {

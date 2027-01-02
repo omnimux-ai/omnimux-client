@@ -94,9 +94,26 @@ function computeReplyPopoverPos(triggerEl, popoverEl) {
   const left = Math.max(8, Math.min(rect.left > 0 ? rect.left : 16, vw - width - 8))
   const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : 0
   const estHeight = measured > 0 ? Math.min(measured, Math.max(120, vh - 16)) : 240
+  const cardEl = triggerEl?.closest?.('[data-composer-card]')
+  if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
+    const cardRect = cardEl.getBoundingClientRect()
+    const spaceAbove = cardRect.top
+    const spaceBelow = vh - cardRect.bottom
+    const docEl = triggerEl?.ownerDocument?.documentElement
+    const density = docEl?.getAttribute?.('data-omnimux-composer-density')
+    const isTopSeated = Boolean(cardEl.closest?.('[data-omnimux-starter-host]'))
+      && !cardEl.closest?.('[data-omnimux-dock-open]')
+      && !docEl?.hasAttribute?.('data-omnimux-split-compact')
+      && density !== 'short'
+      && density !== 'icon'
+    if (spaceBelow >= 160 && (isTopSeated || spaceBelow > spaceAbove)) {
+      const belowTop = Math.max(8, Math.round(cardRect.bottom + 6))
+      return { top: Math.min(belowTop, Math.max(8, vh - estHeight - 8)), left, width, placement: 'bottom' }
+    }
+  }
   const aboveTop = rect.top - estHeight - 6
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 80) + 6, vh - estHeight - 8))
-  return { top, left, width }
+  return { top, left, width, placement: aboveTop >= 8 ? 'top' : 'bottom' }
 }
 
 export function GroupReplyPicker({
@@ -111,7 +128,7 @@ export function GroupReplyPicker({
   className = '',
 }) {
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState({ top: 320, left: 16, width: 220 })
+  const [pos, setPos] = useState({ top: 320, left: 16, width: 220, placement: 'top' })
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
   const listboxId = useId()
@@ -136,7 +153,11 @@ export function GroupReplyPicker({
     if (!open) return undefined
     const update = () => {
       const next = computeReplyPopoverPos(triggerRef.current, popoverRef.current)
-      setPos(prev => (prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
+      setPos(prev => (
+        prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.placement === next.placement
+          ? prev
+          : next
+      ))
     }
     update()
     window.addEventListener('resize', update)
@@ -228,6 +249,7 @@ export function GroupReplyPicker({
         className="omx-reply-picker-popover"
         role="listbox"
         aria-label={t('replyPickerTitle')}
+        data-placement={pos.placement}
         style={popoverStyle}
       >
         {replyMode === 'admin' ? (

@@ -25,6 +25,7 @@ import { QUICK_PROMPTS_CSS } from './quick-prompts/styles.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const pluginRoot = join(here, '..', '..')
+const composerGeometryPath = join(pluginRoot, '..', '..', 'packages', 'client-shared', 'src', 'composer-geometry.js')
 const pluginRequire = createRequire(join(pluginRoot, 'package.json'))
 const { JSDOM } = pluginRequire('jsdom')
 
@@ -98,6 +99,9 @@ async function bundleEntry(source, stubs = {}) {
         setup(b) {
           b.onResolve({ filter: /^dsh-ui-kit$/ }, () => ({ path: 'dsh-ui-kit', namespace: 'stub' }))
           b.onResolve({ filter: /^dsh-ui-kit\/native-file-picker$/ }, () => ({ path: 'native-file-picker', namespace: 'stub' }))
+          b.onResolve({ filter: /^@omnimux\/client-shared\/composer-geometry$/ }, () => ({
+            path: composerGeometryPath,
+          }))
           b.onResolve({ filter: /^@omnimux\/client-shared\// }, (args) => ({ path: args.path, namespace: 'stub' }))
           b.onResolve({ filter: /^omnimux-products\/locales$/ }, () => ({ path: 'products-locales', namespace: 'stub' }))
           b.onLoad({ filter: /.*/, namespace: 'stub' }, (args) => {
@@ -203,6 +207,22 @@ test('QUICK_PROMPTS_CSS style contract keeps L2 popover opaque, zero backdrop-fi
   assert.equal(probe.bg, 'rgb(44, 44, 46)')
   assert.equal(probe.backdrop, 'none')
   assert.equal(probe.fileDisplay, 'none')
+
+  const belowProbe = runStyleDomProbe({
+    name: 'quick-prompts-popover-below',
+    styles: QUICK_PROMPTS_CSS,
+    html: '<div class="omx-qp-popover" data-omx-qp-popover="true" data-placement="bottom" style="--omnimux-qp-top: 338px; --omnimux-qp-bottom: 88px; height: 120px; animation: none;"></div>',
+    measure: () => {
+      const pop = document.querySelector('[data-omx-qp-popover="true"]')
+      const cs = getComputedStyle(pop)
+      const rect = pop.getBoundingClientRect()
+      return { top: cs.top, rectTop: Math.round(rect.top), rectBottom: Math.round(rect.bottom), height: Math.round(rect.height) }
+    },
+  })
+  assert.equal(belowProbe.top, '338px')
+  assert.equal(belowProbe.rectTop, 338)
+  assert.equal(belowProbe.height, 120)
+  assert.equal(belowProbe.rectBottom, 458)
 })
 
 let registeredDockOrder = null
@@ -957,6 +977,20 @@ test('QuickPromptsPopover anchors above visible dock bars and clamps bottomOffse
     })
     await waitForActCondition(act, () => getPop()?.style.getPropertyValue('--omnimux-qp-bottom') === '280px', { label: 'popover clamped on short viewport' })
     assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), '280px')
+
+    // Top-seated home viewport: card sits near top -> popover opens below card with --omnimux-qp-top
+    win.innerHeight = 900
+    cardTop = 220
+    floatTop = 186
+    taskBarTop = 200
+    patchRects()
+    await act(async () => {
+      win.dispatchEvent(new win.Event('resize'))
+    })
+    await waitForActCondition(act, () => getPop()?.getAttribute('data-placement') === 'bottom', { label: 'popover flips below on top composer' })
+    assert.equal(getPop().getAttribute('data-placement'), 'bottom')
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-top'), '338px')
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), '')
   } finally {
     await act(async () => {
       rootHandle.unmount()

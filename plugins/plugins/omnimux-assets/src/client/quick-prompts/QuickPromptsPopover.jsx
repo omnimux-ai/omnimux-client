@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry'
 import { Button, IconButton, createPortalSafe } from 'dsh-ui-kit'
 import { ArrowDownIcon, ArrowUpIcon, PlusIcon, SearchIcon, StarIcon } from './icons.jsx'
 import { insertPromptIntoComposer, resolveSessionComposerCard } from './insert.js'
@@ -161,10 +162,22 @@ export function QuickPromptsPopover({
     const popWidth = Math.min(500, window.innerWidth - 24)
     const idealLeft = btnRect.right - popWidth + 24
     const left = Math.max(12, Math.min(idealLeft, window.innerWidth - popWidth - 12))
-    const maxBottom = Math.max(12, window.innerHeight - 220)
-    const bottomOffset = Math.max(12, Math.min(maxBottom, window.innerHeight - topAnchor + 8))
     pop.style.setProperty('--omnimux-qp-width', `${Math.round(popWidth)}px`)
     pop.style.setProperty('--omnimux-qp-left', `${Math.round(left)}px`)
+    const openBelow = shouldOpenComposerMenuBelow(card || triggerEl, window)
+    if (openBelow) {
+      // Reserve at least 160px popover height + 12px bottom margin without overlapping card bottom border.
+      const maxTop = Math.max(12, window.innerHeight - 172)
+      const topOffset = Math.max(12, Math.min(maxTop, Math.round(cardRect.bottom + 8)))
+      pop.setAttribute('data-placement', 'bottom')
+      pop.style.setProperty('--omnimux-qp-top', `${topOffset}px`)
+      pop.style.removeProperty('--omnimux-qp-bottom')
+      return
+    }
+    const maxBottom = Math.max(12, window.innerHeight - 220)
+    const bottomOffset = Math.max(12, Math.min(maxBottom, window.innerHeight - topAnchor + 8))
+    pop.setAttribute('data-placement', 'top')
+    pop.style.removeProperty('--omnimux-qp-top')
     pop.style.setProperty('--omnimux-qp-bottom', `${Math.round(bottomOffset)}px`)
   }, [triggerRef])
 
@@ -184,9 +197,11 @@ export function QuickPromptsPopover({
       searchRef.current?.focus?.()
     })
     window.addEventListener('resize', updatePopoverPosition)
+    window.addEventListener('scroll', updatePopoverPosition, true)
     return () => {
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', updatePopoverPosition)
+      window.removeEventListener('scroll', updatePopoverPosition, true)
       resetDeleteConfirm()
     }
   }, [open, resetDeleteConfirm, updatePopoverPosition])
