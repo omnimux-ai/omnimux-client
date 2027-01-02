@@ -164,9 +164,10 @@ test('validateAcpAdapterSecurityBoundaries blocks comment-masking bypasses, URL 
   assert.ok(validateAcpAdapterSecurityBoundaries(withSyncFs).some((msg) => msg.includes('synchronous')))
 })
 
-test('validateAcpRuntimeModule rejects sync fs I/O and missing pool boundaries', () => {
+test('validateAcpRuntimeModule rejects sync fs I/O, node:fs import, and missing pool boundaries', () => {
   assert.deepEqual(validateAcpRuntimeModule('acp-session-store.js', 'import { readFile } from "node:fs/promises"'), [])
   assert.ok(validateAcpRuntimeModule('acp-session-store.js', 'readFileSync("x")').some((msg) => msg.includes('synchronous')))
+  assert.ok(validateAcpRuntimeModule('acp-session-store.js', 'import { copyFileSync } from "node:fs"').some((msg) => msg.includes('synchronous')))
   assert.ok(validateAcpRuntimeModule('acp-session-pool.js', 'const ok = 1').some((msg) => msg.includes('clientCapabilities')))
   const validPool = [
     'async function init(client) { return client.call("initialize", { protocolVersion: 1, clientCapabilities: {} }) }',
@@ -175,16 +176,20 @@ test('validateAcpRuntimeModule rejects sync fs I/O and missing pool boundaries',
     'function stop(h, c) { h.signalChildTree(c, "SIGKILL") }',
   ].join('\n')
   assert.deepEqual(validateAcpRuntimeModule('acp-session-pool.js', validPool), [])
+  const distantPerm = `const a = 'session/request_permission'; ${'const x = 1;\n'.repeat(30)} const b = { outcome: { outcome: 'cancelled' } }`
+  assert.ok(validateAcpRuntimeModule('acp-session-pool.js', validPool.replace("const perm = (m) => (m === 'session/request_permission' ? { outcome: { outcome: 'cancelled' } } : null)", distantPerm)).some((msg) => msg.includes('session/request_permission')))
 })
 
-test('validateContractTestSuite allows { skip: false } and rejects all skip/only/todo variants', () => {
+test('validateContractTestSuite rejects all node:test skip/only/todo variants, string-literal KNOWN_AGENTS, and comment-masking bypasses', () => {
   assert.deepEqual(validateContractTestSuite(VALID_TEST_SRC), [])
-  assert.deepEqual(validateContractTestSuite(`${VALID_TEST_SRC}\ntest("explicit false", { skip: false, todo: false }, () => {})`), [])
 
   const bypassSamples = [
     `${VALID_TEST_SRC}\nconst a = "/*"; test.skip("bad", () => {}); const b = "*/"`,
     `${VALID_TEST_SRC}\ntest("foo", { skip: "not ready" }, () => {})`,
     `${VALID_TEST_SRC}\ntest("foo", { skip: true }, () => {})`,
+    `${VALID_TEST_SRC}\ntest("foo", { only: true }, () => {})`,
+    `${VALID_TEST_SRC}\ntest("foo", { ['skip']: true }, () => {})`,
+    `${VALID_TEST_SRC}\nconst skip = true; test("foo", { skip }, () => {})`,
     `${VALID_TEST_SRC}\ntest("foo", (t) => { t.skip("env") })`,
     `${VALID_TEST_SRC}\ntest("foo", { todo: true }, () => {})`,
     `${VALID_TEST_SRC}\ntest("foo", { todo: "later" }, () => {})`,
@@ -194,4 +199,8 @@ test('validateContractTestSuite allows { skip: false } and rejects all skip/only
   for (const sample of bypassSamples) {
     assert.ok(validateContractTestSuite(sample).length > 0, `expected rejection for sample: ${sample}`)
   }
+})
+
+test('validateContractTestSuite allows explicit false skip, todo, and only options', () => {
+  assert.deepEqual(validateContractTestSuite(`${VALID_TEST_SRC}\ntest("explicit false", { skip: false, todo: false, only: false }, () => {})`), [])
 })

@@ -86,3 +86,14 @@ test('acp-session-store delete removes metadata and workspace dir; pruneStale cl
   assert.equal(await store.load('antigravity-cli', 'fresh-session'), null)
   await assert.rejects(() => stat(freshWs), { code: 'ENOENT' })
 })
+
+test('acp-session-store pruneStale preserves a newly created workspace directory without metadata yet', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'omnimux-acp-store-inflight-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+
+  const store = createAcpSessionStore({ stateDir: dir, maxAgeMs: 60_000 })
+  const inflightWs = await store.ensureWorkspaceDir('antigravity-cli', 'turn1-inflight')
+  const pruned = await store.pruneStale()
+  assert.equal(pruned, 0)
+  assert.ok((await stat(inflightWs)).isDirectory(), 'in-flight workspace dir must survive pruneStale')
+})

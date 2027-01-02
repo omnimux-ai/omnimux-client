@@ -454,14 +454,17 @@ function extractInitializeCallBody(codeOnly) {
   return null
 }
 
-function hasSyncFsCall(codeWithoutStrings) {
-  const match = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|rmSync|rmdirSync|unlinkSync|renameSync|existsSync|statSync|lstatSync|readdirSync|realpathSync|mkdtempSync|accessSync|openSync|closeSync)\s*\(|\bfs\.[A-Za-z]+Sync\s*\(/.exec(codeWithoutStrings)
+function hasSyncFsCall(codeOnly, codeWithoutStrings) {
+  if (/\bfrom\s+['"](?:node:)?fs['"]/.test(codeOnly) || /\brequire\(\s*['"](?:node:)?fs['"]\s*\)/.test(codeOnly)) {
+    return "import from 'node:fs' (use 'node:fs/promises')"
+  }
+  const match = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|rmSync|rmdirSync|unlinkSync|renameSync|existsSync|statSync|lstatSync|fstatSync|statfsSync|readdirSync|opendirSync|realpathSync|mkdtempSync|accessSync|openSync|closeSync|readSync|writeSync|copyFileSync|cpSync|chmodSync|chownSync|symlinkSync|linkSync|readlinkSync|truncateSync|fsyncSync|fdatasyncSync|utimesSync|globSync)\s*\(|\bfs\.[A-Za-z]+Sync\s*\(/.exec(codeWithoutStrings)
   return match ? match[0].trim() : null
 }
 
 function hasPermissionCancelHandler(codeOnly) {
-  return /['"]session\/request_permission['"]/.test(codeOnly)
-    && /outcome\s*:\s*\{\s*outcome\s*:\s*['"]cancelled['"]\s*\}/.test(codeOnly)
+  const re = /['"]session\/request_permission['"][\s\S]{0,260}?outcome\s*:\s*\{\s*outcome\s*:\s*['"]cancelled['"]\s*\}/
+  return re.test(codeOnly)
 }
 
 export function validateAcpAdapterSecurityBoundaries(adapterSource) {
@@ -484,7 +487,7 @@ export function validateAcpAdapterSecurityBoundaries(adapterSource) {
     errors.push('acp-cli: must cancel incoming session/request_permission requests')
   }
 
-  const syncCall = hasSyncFsCall(codeWithoutStrings)
+  const syncCall = hasSyncFsCall(codeOnly, codeWithoutStrings)
   if (syncCall) {
     errors.push(`acp-cli: must not use synchronous filesystem I/O (${syncCall})`)
   }
@@ -504,7 +507,7 @@ export function validateAcpRuntimeModule(fileName, source) {
   const errors = []
   const { codeOnly, codeWithoutStrings } = scanJsSource(source)
 
-  const syncCall = hasSyncFsCall(codeWithoutStrings)
+  const syncCall = hasSyncFsCall(codeOnly, codeWithoutStrings)
   if (syncCall) {
     errors.push(`${fileName}: must not use synchronous filesystem I/O (${syncCall})`)
   }
@@ -546,13 +549,15 @@ export function validateContractTestSuite(testSource) {
   if (/\b(?:test|it|describe|t)\.(?:skip|only|todo)\s*\(/.test(codeWithoutStrings)) {
     errors.push('acp-channel-contract.test.js: must not contain skipped, focused, or todo tests (.skip/.only/.todo)')
   }
-  // Match key: value in codeOnly so string values like { skip: 'not ready' } are inspected accurately
-  // without false-positiving on { skip: false }.
-  for (const match of codeOnly.matchAll(/\b(?:skip|todo)\s*:\s*([^,}\n]+)/g)) {
+  // Inspect skip/todo/only option entries including quoted/computed keys and shorthand flags.
+  for (const match of codeOnly.matchAll(/(?:\[\s*['"](?:skip|todo|only)['"]\s*\]|\b(?:skip|todo|only))\s*:\s*([^,}\n]+)/g)) {
     const rawValue = match[1].trim()
     if (rawValue !== 'false') {
-      errors.push(`acp-channel-contract.test.js: must not pass non-false skip or todo test options (${match[0].trim()})`)
+      errors.push(`acp-channel-contract.test.js: must not pass non-false skip, todo, or only test options (${match[0].trim()})`)
     }
+  }
+  if (/\{\s*(?:[^{}]*,\s*)?(?:skip|todo|only)\s*(?:,|\})/.test(codeWithoutStrings)) {
+    errors.push('acp-channel-contract.test.js: must not use shorthand { skip }, { todo }, or { only } test options')
   }
 
   return errors
@@ -589,9 +594,15 @@ export function runLocalCliAcpContractCheck({ pluginsRoot = DEFAULT_PLUGINS_ROOT
   if (adapterSource) errors.push(...validateAcpAdapterSecurityBoundaries(adapterSource))
   if (contractTestSource) errors.push(...validateContractTestSuite(contractTestSource))
 
+  const requireStatefulSiblings = acpAgents.some((agent) => agent?.acp?.sessionMode === 'stateful-delta')
   for (const fileName of ['acp-session-pool.js', 'acp-session-store.js', 'acp-prompt-budget.js']) {
     const filePath = resolve(agentsDir, fileName)
-    if (!existsSync(filePath)) continue
+    if (!existsSync(filePath)) {
+      if (requireStatefulSiblings) {
+        errors.push(`${fileName}: required stateful runtime module is missing`)
+      }
+      continue
+    }
     try {
       errors.push(...validateAcpRuntimeModule(fileName, readFileSync(filePath, 'utf8')))
     } catch (error) {

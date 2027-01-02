@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 const STORE_VERSION = 1
@@ -218,13 +218,22 @@ export function createAcpSessionStore({
           activeKeys.add(key)
         }
       }
-      // Clean up orphaned workspace directories that no longer have a metadata file.
+      // Clean up orphaned workspace directories only when they are older than maxAgeMs,
+      // so an in-flight Turn 1 workspace without a saved metadata file yet is never removed.
       try {
         const wsEntries = await readdir(workspacesDir, { withFileTypes: true })
         for (const entry of wsEntries) {
           if (!entry.isDirectory()) continue
           if (/^[a-f0-9]{32}$/.test(entry.name) && !activeKeys.has(entry.name)) {
-            await rm(workspaceFor(entry.name), { recursive: true, force: true }).catch(() => undefined)
+            const wsPath = workspaceFor(entry.name)
+            try {
+              const info = await stat(wsPath)
+              if (info.mtimeMs < cutoff) {
+                await rm(wsPath, { recursive: true, force: true }).catch(() => undefined)
+              }
+            } catch (error) {
+              if (error?.code !== 'ENOENT') debugLog('prune workspace stat failed', error?.code || error?.message)
+            }
           }
         }
       } catch (error) {

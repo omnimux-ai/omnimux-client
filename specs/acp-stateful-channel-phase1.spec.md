@@ -82,3 +82,34 @@
 2. `corepack pnpm --dir plugins run build:all`、`corepack pnpm --dir plugins --filter omnimux test`、`node --test app/scripts/cli-reasoning-compat.test.mjs` 与 `node scripts/prepush-check.mjs --strict-research` 全部通过。
 3. 8 类契约测试全绿且零 `skip`/`only`/`todo`。
 4. 隔离 Dev 真机完成 4 项验收（见 [governance spec](acp-stateful-channel-governance.spec.md#第-12-期隔离-dev-真机验收清单)），未登录品牌如实标注验证层级。
+
+## 旧标准变更
+
+- `plugins/plugins/omnimux/src/agents/qwen-cli.test.js` :: `Qwen adapter selects the exact ACP ID and streams role-preserving conversation text`
+  - 原断言：`resolveModel('qwen-cli', model)` 返回对象不包含 `context` 字段。
+  - 必须改的理由：DSH `LlmResolvedModelInfo` 契约要求适配器通过嵌套 `context: { contextWindow }` 上报上下文容量（顶层 `contextWindow` 会被 `LlmRuntime.normalizeModelInfo` 忽略），第 1 期为全部带 `defaultContextWindow` 的注册品牌补齐该字段。
+  - 新期望证据：断言补充 `context: { contextWindow: 128_000 }`（对应 `cli-registry.js` 中 `qwen` 的声明值），并由 `acp-llm-runtime-contract.test.js` 经真实 `@deepseek-ai/dsh-llm` `LlmRuntime.resolveModelInfo()` 验证通过。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `all registered ACP brands declare Step 0 governance metadata and Antigravity stays below 192 KiB cliff`
+  - 原断言：第 0 步校验 `sessionMode` 为 `'stateless-replay'` 或 `'stateful-delta'`。
+  - 必须改的理由：第 1 期将 4 个 ACP 品牌全部切换为 `'stateful-delta'` 并扩展为 8 类契约矩阵用例（重命名为 `category 1` 以便与矩阵序号一一对应）。
+  - 新期望证据：`category 1` 严格要求所有已登记 ACP 品牌 `sessionMode === 'stateful-delta'` 且保留 Antigravity `<= 180 KiB` 封顶、`resumePreference: 'resume'`、`systemPromptMeta: 'antigravity'`。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `reversibility control: 192 KiB truncating fixture drops trailing user prompt when stateless payload exceeds 192 KiB`
+  - 原断言：经 `AcpCliAdapter` 的旧全量重放路径复现 192 KiB 尾部截断。
+  - 必须改的理由：第 1 期已上线去重与预算保护，`AcpCliAdapter` 不再发出超过 180 KiB 的重复技能目录载荷；重命名为 `category 2`，改为直接向 192 KiB 截断夹具发送未去重旧版 JSON 载荷复现尾部截断，同时对比新适配器对同一超限载荷保住末尾用户哨兵。
+  - 新期望证据：`category 2` 双向证伪均已实测通过。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `payloads within Antigravity 180 KiB budget preserve trailing user message intact`
+  - 原断言：验证 180 KiB 内单条载荷不丢失末尾用户提问。
+  - 必须改的理由：已由 `category 2`（超限输入经预算保护压至 `<= 180 KiB` 且末尾哨兵完整）与 `category 5`（4 品牌 5 轮技能目录刷新去重）更严格地覆盖。
+  - 新期望证据：`category 2` 与 `category 5` 全部通过。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `security boundary: adapter rejects native fs, terminal, and permission escalation requests`
+  - 原断言：仅覆盖一次性会话拒绝敌对 `fs/*`、`terminal/*` 与 `session/request_permission`。
+  - 必须改的理由：重命名为 `category 3` 并扩展为同时覆盖一次性会话与常驻多轮会话。
+  - 新期望证据：`category 3` 全部通过。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `lifecycle cleanup: temporary session cwd is removed and child exits on mid-turn abort`
+  - 原断言：仅覆盖中途取消清理。
+  - 必须改的理由：重命名为 `category 4` 并扩展为覆盖中途取消、闲置回收、`disposeSession` 与 `dispose`。
+  - 新期望证据：`category 4` 全部通过。
+- `plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js` :: `phase-1 readiness gate: stateful-delta brands declare contextWindow and survive multi-turn skill refresh under budget`
+  - 原断言：第 0 步预留断言误写了顶层 `info.contextWindow`。
+  - 必须改的理由：真实 DSH `LlmResolvedModelInfo` 使用嵌套 `info.context.contextWindow`；重命名为 `category 5` 并改为校验 `info.context?.contextWindow`、5 轮单会话复用、技能目录刷新去重、`_meta` 仅首轮附加及 `usage` 输出。
+  - 新期望证据：`category 5` 与 `acp-llm-runtime-contract.test.js` 全部通过。

@@ -79,11 +79,13 @@ export function createModelSyncCoordinator(ctx, deps) {
       })
     }
   }
-  const disposeAcpSession = (sessionId) => {
+  const stopAcpSession = (sessionId) => {
     if (typeof sessionId !== 'string' || !sessionId.trim()) return
     for (const adapter of acpAdapters) {
-      void adapter.disposeSession(sessionId).catch((error) => {
-        ctx.logger?.warn?.('omnimux: acp session dispose failed', {
+      // DSH emits `session/disposed` on normal detach/shutdown too; stop the live worker
+      // without deleting durable on-disk resume metadata.
+      void adapter.stopSession(sessionId).catch((error) => {
+        ctx.logger?.warn?.('omnimux: acp session stop failed', {
           message: error instanceof Error ? error.message : String(error),
         })
       })
@@ -655,12 +657,12 @@ export function createModelSyncCoordinator(ctx, deps) {
       ctx.on('session/disposed', (session) => {
         if (disposed) return
         const sid = typeof session === 'string' ? session : (session?.id ?? session?.sessionId ?? '')
-        disposeAcpSession(sid)
+        stopAcpSession(sid)
       })
       ctx.on('session/event', (event) => {
         if (disposed || event?.type !== 'session/disposed') return
         const sid = event?.sessionId || event?.session?.id
-        disposeAcpSession(sid)
+        stopAcpSession(sid)
       })
       ctx.on('llm/adapters-updated', () => {
         invalidateCatalogCache()

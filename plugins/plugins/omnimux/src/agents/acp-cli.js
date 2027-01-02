@@ -573,6 +573,10 @@ export class AcpCliAdapter extends LlmAdapter {
     return this.#pool
   }
 
+  async stopSession(sessionId) {
+    if (this.#pool) await this.#pool.stopSession(sessionId)
+  }
+
   async disposeSession(sessionId) {
     if (this.#pool) await this.#pool.disposeSession(sessionId)
   }

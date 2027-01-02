@@ -145,7 +145,7 @@ export async function streamTextReply(llm, input) {
   const request = {
     messages: [{ role: 'user', content: input.content }],
     // Mark auxiliary one-shot text-tool calls so stateful chat adapters isolate them from live conversation sessions.
-    purpose: input.purpose ?? 'text-complete',
+    purpose: input.purpose || 'text-complete',
     ...(input.system ? { system: input.system } : {}),
     ...(input.signal ? { signal: input.signal } : {}),
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),

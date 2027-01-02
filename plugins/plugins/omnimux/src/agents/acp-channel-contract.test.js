@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, rm, stat } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import { AcpCliAdapter } from './acp-cli.js'
 import { KNOWN_AGENTS } from './cli-registry.js'
-
-const require = createRequire(import.meta.url)
-const llmRequire = createRequire(require.resolve('@deepseek-ai/dsh-llm/package.json'))
-const { Context } = llmRequire('@deepseek-ai/cordis')
 
 const TRUNCATE_LIMIT_BYTES = 192 * 1024
 const DEFAULT_MODEL = 'fixture/default'
@@ -120,13 +114,25 @@ async function serveContractAcpFixture() {
 
     if (frame.method === 'initialize') {
       initCapabilities = frame.params?.clientCapabilities ?? null
+      if (scenario === 'init-fail') {
+        send({ id: frame.id, error: { code: -32603, message: 'Init failure fixture' } })
+        continue
+      }
       const agentCapabilities = scenario === 'resume-load'
         ? { loadSession: true }
-        : scenario === 'resume-native' || scenario === 'resume-lost'
+        : scenario === 'resume-native' || scenario === 'resume-lost' || scenario === 'resume-empty' || scenario === 'resume-legacy-modes'
           ? { session: { resume: {} }, loadSession: true }
           : { session: { resume: {} } }
       send({ id: frame.id, result: { protocolVersion: 1, agentCapabilities } })
     } else if (frame.method === 'session/new') {
+      if (scenario === 'meta-invalid-params' && frame.params?._meta) {
+        send({ id: frame.id, error: { code: -32602, message: 'Invalid params: unsupported _meta' } })
+        continue
+      }
+      if (scenario === 'meta-internal-error' && frame.params?._meta) {
+        send({ id: frame.id, error: { code: -32603, message: 'Internal failure' } })
+        continue
+      }
       sessionNewCount += 1
       sessionId = sessionNewCount === 1 ? baseSessionId : `${baseSessionId}-${sessionNewCount}`
       lastSessionNewMeta = frame.params?._meta ?? null
@@ -136,6 +142,17 @@ async function serveContractAcpFixture() {
       lastResumeMeta = frame.params?._meta ?? null
       if (scenario === 'resume-lost') {
         send({ id: frame.id, error: { code: -32002, message: 'Session not found' } })
+      } else if (scenario === 'resume-empty') {
+        send({ id: frame.id, result: {} })
+      } else if (scenario === 'resume-legacy-modes') {
+        sessionId = frame.params?.sessionId || baseSessionId
+        send({
+          id: frame.id,
+          result: {
+            sessionId,
+            modes: { currentModeId: 'agent', availableModes: [{ id: 'agent', name: 'Agent' }, { id: 'plan', name: 'Plan' }] },
+          },
+        })
       } else {
         sessionId = frame.params?.sessionId || baseSessionId
         send({ id: frame.id, result: { sessionId, configOptions: configOptions() } })
@@ -143,7 +160,7 @@ async function serveContractAcpFixture() {
     } else if (frame.method === 'session/load') {
       sessionLoadCount += 1
       lastResumeMeta = frame.params?._meta ?? null
-      if (scenario === 'resume-lost') {
+      if (scenario === 'resume-lost' || scenario === 'resume-empty') {
         send({ id: frame.id, error: { code: -32002, message: 'Session not found' } })
       } else {
         sessionId = frame.params?.sessionId || baseSessionId
@@ -151,7 +168,13 @@ async function serveContractAcpFixture() {
         emitText('STALE_REPLAY_TEXT_MUST_NOT_APPEAR', sessionId)
         send({ id: frame.id, result: { sessionId, configOptions: configOptions() } })
       }
+    } else if (frame.method === 'session/set_mode') {
+      mode = frame.params?.modeId || mode
+      send({ id: frame.id, result: { currentModeId: mode } })
     } else if (frame.method === 'session/set_config_option') {
+      if (scenario === 'hang-config') {
+        continue
+      }
       if (frame.params?.configId === 'mode') mode = frame.params.value
       if (frame.params?.configId === 'model') model = frame.params.value
       send({ id: frame.id, result: { configOptions: configOptions() } })
@@ -172,6 +195,10 @@ async function serveContractAcpFixture() {
       }
       if (scenario === 'hold-before-output') {
         pendingPromptId = frame.id
+        continue
+      }
+      if (scenario === 'refuse-first-prompt') {
+        send({ id: frame.id, result: { stopReason: 'refusal' } })
         continue
       }
       if (errorNextPrompt) {
@@ -271,7 +298,7 @@ function makeFixtureHarness(
     recorded.cwds.push(options.cwd)
     const child = spawn(
       process.execPath,
-      ['-e', script, scenario === 'error-first-prompt' && recorded.spawnCount > 1 ? 'truncate' : scenario, DEFAULT_MODEL, SELECTED_MODEL, `${sessionPrefix}-${recorded.spawnCount}`, String(truncateLimit)],
+      ['-e', script, (scenario === 'error-first-prompt' || scenario === 'refuse-first-prompt') && recorded.spawnCount > 1 ? 'truncate' : scenario, DEFAULT_MODEL, SELECTED_MODEL, `${sessionPrefix}-${recorded.spawnCount}`, String(truncateLimit)],
       options,
     )
     recorded.children.push(child)
@@ -583,7 +610,7 @@ test('category 5: all stateful-delta brands reuse one session across 5 turns, de
     ]
 
     for (const turn of turnInputs) {
-      history.push(...turn.msgs)
+      for (const msg of turn.msgs) history.push(msg)
       const res = await collectChunks(adapter.stream({
         provider: agent.acp.providerId,
         model: SELECTED_MODEL,
@@ -616,83 +643,8 @@ test('category 5: all stateful-delta brands reuse one session across 5 turns, de
   }
 })
 
-test('category 6: real @deepseek-ai/dsh-llm LlmRuntime preserves context.contextWindow and isolates compaction calls', async (t) => {
-  const stateDir = await mkdtemp(join(tmpdir(), 'omnimux-acp-cat6-'))
-  t.after(() => rm(stateDir, { recursive: true, force: true }))
-  const antigravity = KNOWN_AGENTS.find((agent) => agent.id === 'antigravity')
-  const { adapter, recorded } = makeFixtureHarness('truncate', {
-    specOverride: { name: antigravity.name, ...antigravity.acp },
-    stateDir,
-  })
-  t.after(() => adapter.dispose())
-
-  const ctx = new Context()
-  const fiber = ctx.plugin(LlmRuntime)
-  await fiber
-  t.after(async () => {
-    await fiber.dispose()
-  })
-  ctx.llm.registerAdapter([antigravity.acp.providerId], adapter)
-
-  const info = await ctx.llm.resolveModelInfo(antigravity.acp.providerId, SELECTED_MODEL)
-  assert.deepEqual(info.context, { contextWindow: antigravity.acp.defaultContextWindow })
-
-  // Turn 1 on live stateful chat session.
-  const turn1 = await collectChunks(ctx.llm.stream({
-    provider: antigravity.acp.providerId,
-    model: SELECTED_MODEL,
-    sessionId: 'dsh-live-compaction',
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'Main turn 1 FINAL_SENTINEL_C1' }] }],
-  }))
-  assert.deepEqual(turn1.finish, { kind: 'stop' })
-  const mainReport1 = JSON.parse(turn1.text)
-  assert.equal(recorded.spawnCount, 1)
-
-  // Compaction request shares sessionId AND passes maxTokens -> must run in isolated ephemeral worker.
-  const compaction = await collectChunks(ctx.llm.stream({
-    provider: antigravity.acp.providerId,
-    model: SELECTED_MODEL,
-    sessionId: 'dsh-live-compaction',
-    purpose: 'compaction',
-    maxTokens: 2048,
-    messages: [
-      { id: 'msg-u1', role: 'user', content: [{ type: 'text', text: 'Old context' }] },
-      { id: 'msg-a1', role: 'assistant', source: { kind: 'model', provider: antigravity.acp.providerId, model: SELECTED_MODEL }, content: [{ type: 'text', text: 'Old reply' }] },
-      { id: 'msg-u2', role: 'user', content: [{ type: 'text', text: 'Summarize FINAL_SENTINEL_COMPACT' }] },
-    ],
-  }))
-  assert.deepEqual(compaction.finish, { kind: 'stop' })
-  assert.equal(recorded.spawnCount, 2, 'compaction must use an isolated ephemeral worker')
-  assert.equal(await waitChildExited(recorded.children[1]), true, 'compaction worker must exit immediately')
-
-  // Turn 2 on main session must STILL continue the original live worker as a delta turn.
-  const turn2 = await collectChunks(ctx.llm.stream({
-    provider: antigravity.acp.providerId,
-    model: SELECTED_MODEL,
-    sessionId: 'dsh-live-compaction',
-    messages: [
-      { id: 'msg-m1', role: 'user', content: [{ type: 'text', text: 'Main turn 1 FINAL_SENTINEL_C1' }] },
-      { id: 'msg-ma1', role: 'assistant', source: { kind: 'model', provider: antigravity.acp.providerId, model: SELECTED_MODEL }, content: [{ type: 'text', text: turn1.text }] },
-      { id: 'msg-m2', role: 'user', content: [{ type: 'text', text: 'Main turn 2 FINAL_SENTINEL_C2' }] },
-    ],
-  }))
-  const mainReport2 = JSON.parse(turn2.text)
-  assert.equal(recorded.spawnCount, 2, 'Turn 2 must reuse Turn 1 live worker')
-  assert.equal(mainReport2.sessionId, mainReport1.sessionId)
-  assert.equal(mainReport2.sessionPromptCount, 2)
-
-  // Oversized compaction prompt must surface CONTEXT_WINDOW_EXCEEDED through real LlmRuntime.
-  const overflow = await collectChunks(ctx.llm.stream({
-    provider: antigravity.acp.providerId,
-    model: SELECTED_MODEL,
-    sessionId: 'dsh-live-compaction',
-    purpose: 'compaction',
-    maxTokens: 2048,
-    messages: [{ role: 'user', content: [{ type: 'text', text: 'Z'.repeat(190 * 1024) }] }],
-  }))
-  assert.equal(overflow.finish?.kind, 'error')
-  assert.equal(overflow.finish?.failure?.code, 'CONTEXT_WINDOW_EXCEEDED')
-})
+// Category 6 (real @deepseek-ai/dsh-llm LlmRuntime integration) lives in
+// `acp-llm-runtime-contract.test.js`.
 
 test('category 7: restart resumes via session/resume and session/load, falls back on lost session, and rolls back pre-output cancel/error', async (t) => {
   const antigravity = KNOWN_AGENTS.find((agent) => agent.id === 'antigravity')
@@ -904,4 +856,205 @@ test('category 8: Cloud tool-call interleave, in-place history divergence, and r
   assert.equal(recorded.spawnCount, 4)
   assert.notEqual(repFork.sessionId, rep3.sessionId)
   assert.equal(repFork.sentinelSurvived, true)
+})
+
+test('review regressions: safe-mode on empty/legacy resume, init-fail cleanup, config-hang abort, refusal rollback, stopSession vs disposeSession, _meta rpcCode fallback, LRU eviction, and early return at block-end', async (t) => {
+  const antigravity = KNOWN_AGENTS.find((agent) => agent.id === 'antigravity')
+  const cursor = KNOWN_AGENTS.find((agent) => agent.id === 'cursor')
+
+  // 1. P1-1: resume returning {} under requireSafeMode: true (cursor) must fall back to session/new and lock mode.
+  const emptyResumeDir = await mkdtemp(join(tmpdir(), 'omnimux-acp-reg-empty-resume-'))
+  t.after(() => rm(emptyResumeDir, { recursive: true, force: true }))
+  const c1 = makeFixtureHarness('resume-native', { specOverride: { name: cursor.name, ...cursor.acp }, stateDir: emptyResumeDir })
+  const cr1 = await collectChunks(c1.adapter.stream({
+    provider: cursor.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'cursor-empty-resume',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Turn 1' }] }],
+  }))
+  await c1.adapter.stopSession('cursor-empty-resume')
+  assert.equal(await waitChildExited(c1.recorded.children[0]), true, 'stopSession must terminate live worker')
+  const c2 = makeFixtureHarness('resume-empty', { specOverride: { name: cursor.name, ...cursor.acp }, stateDir: emptyResumeDir })
+  t.after(() => c2.adapter.dispose())
+  const cr2 = await collectChunks(c2.adapter.stream({
+    provider: cursor.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'cursor-empty-resume',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'Turn 1' }] },
+      { role: 'assistant', source: { kind: 'model', provider: cursor.acp.providerId, model: SELECTED_MODEL }, content: [{ type: 'text', text: cr1.text }] },
+      { role: 'user', content: [{ type: 'text', text: 'Turn 2 FINAL_SENTINEL_SAFE' }] },
+    ],
+  }))
+  const cr2Report = JSON.parse(cr2.text)
+  assert.equal(cr2Report.sessionNewCount, 1, 'empty resume under requireSafeMode must fall back to session/new')
+  assert.equal(cr2Report.mode, 'plan')
+
+  // 2. P1-1: resume returning legacy `modes` applies applySafeMode (switches agent -> plan/ask).
+  const legacyModeDir = await mkdtemp(join(tmpdir(), 'omnimux-acp-reg-legacy-modes-'))
+  t.after(() => rm(legacyModeDir, { recursive: true, force: true }))
+  const m1 = makeFixtureHarness('resume-native', { specOverride: { name: cursor.name, ...cursor.acp }, stateDir: legacyModeDir })
+  const mr1 = await collectChunks(m1.adapter.stream({
+    provider: cursor.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'legacy-mode-sess',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'M1' }] }],
+  }))
+  await m1.adapter.dispose()
+  const m2 = makeFixtureHarness('resume-legacy-modes', { specOverride: { name: cursor.name, ...cursor.acp }, stateDir: legacyModeDir })
+  t.after(() => m2.adapter.dispose())
+  const mr2 = await collectChunks(m2.adapter.stream({
+    provider: cursor.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'legacy-mode-sess',
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'M1' }] },
+      { role: 'assistant', source: { kind: 'model', provider: cursor.acp.providerId, model: SELECTED_MODEL }, content: [{ type: 'text', text: mr1.text }] },
+      { role: 'user', content: [{ type: 'text', text: 'M2 FINAL_SENTINEL_LEGACY_MODE' }] },
+    ],
+  }))
+  const mr2Report = JSON.parse(mr2.text)
+  assert.equal(mr2Report.sessionResumeCount, 1)
+  assert.equal(mr2Report.mode, 'plan', 'legacy modes resume must lock safe mode before prompting')
+
+  // 3. P1-3: initialize failure cleans up spawned child process.
+  const initFail = makeFixtureHarness('init-fail', { specOverride: { name: antigravity.name, ...antigravity.acp } })
+  t.after(() => initFail.adapter.dispose())
+  await assert.rejects(
+    collectChunks(initFail.adapter.stream({
+      provider: antigravity.acp.providerId,
+      model: SELECTED_MODEL,
+      sessionId: 'init-fail-sess',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })),
+    { code: 'INVALID_RESPONSE' },
+  )
+  assert.equal(await waitChildExited(initFail.recorded.children[0]), true, 'initialize failure must kill spawned worker')
+
+  // 4. P1-2: hung session/set_config_option respects AbortSignal and kills child.
+  const hangCfg = makeFixtureHarness('hang-config', { specOverride: { name: antigravity.name, ...antigravity.acp } })
+  t.after(() => hangCfg.adapter.dispose())
+  const hangAc = new AbortController()
+  const hangPromise = collectChunks(hangCfg.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'hang-cfg-sess',
+    signal: hangAc.signal,
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+  }))
+  await delay(60)
+  hangAc.abort()
+  await assert.rejects(hangPromise, { code: 'ABORTED' })
+  assert.equal(await waitChildExited(hangCfg.recorded.children[0]), true, 'aborted control call must kill worker')
+
+  // 5. P1-6: CONTENT_REFUSED stops poisoned worker and rolls back cursor for clean retry.
+  const refDir = await mkdtemp(join(tmpdir(), 'omnimux-acp-reg-refusal-'))
+  t.after(() => rm(refDir, { recursive: true, force: true }))
+  const refHarness = makeFixtureHarness('refuse-first-prompt', { specOverride: { name: antigravity.name, ...antigravity.acp }, stateDir: refDir })
+  t.after(() => refHarness.adapter.dispose())
+  await assert.rejects(
+    collectChunks(refHarness.adapter.stream({
+      provider: antigravity.acp.providerId,
+      model: SELECTED_MODEL,
+      sessionId: 'refusal-sess',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'Retry after refusal FINAL_SENTINEL_REF' }] }],
+    })),
+    { code: 'CONTENT_REFUSED' },
+  )
+  assert.equal(await waitChildExited(refHarness.recorded.children[0]), true, 'CONTENT_REFUSED must retire worker before retry')
+  const refRetry = await collectChunks(refHarness.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'refusal-sess',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'Retry after refusal FINAL_SENTINEL_REF' }] }],
+  }))
+  assert.equal(JSON.parse(refRetry.text).sentinelSurvived, true)
+
+  // 6. P1-4: dispose() racing with in-flight resolveCommand spawns zero leaked workers.
+  let resolveCmd
+  const raceAdapter = new AcpCliAdapter({
+    spec: { name: antigravity.name, ...antigravity.acp },
+    listModels: async () => [{ id: SELECTED_MODEL, name: 'Target' }],
+    resolveCommand: () => new Promise((r) => { resolveCmd = r }),
+    spawnProcess: () => { throw new Error('must not spawn after dispose') },
+  })
+  const raceRun = collectChunks(raceAdapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'race-dispose',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
+  }))
+  await delay(20)
+  await raceAdapter.dispose()
+  resolveCmd({ bin: process.execPath, env: {} })
+  await assert.rejects(raceRun, { code: 'ABORTED' })
+
+  // 7. P2-1: _meta fallback triggers on -32602 but NOT on -32603.
+  const metaFallback = makeFixtureHarness('meta-invalid-params', { specOverride: { name: antigravity.name, ...antigravity.acp } })
+  t.after(() => metaFallback.adapter.dispose())
+  const mfRes = await collectChunks(metaFallback.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'meta-fb-sess',
+    system: 'INLINE_SYS_FALLBACK',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'hi FINAL_SENTINEL_MF' }] }],
+  }))
+  const mfRep = JSON.parse(mfRes.text)
+  assert.equal(mfRep.lastSessionNewMeta, null)
+  assert.ok(mfRep.promptTextHead.includes('INLINE_SYS_FALLBACK'))
+
+  const metaInternal = makeFixtureHarness('meta-internal-error', { specOverride: { name: antigravity.name, ...antigravity.acp } })
+  t.after(() => metaInternal.adapter.dispose())
+  await assert.rejects(
+    collectChunks(metaInternal.adapter.stream({
+      provider: antigravity.acp.providerId,
+      model: SELECTED_MODEL,
+      sessionId: 'meta-err-sess',
+      system: 'Do not mask -32603',
+      messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
+    })),
+    { code: 'INVALID_RESPONSE' },
+  )
+
+  // 8. P1-7 & P1-3: maxWorkers: 1 evicts oldest idle worker; early iterator.return() at block-end leaves worker idle/clean.
+  const lruDir = await mkdtemp(join(tmpdir(), 'omnimux-acp-reg-lru-'))
+  t.after(() => rm(lruDir, { recursive: true, force: true }))
+  const lruHarness = makeFixtureHarness('truncate', {
+    specOverride: { name: antigravity.name, ...antigravity.acp },
+    stateDir: lruDir,
+    maxWorkers: 1,
+  })
+  t.after(() => lruHarness.adapter.dispose())
+  await collectChunks(lruHarness.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'lru-1',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'first' }] }],
+  }))
+  await collectChunks(lruHarness.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'lru-2',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'second' }] }],
+  }))
+  assert.equal(await waitChildExited(lruHarness.recorded.children[0]), true, 'LRU must evict oldest idle worker')
+
+  const iter = lruHarness.adapter.stream({
+    provider: antigravity.acp.providerId,
+    model: SELECTED_MODEL,
+    sessionId: 'early-return-block-end',
+    messages: [{ role: 'user', content: [{ type: 'text', text: 'early return' }] }],
+  })
+  while (true) {
+    const step = await iter.next()
+    if (step.done) break
+    if (step.value?.type === 'block-end') {
+      await iter.return()
+      break
+    }
+  }
+  await lruHarness.adapter.dispose()
+  for (const child of lruHarness.recorded.children) {
+    assert.equal(await waitChildExited(child), true, 'all workers must exit cleanly after dispose')
+  }
 })

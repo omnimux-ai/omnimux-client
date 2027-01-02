@@ -289,8 +289,8 @@ function createPersistentClient(child, { name, maxProtocolBytes, protocolError }
         turn.cancelled = true
         try {
           send({ method: 'session/cancel', params: { sessionId } })
-        } catch {
-          // Process stdin already closed; caller will terminate worker.
+        } catch (error) {
+          debugLog('session/cancel write skipped', error?.code || error?.message)
         }
       },
     }
@@ -394,6 +394,7 @@ export class AcpSessionPool {
         providerId,
         dshSessionId,
         generation: 0,
+        disposed: false,
         queue: Promise.resolve(),
         worker: null,
         state: null,
@@ -459,6 +460,17 @@ export class AcpSessionPool {
     await this.#stopWorker(worker, options)
   }
 
+  #controlClient(worker, signal) {
+    const timeoutMs = this.#helpers.START_TIMEOUT_MS
+    return {
+      call: (method, params, opts) => worker.client.call(method, params, {
+        timeoutMs,
+        signal,
+        ...(opts && typeof opts === 'object' ? opts : {}),
+      }),
+    }
+  }
+
   async #evictExcessIdleWorkers(keepSlotKey) {
     const live = []
     for (const slot of this.#slots.values()) {
@@ -468,11 +480,15 @@ export class AcpSessionPool {
     }
     if (live.length <= this.#maxWorkers) return
     const candidates = live
-      .filter((slot) => slot.slotKey !== keepSlotKey && !slot.worker.active)
+      .filter((slot) => slot.slotKey !== keepSlotKey && !slot.disposed && !slot.worker.active)
       .sort((a, b) => a.worker.lastUsedAt - b.worker.lastUsedAt)
+      .map((slot) => ({ slot, generation: slot.worker.generation }))
     let excess = live.length - this.#maxWorkers
-    for (const slot of candidates) {
+    for (const { slot, generation } of candidates) {
       if (excess <= 0) break
+      // Re-verify immediately before stopping so a worker that just began a turn is never killed mid-flight.
+      if (slot.disposed || this.#slots.get(slot.slotKey) !== slot) continue
+      if (slot.worker?.generation !== generation || slot.worker.active) continue
       excess -= 1
       await this.#stopSlotWorker(slot, { sendClose: true })
     }
@@ -490,6 +506,7 @@ export class AcpSessionPool {
       ephemeralCwd = await mkdtemp(join(tmpdir(), 'omnimux-acp-'))
       cwd = await realpath(ephemeralCwd)
     }
+    let worker = null
     try {
       this.#helpers.throwIfAborted(signal, name)
       const child = this.#spawnProcess(command.bin, args, {
@@ -512,7 +529,7 @@ export class AcpSessionPool {
       child.stdin.on('error', () => client.fail(this.#helpers.protocolError(name, 'closed its ACP input')))
 
       const gen = ++this.#nextGeneration
-      const worker = {
+      worker = {
         generation: gen,
         child,
         close,
@@ -546,7 +563,6 @@ export class AcpSessionPool {
         { timeoutMs: this.#helpers.START_TIMEOUT_MS, signal },
       )
       if (initialized?.protocolVersion !== 1) {
-        await this.#stopWorker(worker)
         throw this.#helpers.protocolError(name, 'does not support ACP version 1')
       }
       worker.agentCapabilities = initialized?.agentCapabilities && typeof initialized.agentCapabilities === 'object'
@@ -554,7 +570,9 @@ export class AcpSessionPool {
         : {}
       return worker
     } catch (error) {
-      if (ephemeralCwd) {
+      if (worker) {
+        await this.#stopWorker(worker)
+      } else if (ephemeralCwd) {
         await rm(ephemeralCwd, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined)
       }
       throw error
@@ -572,12 +590,16 @@ export class AcpSessionPool {
         { timeoutMs: this.#helpers.START_TIMEOUT_MS, signal },
       )
     } catch (error) {
-      if (!sessionNewMeta
-        || error?.code !== 'INVALID_RESPONSE'
-        || signal?.aborted) {
+      const canFallbackWithoutMeta = Boolean(
+        sessionNewMeta
+        && !worker.client.isClosed()
+        && !signal?.aborted
+        && (error?.rpcCode === -32602 || error?.rpcCode === -32600),
+      )
+      if (!canFallbackWithoutMeta) {
         throw error
       }
-      debugLog('session/new rejected _meta, retrying without _meta', error?.message || error)
+      debugLog('session/new rejected _meta params, retrying without _meta', error?.message || error)
       usedMetaFallback = true
       opened = await worker.client.call('session/new', baseParams, {
         timeoutMs: this.#helpers.START_TIMEOUT_MS,
@@ -588,7 +610,7 @@ export class AcpSessionPool {
       throw this.#helpers.protocolError(this.#spec.name)
     }
     worker.cliSessionId = opened.sessionId
-    worker.session = await this.#helpers.applySafeMode(worker.client, opened, this.#spec)
+    worker.session = await this.#helpers.applySafeMode(this.#controlClient(worker, signal), opened, this.#spec)
     worker.currentModel = ''
     worker.currentEffort = undefined
     return { usedMetaFallback }
@@ -606,20 +628,35 @@ export class AcpSessionPool {
     const acceptResumed = async (resumed) => {
       const resolvedId = this.#helpers.validId(resumed?.sessionId) ? resumed.sessionId : targetSessionId
       const normalized = { ...(resumed && typeof resumed === 'object' ? resumed : {}), sessionId: resolvedId }
-      const hasMetadata = (Array.isArray(normalized.configOptions) && normalized.configOptions.length > 0)
+      const hasModes = Boolean(
+        normalized.modes
+        && (normalized.modes.currentModeId || Array.isArray(normalized.modes.availableModes)),
+      )
+      const hasModels = (Array.isArray(normalized.configOptions) && normalized.configOptions.length > 0)
         || (Array.isArray(normalized.models?.availableModels) && normalized.models.availableModels.length > 0)
-      if (!hasMetadata) {
-        if (persistedModel !== expectedModel || (persistedEffort ?? '') !== (expectedEffort ?? '')) {
-          return false
-        }
+      const matchesPersisted = persistedModel === expectedModel
+        && (persistedEffort ?? '') === (expectedEffort ?? '')
+
+      if (!hasModes && !hasModels) {
+        if (this.#spec?.requireSafeMode === true || !matchesPersisted) return false
         worker.cliSessionId = resolvedId
         worker.session = normalized
         worker.currentModel = expectedModel
         worker.currentEffort = expectedEffort
         return true
       }
+
+      const safeSession = await this.#helpers.applySafeMode(this.#controlClient(worker, signal), normalized, this.#spec)
+      if (!hasModels) {
+        if (!matchesPersisted) return false
+        worker.cliSessionId = resolvedId
+        worker.session = safeSession
+        worker.currentModel = expectedModel
+        worker.currentEffort = expectedEffort
+        return true
+      }
       worker.cliSessionId = resolvedId
-      worker.session = await this.#helpers.applySafeMode(worker.client, normalized, this.#spec)
+      worker.session = safeSession
       worker.currentModel = ''
       worker.currentEffort = undefined
       return true
@@ -631,9 +668,13 @@ export class AcpSessionPool {
           { sessionId: targetSessionId, cwd: worker.cwd, mcpServers: [] },
           { timeoutMs: this.#helpers.START_TIMEOUT_MS, signal },
         )
-        if (await acceptResumed(resumed)) return true
+        if (await acceptResumed(resumed)) return { ok: true, poisoned: false }
       } catch (error) {
         if (error?.code === 'ACCOUNT_SIGN_IN_REQUIRED' || error?.code === 'ABORTED' || signal?.aborted) throw error
+        if (error?.code === 'TIMEOUT') {
+          debugLog('session/resume timed out, respawning for handoff', error?.message || error)
+          return { ok: false, poisoned: true }
+        }
         debugLog('session/resume failed, falling back', error?.message || error)
       }
     }
@@ -644,26 +685,31 @@ export class AcpSessionPool {
           { sessionId: targetSessionId, cwd: worker.cwd, mcpServers: [] },
           { timeoutMs: this.#helpers.START_TIMEOUT_MS, signal },
         )
-        if (await acceptResumed(loaded)) return true
+        if (await acceptResumed(loaded)) return { ok: true, poisoned: false }
       } catch (error) {
         if (error?.code === 'ACCOUNT_SIGN_IN_REQUIRED' || error?.code === 'ABORTED' || signal?.aborted) throw error
+        if (error?.code === 'TIMEOUT') {
+          debugLog('session/load timed out, respawning for handoff', error?.message || error)
+          return { ok: false, poisoned: true }
+        }
         debugLog('session/load failed, falling back', error?.message || error)
       }
     }
-    return false
+    return { ok: false, poisoned: false }
   }
 
-  async #applyModelAndEffort(worker, model, reasoningEffort) {
+  async #applyModelAndEffort(worker, model, reasoningEffort, signal) {
+    const control = this.#controlClient(worker, signal)
     let session = worker.session
     if (model && model !== worker.currentModel) {
-      session = await this.#helpers.selectModel(worker.client, session, this.#spec, model)
+      session = await this.#helpers.selectModel(control, session, this.#spec, model)
       worker.session = session
       worker.currentModel = model
       // Model changes can reset dependent reasoning option defaults.
       worker.currentEffort = undefined
     }
     if (reasoningEffort !== undefined && reasoningEffort !== worker.currentEffort) {
-      session = await this.#helpers.selectReasoningEffort(worker.client, session, this.#spec, reasoningEffort, model)
+      session = await this.#helpers.selectReasoningEffort(control, session, this.#spec, reasoningEffort, model)
       worker.session = session
       worker.currentEffort = reasoningEffort
     }
@@ -682,6 +728,7 @@ export class AcpSessionPool {
     const providerId = options.provider || this.#spec.providerId
     const dshSessionId = String(options.sessionId).trim()
     const slot = this.#getSlot(providerId, dshSessionId)
+    const isCurrentSlot = () => !this.#disposed && !slot.disposed && this.#slots.get(slot.slotKey) === slot
 
     // Serialize overlapping requests for the same DSH session id.
     let releaseLock
@@ -689,25 +736,44 @@ export class AcpSessionPool {
     slot.queue = new Promise((resolve) => { releaseLock = resolve })
     await prevQueue.catch(() => undefined)
 
+    let worker = null
+    let promptHandle = null
+    let sawOutput = false
+    let finishedNormally = false
+    let abortedBySignal = false
+    let checkpoint = null
+    let onAbort = null
+
     try {
       this.#helpers.throwIfAborted(options.signal, name)
-      if (this.#disposed) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
+      if (!isCurrentSlot()) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
       this.#clearIdleTimer(slot)
 
       if (!slot.stateLoaded) {
         slot.state = await this.#store.load(providerId, dshSessionId)
         slot.stateLoaded = true
       }
+      if (!isCurrentSlot()) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
 
-      const checkpoint = slot.state ? structuredClone(slot.state) : null
+      checkpoint = slot.state ? structuredClone(slot.state) : null
       let plan = planAcpTurn({ state: slot.state, options, spec: this.#spec })
       let promptBuilt = buildPromptForPlan({ plan, spec: this.#spec, purpose: options.purpose })
 
       const command = await resolveCommandFn()
       this.#helpers.throwIfAborted(options.signal, name)
+      if (!isCurrentSlot()) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
 
-      let worker = null
       let reusedLive = false
+      const openHandoffOnWorker = async (targetWorker) => {
+        const { usedMetaFallback } = await this.#openNewSession(targetWorker, promptBuilt.sessionNewMeta, options.signal)
+        if (usedMetaFallback) {
+          promptBuilt = buildPromptForPlan({
+            plan,
+            spec: { ...this.#spec, systemPromptMeta: undefined },
+            purpose: options.purpose,
+          })
+        }
+      }
 
       if (plan.mode === 'delta' && isWorkerAlive(slot.worker) && slot.worker.cliSessionId === slot.state?.cliSessionId) {
         worker = slot.worker
@@ -716,70 +782,62 @@ export class AcpSessionPool {
       } else if (plan.mode === 'delta' && slot.state?.cliSessionId) {
         await this.#stopSlotWorker(slot, { sendClose: false })
         worker = await this.#spawnWorker(slot, command, options.signal)
-        slot.worker = worker
-        let resumed = false
-        try {
-          resumed = await this.#tryResumeSession(worker, slot.state.cliSessionId, options.signal, {
-            expectedModel: options.model,
-            expectedEffort: options.reasoningEffort,
-            persistedModel: slot.state.modelId,
-            persistedEffort: slot.state.reasoningEffort,
-          })
-        } catch (error) {
-          await this.#stopSlotWorker(slot, { sendClose: false })
-          throw error
+        if (!isCurrentSlot()) {
+          await this.#stopWorker(worker)
+          worker = null
+          throw new LlmError(name + ' adapter is disposed', 'ABORTED')
         }
-        if (!resumed) {
+        slot.worker = worker
+        const resumeResult = await this.#tryResumeSession(worker, slot.state.cliSessionId, options.signal, {
+          expectedModel: options.model,
+          expectedEffort: options.reasoningEffort,
+          persistedModel: slot.state.modelId,
+          persistedEffort: slot.state.reasoningEffort,
+        })
+        if (!resumeResult.ok) {
+          if (resumeResult.poisoned) {
+            await this.#stopSlotWorker(slot, { sendClose: false })
+            worker = await this.#spawnWorker(slot, command, options.signal)
+            if (!isCurrentSlot()) {
+              await this.#stopWorker(worker)
+              worker = null
+              throw new LlmError(name + ' adapter is disposed', 'ABORTED')
+            }
+            slot.worker = worker
+          }
           plan = {
             ...plan,
             mode: 'handoff',
-            reason: 'resume-failed',
+            reason: resumeResult.poisoned ? 'resume-timeout' : 'resume-failed',
             deltaRecords: plan.records,
           }
           promptBuilt = buildPromptForPlan({ plan, spec: this.#spec, purpose: options.purpose })
-          try {
-            const { usedMetaFallback } = await this.#openNewSession(worker, promptBuilt.sessionNewMeta, options.signal)
-            if (usedMetaFallback) {
-              promptBuilt = buildPromptForPlan({
-                plan,
-                spec: { ...this.#spec, systemPromptMeta: undefined },
-                purpose: options.purpose,
-              })
-            }
-          } catch (error) {
-            await this.#stopSlotWorker(slot, { sendClose: false })
-            throw error
-          }
+          await openHandoffOnWorker(worker)
         }
       } else {
         await this.#stopSlotWorker(slot, { sendClose: true })
         worker = await this.#spawnWorker(slot, command, options.signal)
-        slot.worker = worker
-        try {
-          const { usedMetaFallback } = await this.#openNewSession(worker, promptBuilt.sessionNewMeta, options.signal)
-          if (usedMetaFallback) {
-            promptBuilt = buildPromptForPlan({
-              plan,
-              spec: { ...this.#spec, systemPromptMeta: undefined },
-              purpose: options.purpose,
-            })
-          }
-        } catch (error) {
-          await this.#stopSlotWorker(slot, { sendClose: false })
-          throw error
+        if (!isCurrentSlot()) {
+          await this.#stopWorker(worker)
+          worker = null
+          throw new LlmError(name + ' adapter is disposed', 'ABORTED')
         }
+        slot.worker = worker
+        await openHandoffOnWorker(worker)
       }
 
       // Align model & reasoning effort; if a reused live session refuses switching models in-place,
       // invalidate it and fall back cleanly to a fresh handoff session.
       try {
-        await this.#applyModelAndEffort(worker, options.model, options.reasoningEffort)
+        await this.#applyModelAndEffort(worker, options.model, options.reasoningEffort, options.signal)
       } catch (error) {
         if (reusedLive
           && error instanceof LlmError
           && error.code === 'INVALID_RESPONSE'
-          && !options.signal?.aborted) {
+          && !options.signal?.aborted
+          && isCurrentSlot()) {
           await this.#stopSlotWorker(slot, { sendClose: true })
+          worker = null
           plan = {
             ...plan,
             mode: 'handoff',
@@ -788,136 +846,161 @@ export class AcpSessionPool {
           }
           promptBuilt = buildPromptForPlan({ plan, spec: this.#spec, purpose: options.purpose })
           worker = await this.#spawnWorker(slot, command, options.signal)
-          slot.worker = worker
-          const { usedMetaFallback } = await this.#openNewSession(worker, promptBuilt.sessionNewMeta, options.signal)
-          if (usedMetaFallback) {
-            promptBuilt = buildPromptForPlan({
-              plan,
-              spec: { ...this.#spec, systemPromptMeta: undefined },
-              purpose: options.purpose,
-            })
+          if (!isCurrentSlot()) {
+            await this.#stopWorker(worker)
+            worker = null
+            throw new LlmError(name + ' adapter is disposed', 'ABORTED')
           }
-          await this.#applyModelAndEffort(worker, options.model, options.reasoningEffort)
+          slot.worker = worker
+          await openHandoffOnWorker(worker)
+          await this.#applyModelAndEffort(worker, options.model, options.reasoningEffort, options.signal)
         } else {
-          await this.#stopSlotWorker(slot, { sendClose: false })
           throw error
         }
       }
 
       this.#helpers.throwIfAborted(options.signal, name)
+      if (!isCurrentSlot()) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
 
-      const promptHandle = worker.client.beginPrompt(worker.cliSessionId, promptBuilt.promptText, {
+      promptHandle = worker.client.beginPrompt(worker.cliSessionId, promptBuilt.promptText, {
         timeoutMs: this.#helpers.PROMPT_TIMEOUT_MS,
       })
       let answer = ''
-      let sawOutput = false
       let turnUsage = null
-      let abortedBySignal = false
-      let finishedNormally = false
-      const onAbort = () => {
+      onAbort = () => {
         abortedBySignal = true
-        promptHandle.cancel()
-        promptHandle.queue.fail(this.#helpers.abortError(name))
+        promptHandle?.cancel()
+        promptHandle?.queue.fail(this.#helpers.abortError(name))
       }
       options.signal?.addEventListener('abort', onAbort, { once: true })
 
-      try {
-        while (true) {
-          const item = await promptHandle.queue.next()
-          if (item.done) break
-          const { sessionId: updatedSession, update } = item.value ?? {}
-          if (updatedSession !== worker.cliSessionId) continue
-          if (update?.sessionUpdate === 'agent_message_chunk'
-            && update.content?.type === 'text'
-            && typeof update.content.text === 'string'
-            && update.content.text) {
-            if (!sawOutput) {
-              sawOutput = true
-              yield { type: 'block-start', index: 0, blockType: 'text' }
-            }
-            answer += update.content.text
-            yield { type: 'text-delta', index: 0, text: update.content.text }
-          } else if (update?.sessionUpdate === 'usage_update') {
-            const parsed = parseUsageUpdate(update)
-            if (parsed) turnUsage = parsed
-          }
-        }
-        const result = await promptHandle.settled
-        if (abortedBySignal || options.signal?.aborted) {
-          throw this.#helpers.abortError(name)
-        }
-        const reason = result?.stopReason
-        if (reason === 'cancelled') throw new LlmError(name + ' cancelled the conversation', 'ABORTED')
-        if (reason === 'refusal') throw new LlmError(name + ' refused the message', 'CONTENT_REFUSED')
-        if (reason !== 'end_turn' && reason !== 'max_tokens') {
-          throw this.#helpers.protocolError(name, 'did not complete the conversation')
-        }
-        if (!answer.trim()) throw new LlmError(name + ' returned no message text', 'EMPTY_RESPONSE')
-        finishedNormally = true
-
-        yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
-        if (turnUsage) yield { type: 'usage', usage: turnUsage }
-
-        const previousSnapshots = plan.mode === 'delta' && slot.state?.lastSentSnapshots
-          ? slot.state.lastSentSnapshots
-          : {}
-        const updatedSnapshots = {
-          ...previousSnapshots,
-          ...extractLatestSnapshotsMap(plan.mode === 'delta' ? plan.deltaRecords : plan.records),
-        }
-        const nextState = {
-          version: 1,
-          providerId,
-          dshSessionId,
-          cliSessionId: worker.cliSessionId,
-          modelId: options.model,
-          reasoningEffort: options.reasoningEffort ?? '',
-          systemPromptHash: plan.systemPromptHash,
-          deliveredKeys: [...plan.allKeys, `assistant:${sha256Hex(answer)}`],
-          lastSentSnapshots: updatedSnapshots,
-          updatedAt: this.#now(),
-        }
-        slot.state = nextState
-        worker.active = false
-        worker.lastUsedAt = this.#now()
-        await this.#store.save(providerId, dshSessionId, nextState)
-        this.#armIdleTimer(slot, worker)
-        void this.#evictExcessIdleWorkers(slot.slotKey)
-
-        yield { type: 'finish', reason: { kind: reason === 'max_tokens' ? 'max-tokens' : 'stop' } }
-      } catch (error) {
-        if (!finishedNormally) {
-          promptHandle.cancel()
-          const acked = await waitWithTimeout(promptHandle.settled, this.#cancelAckTimeoutMs)
-          // Never leave a live worker with potentially poisoned half-turn state.
-          if (!acked || sawOutput || abortedBySignal || options.signal?.aborted || !(error instanceof LlmError) || error.code === 'ABORTED' || error.code === 'TIMEOUT' || error.code === 'INVALID_RESPONSE') {
-            await this.#stopSlotWorker(slot, { sendClose: false })
-          } else {
-            worker.active = false
-            worker.lastUsedAt = this.#now()
-            this.#armIdleTimer(slot, worker)
-          }
+      while (true) {
+        const item = await promptHandle.queue.next()
+        if (item.done) break
+        const { sessionId: updatedSession, update } = item.value ?? {}
+        if (updatedSession !== worker.cliSessionId) continue
+        if (update?.sessionUpdate === 'agent_message_chunk'
+          && update.content?.type === 'text'
+          && typeof update.content.text === 'string'
+          && update.content.text) {
           if (!sawOutput) {
-            slot.state = checkpoint
+            sawOutput = true
+            yield { type: 'block-start', index: 0, blockType: 'text' }
           }
-        }
-        if (abortedBySignal || options.signal?.aborted) {
-          throw this.#helpers.abortError(name)
-        }
-        throw error
-      } finally {
-        options.signal?.removeEventListener('abort', onAbort)
-        if (!finishedNormally && slot.worker === worker && worker.active) {
-          // Consumer abandoned generator via iterator.return().
-          promptHandle.cancel()
-          await waitWithTimeout(promptHandle.settled, this.#cancelAckTimeoutMs)
-          await this.#stopSlotWorker(slot, { sendClose: false })
-          if (!sawOutput) slot.state = checkpoint
+          answer += update.content.text
+          yield { type: 'text-delta', index: 0, text: update.content.text }
+        } else if (update?.sessionUpdate === 'usage_update') {
+          const parsed = parseUsageUpdate(update)
+          if (parsed) turnUsage = parsed
         }
       }
+      const result = await promptHandle.settled
+      if (abortedBySignal || options.signal?.aborted) {
+        throw this.#helpers.abortError(name)
+      }
+      const reason = result?.stopReason
+      if (reason === 'cancelled') throw new LlmError(name + ' cancelled the conversation', 'ABORTED')
+      if (reason === 'refusal') throw new LlmError(name + ' refused the message', 'CONTENT_REFUSED')
+      if (reason !== 'end_turn' && reason !== 'max_tokens') {
+        throw this.#helpers.protocolError(name, 'did not complete the conversation')
+      }
+      if (!answer.trim()) throw new LlmError(name + ' returned no message text', 'EMPTY_RESPONSE')
+      if (!isCurrentSlot()) throw new LlmError(name + ' adapter is disposed', 'ABORTED')
+
+      const previousSnapshots = plan.mode === 'delta' && slot.state?.lastSentSnapshots
+        ? slot.state.lastSentSnapshots
+        : {}
+      const updatedSnapshots = {
+        ...previousSnapshots,
+        ...extractLatestSnapshotsMap(plan.mode === 'delta' ? plan.deltaRecords : plan.records),
+      }
+      const nextState = {
+        version: 1,
+        providerId,
+        dshSessionId,
+        cliSessionId: worker.cliSessionId,
+        modelId: options.model,
+        reasoningEffort: options.reasoningEffort ?? '',
+        systemPromptHash: plan.systemPromptHash,
+        deliveredKeys: [...plan.allKeys, `assistant:${sha256Hex(answer)}`],
+        lastSentSnapshots: updatedSnapshots,
+        updatedAt: this.#now(),
+      }
+      await this.#store.save(providerId, dshSessionId, nextState)
+      if (!isCurrentSlot()) {
+        throw new LlmError(name + ' adapter is disposed', 'ABORTED')
+      }
+      slot.state = nextState
+      worker.active = false
+      worker.lastUsedAt = this.#now()
+      this.#armIdleTimer(slot, worker)
+      void this.#evictExcessIdleWorkers(slot.slotKey).catch((err) => debugLog('evict failed', err?.message || err))
+      finishedNormally = true
+
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: answer } }
+      if (turnUsage) yield { type: 'usage', usage: turnUsage }
+      yield { type: 'finish', reason: { kind: reason === 'max_tokens' ? 'max-tokens' : 'stop' } }
+    } catch (error) {
+      if (!finishedNormally) {
+        const handle = promptHandle
+        const activeWorker = worker
+        promptHandle = null
+        worker = null
+        if (handle) {
+          handle.cancel()
+          await waitWithTimeout(handle.settled, this.#cancelAckTimeoutMs)
+        }
+        // Always retire the worker on any failure/rollback (including CONTENT_REFUSED and EMPTY_RESPONSE)
+        // so the live CLI session can never stay out of sync with the rolled-back cursor.
+        if (activeWorker && slot.worker === activeWorker) {
+          await this.#stopSlotWorker(slot, { sendClose: false })
+        } else if (activeWorker) {
+          await this.#stopWorker(activeWorker)
+        }
+        if (!sawOutput && checkpoint !== undefined) {
+          slot.state = checkpoint
+        }
+      }
+      if (abortedBySignal || options.signal?.aborted) {
+        throw this.#helpers.abortError(name)
+      }
+      throw error
     } finally {
+      if (onAbort) options.signal?.removeEventListener('abort', onAbort)
+      if (!finishedNormally) {
+        const handle = promptHandle
+        const activeWorker = worker
+        promptHandle = null
+        worker = null
+        if (handle) {
+          handle.cancel()
+          await waitWithTimeout(handle.settled, this.#cancelAckTimeoutMs)
+        }
+        if (activeWorker && slot.worker === activeWorker) {
+          await this.#stopSlotWorker(slot, { sendClose: false })
+        } else if (activeWorker) {
+          await this.#stopWorker(activeWorker)
+        }
+        if (!sawOutput && checkpoint !== undefined) {
+          slot.state = checkpoint
+        }
+      }
       releaseLock()
     }
+  }
+
+  async stopSession(dshSessionId) {
+    const key = String(dshSessionId ?? '').trim()
+    if (!key) return
+    const targets = []
+    for (const [slotKey, slot] of this.#slots.entries()) {
+      if (slot.dshSessionId === key) {
+        slot.disposed = true
+        targets.push(slot)
+        this.#slots.delete(slotKey)
+      }
+    }
+    await Promise.allSettled(targets.map((slot) => this.#stopSlotWorker(slot, { sendClose: true })))
   }
 
   async disposeSession(dshSessionId) {
@@ -926,12 +1009,14 @@ export class AcpSessionPool {
     const targets = []
     for (const [slotKey, slot] of this.#slots.entries()) {
       if (slot.dshSessionId === key) {
+        slot.disposed = true
         targets.push(slot)
         this.#slots.delete(slotKey)
       }
     }
     await Promise.allSettled(targets.map(async (slot) => {
       await this.#stopSlotWorker(slot, { sendClose: true })
+      await slot.queue.catch(() => undefined)
       await this.#store.delete(slot.providerId, slot.dshSessionId)
     }))
     // Also clean persisted state if no live slot existed in memory (e.g. cold restart delete).
@@ -943,6 +1028,7 @@ export class AcpSessionPool {
   async dispose() {
     this.#disposed = true
     const slots = [...this.#slots.values()]
+    for (const slot of slots) slot.disposed = true
     this.#slots.clear()
     await Promise.allSettled(slots.map((slot) => this.#stopSlotWorker(slot, { sendClose: true })))
   }
