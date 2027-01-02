@@ -436,3 +436,80 @@ test('parseToolErrorSince and summarizeToolErrorLogs support ISO-8601, relative 
   assert.equal(parsed.since, '2026-12-30T09:00:00.000Z')
   assert.equal(parsed.windowHours, null)
 })
+
+test('clip_diagnostics reports with ok:false write zero error-log entries while real failures still log', async (t) => {
+  resetToolErrorLogState()
+  const home = await makeTempDir(t)
+  const dir = toolErrorLogDir(home)
+  const handlers = new Map()
+  const ctx = {
+    on(event, fn) {
+      handlers.set(event, fn)
+      return () => handlers.delete(event)
+    },
+    effect(fn) { return fn },
+  }
+  const fixedNow = new Date('2026-12-29T10:00:00.000Z')
+  const mounted = mountToolErrorLog(ctx, { dir, now: () => fixedNow })
+  const agent = { id: 'omni-agent', name: 'omni-agent', session: { id: 'sess-diag-1' } }
+
+  const basicReport = {
+    projectId: 'clip_demo_01',
+    revision: 2,
+    ok: false,
+    issueCount: 1,
+    issues: [{ code: 'timeline_gap', message: 'No visible video covers this interval.', fromSec: 1, toSec: 3 }],
+  }
+  const relinkReport = {
+    projectId: 'clip_demo_01',
+    revision: 3,
+    ok: false,
+    issueCount: 1,
+    issues: [{ code: 'media_missing', message: 'Media source is unavailable.', mediaId: 'media_demo_01', reason: 'cache_miss_recoverable', recoverable: true }],
+    relinkSummary: {
+      missingMediaCount: 1,
+      recoverableCount: 1,
+      driftedCount: 0,
+      ambiguousCount: 0,
+      unlinkedCount: 0,
+      unimportedUpstreamCount: 1,
+    },
+    unimportedUpstreams: [{ sourceNodeId: 'node_demo', outputIndex: 0, name: 'clip.mp4', materialType: 'video', durationSec: 5 }],
+  }
+
+  for (const payload of [basicReport, relinkReport]) {
+    const exec = { token: Symbol('diag'), name: 'clip_diagnostics', agent, arguments: { projectId: 'clip_demo_01' } }
+    const result = { isError: false, content: [{ type: 'text', text: JSON.stringify(payload) }] }
+    await handlers.get('tools/execute')(exec, async () => result)
+    handlers.get('tools/result')(exec, result)
+  }
+  await flushToolErrorLog()
+  const emptySummary = await summarizeToolErrorLogs({ dir, now: fixedNow })
+  assert.equal(emptySummary.exists, false)
+  assert.equal(emptySummary.total, 0)
+
+  const envExec = { token: Symbol('env'), name: 'clip_diagnostics', agent, arguments: { projectId: 'clip_demo_01' } }
+  const envResult = {
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify({ ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' }) }],
+  }
+  await handlers.get('tools/execute')(envExec, async () => envResult)
+  handlers.get('tools/result')(envExec, envResult)
+
+  const thrownExec = { token: Symbol('thrown'), name: 'clip_diagnostics', agent, arguments: { projectId: 'clip_demo_01' } }
+  const thrownResult = {
+    isError: true,
+    error: { message: 'Project not found', info: { name: 'ClipDomainError', code: 'not-found' } },
+  }
+  await handlers.get('tools/execute')(thrownExec, async () => thrownResult)
+  handlers.get('tools/result')(thrownExec, thrownResult)
+
+  await flushToolErrorLog()
+  mounted.dispose()
+
+  const summary = await summarizeToolErrorLogs({ dir, now: fixedNow })
+  assert.equal(summary.exists, true)
+  assert.equal(summary.total, 2)
+  assert.equal(summary.thrownCount, 1)
+  assert.equal(summary.envelopeCount, 1)
+})

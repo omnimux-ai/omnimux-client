@@ -50,6 +50,31 @@ function pickMachineCode(value) {
   return MACHINE_CODE_RE.test(trimmed) ? trimmed : ''
 }
 
+// Diagnostic tools (e.g. clip_diagnostics) use `ok: false` as a domain health flag
+// alongside `issueCount === issues.length` and coded issue objects, not as a tool failure.
+function isDiagnosticReportEnvelope(parsed) {
+  if (!parsed || parsed.ok !== false) return false
+  if (
+    parsed.error !== undefined
+    || parsed.code !== undefined
+    || parsed.reason !== undefined
+    || parsed.message !== undefined
+    || parsed.remediation !== undefined
+    || parsed.applied === false
+    || (Array.isArray(parsed.errors) && parsed.errors.length > 0)
+    || (parsed.status !== undefined && parsed.status !== 'ok')
+  ) return false
+  if (!Array.isArray(parsed.issues) || parsed.issues.length === 0) return false
+  if (!Number.isInteger(parsed.issueCount) || parsed.issueCount !== parsed.issues.length) return false
+  return parsed.issues.every((item) => (
+    item !== null
+    && typeof item === 'object'
+    && !Array.isArray(item)
+    && typeof item.code === 'string'
+    && item.code.trim().length > 0
+  ))
+}
+
 function detectEnvelopeErrorCode(result) {
   if (!Array.isArray(result?.content)) return null
   for (const block of result.content) {
@@ -67,6 +92,7 @@ function detectEnvelopeErrorCode(result) {
     const env = parsed.error && typeof parsed.error === 'object' ? parsed.error : null
     const errCode = pickMachineCode(parsed.error) || pickMachineCode(env?.code)
     if (parsed.ok === false) {
+      if (isDiagnosticReportEnvelope(parsed)) continue
       return errCode || 'tool-failed'
     }
     if (parsed.ok === true && parsed.applied === false && typeof parsed.code === 'string' && parsed.code.trim()) {
