@@ -137,7 +137,11 @@ function observeSsrScripts(): void {
   const startTarget = document.documentElement || document
   observer.observe(startTarget, { childList: true, subtree: true, characterData: true })
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', () => { scanExistingSsrScripts() }, { once: true })
+    const onDomReady = (): void => {
+      document.removeEventListener('DOMContentLoaded', onDomReady)
+      scanExistingSsrScripts()
+    }
+    document.addEventListener('DOMContentLoaded', onDomReady, { once: true })
   }
   scanExistingSsrScripts()
 }
