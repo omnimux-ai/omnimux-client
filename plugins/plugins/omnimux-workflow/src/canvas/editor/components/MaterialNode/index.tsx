@@ -1563,9 +1563,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
   draggingRef.current = Boolean(dragging);
   const configPanelWidthRef = useRef(DEFAULT_ORIGIN_PANEL_SHELL_WIDTH);
   configPanelWidthRef.current = resolveConfigPanelShellWidth(nodeData);
+  const revealedPanelNodeIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!showConfigPanel || draggingRef.current) return undefined;
+    if (!showConfigPanel) {
+      revealedPanelNodeIdRef.current = null;
+      return undefined;
+    }
+    if (dragging) return undefined;
     if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return undefined;
     let cancelled = false;
     let raf1: number | null = null;
@@ -1593,11 +1598,14 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       raf2 = requestAnimationFrame(() => {
         raf2 = null;
         if (cancelled || draggingRef.current) return;
-        handleRevealNodeForTool({
-          nodeId: id,
-          carrier: 'downstream',
-          panelWidthPx: configPanelWidthRef.current,
-        });
+        if (revealedPanelNodeIdRef.current !== id) {
+          revealedPanelNodeIdRef.current = id;
+          handleRevealNodeForTool({
+            nodeId: id,
+            carrier: 'downstream',
+            panelWidthPx: configPanelWidthRef.current,
+          });
+        }
         if (typeof ResizeObserver === 'undefined') return;
         panelEl = findCanvasNodeElement(id)?.querySelector<HTMLElement>('.wf-panel-shell') ?? null;
         if (!panelEl) return;
@@ -1609,11 +1617,10 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         observer = new ResizeObserver(() => {
           if (cancelled || !panelEl) return;
           const nextHeight = panelEl.getBoundingClientRect().height;
-          if (nextHeight < lastHeight) {
+          if (nextHeight < lastHeight || primaryPointerDown || draggingRef.current) {
             lastHeight = nextHeight;
             return;
           }
-          if (primaryPointerDown || draggingRef.current) return;
           if (nextHeight > lastHeight + 24) {
             lastHeight = nextHeight;
             if (resizeRaf !== null && typeof cancelAnimationFrame === 'function') {
@@ -1649,7 +1656,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         window.removeEventListener('blur', onWindowPointerEnd);
       }
     };
-  }, [showConfigPanel, id, handleRevealNodeForTool]);
+  }, [showConfigPanel, dragging, id, handleRevealNodeForTool]);
 
   const handleOpenAudioLipSync = useCallback(() => {
     if (materialType !== 'audio' || effectiveOffline || isGenerating) return;

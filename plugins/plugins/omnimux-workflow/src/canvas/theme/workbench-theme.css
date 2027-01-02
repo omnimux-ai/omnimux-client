@@ -456,7 +456,7 @@ body[data-ds-dark-theme] .wf-canvas-root {
     [data-video-inline-bar],
     [data-video-inline-overlay],
     .wf-panel-shell
-  ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))
+  ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))
   .react-flow {
   z-index: 15 !important;
 }
@@ -469,7 +469,7 @@ body[data-ds-dark-theme] .wf-canvas-root {
     [data-video-inline-bar],
     [data-video-inline-overlay],
     .wf-panel-shell
-  ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))
+  ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))
   .wf-canvas-toolbar {
   z-index: 5;
   opacity: 0;
@@ -707,7 +707,7 @@ body[data-ds-dark-theme] .wf-canvas-toolbar__item--primary-add:hover {
       [data-video-inline-bar],
       [data-video-inline-overlay],
       .wf-panel-shell
-    ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))
+    ):not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))
     .wf-canvas-toolbar,
   .wf-canvas-toolbar__item,
   .wf-canvas-toolbar__mode-caret,

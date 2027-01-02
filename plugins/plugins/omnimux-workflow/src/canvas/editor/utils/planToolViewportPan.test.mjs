@@ -537,36 +537,64 @@ test('panViewportForTool derives draft node height from DOM rect when measured/n
   );
 });
 
+test('panViewportForTool keeps fallback dimensions when nodeRect has a zero axis or non-finite zoom', () => {
+  const plainEditor = { getBoundingClientRect: () => makeRect(0, 0, 1440, 860) };
+  // Zero width on nodeRect must not overwrite the 350 fallback width; height 180 is valid.
+  const draftNodeEl = {
+    getBoundingClientRect: () => makeRect(425, 500, 0, 180),
+    closest: () => plainEditor,
+    querySelector: () => null,
+  };
+  withMockDom(
+    {
+      document: { querySelector: (sel) => (sel.includes('[data-id="n-zero-w"]') ? draftNodeEl : plainEditor) },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-zero-w', carrier: 'downstream', panelWidthPx: 600 },
+        nodes: [{ id: 'n-zero-w', position: { x: 425, y: 500 }, data: {} }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp) => calls.push(vp),
+      });
+      assert.equal(didPan, true);
+      // node bottom 680 + fallback bottomAllowance 180 = 860 vs safeBottomEdge 836 -> dy = -24
+      assert.equal(calls[0].y, -24);
+    },
+  );
+});
+
 test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools and .wf-panel-shell while keeping dock menus visible', () => {
   const baseBlock = themeCss.match(/\.wf-canvas-toolbar\s*\{[^}]+\}/);
   assert.ok(baseBlock, 'missing base .wf-canvas-toolbar block');
   assert.match(baseBlock[0], /z-index:\s*20\s*;/);
   assert.match(baseBlock[0], /pointer-events:\s*auto\s*;/);
 
-  for (const attr of [
+  const expectedGuard = ':not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))';
+  const expectedInlineAttrs = [
     'data-image-inline-top-bar',
     'data-image-inline-bottom-panel',
     'data-image-inline-overlay',
     'data-video-inline-bar',
     'data-video-inline-overlay',
-  ]) {
-    assert.ok(themeCss.includes(`[${attr}]`), `missing :has() trigger for ${attr}`);
-  }
-  assert.ok(themeCss.includes('.wf-panel-shell'), 'missing :has() trigger for .wf-panel-shell');
-  assert.match(
-    themeCss,
-    /:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)/,
-    'expected dock menu open guard so hotkey N / pointer-mode menu stays visible',
-  );
+  ];
 
-  assert.match(
-    themeCss,
-    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.wf-panel-shell[\s\S]*?:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)[\s\S]*?\.react-flow\s*\{[^}]*z-index:\s*15\s*!important\s*;/,
-  );
-  assert.match(
-    themeCss,
-    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.wf-panel-shell[\s\S]*?:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)[\s\S]*?\.wf-canvas-toolbar\s*\{[^}]*z-index:\s*5\s*;[^}]*opacity:\s*0\s*;[^}]*pointer-events:\s*none\s*;[^}]*visibility:\s*hidden\s*;/,
-  );
+  // Extract individual rules so selector assertions cannot span across rule boundaries.
+  const yieldRules = themeCss.split('}').filter((chunk) => chunk.includes('.wf-canvas-root--comfy-fullscreen'));
+  const reactFlowRule = yieldRules.find((rule) => /\.react-flow\s*\{[^}]*z-index:\s*15\s*!important\s*;/.test(rule));
+  const toolbarRule = yieldRules.find((rule) => /\.wf-canvas-toolbar\s*\{[^}]*z-index:\s*5\s*;[^}]*opacity:\s*0\s*;[^}]*pointer-events:\s*none\s*;[^}]*visibility:\s*hidden\s*;/.test(rule));
+  assert.ok(reactFlowRule, 'missing yielded .react-flow z-index: 15 rule');
+  assert.ok(toolbarRule, 'missing yielded .wf-canvas-toolbar hidden rule');
+
+  for (const [label, rule] of [['.react-flow', reactFlowRule], ['.wf-canvas-toolbar', toolbarRule]]) {
+    const selector = rule.split('{')[0];
+    for (const attr of expectedInlineAttrs) {
+      assert.ok(selector.includes(`[${attr}]`), `${label} missing :has() trigger for ${attr}`);
+    }
+    assert.ok(selector.includes('.wf-panel-shell'), `${label} missing :has() trigger for .wf-panel-shell`);
+    assert.ok(selector.includes(expectedGuard), `${label} missing dock menu + template panel open guard`);
+  }
 
   const reducedMotionBlocks = [...themeCss.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
   assert.ok(reducedMotionBlocks.length > 0, 'missing prefers-reduced-motion block');
@@ -576,18 +604,20 @@ test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools an
         /\.wf-canvas-toolbar,/.test(block)
         && /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)/.test(block)
         && /\.wf-panel-shell/.test(block)
-        && /\.wf-node-menu--dock/.test(block)
+        && block.includes(expectedGuard)
         && /transition:\s*none;/.test(block),
     ),
-    'expected prefers-reduced-motion block to disable transitions on base and yielded .wf-canvas-toolbar including .wf-panel-shell',
+    'expected prefers-reduced-motion block to disable transitions on base and yielded .wf-canvas-toolbar including .wf-panel-shell and dock guards',
   );
 });
 
 test('MaterialNode wires centralized showConfigPanel auto-pan and rAF-deferred ResizeObserver', () => {
   const materialNodeSrc = readFileSync(join(here, '../components/MaterialNode/index.tsx'), 'utf8');
   assert.match(materialNodeSrc, /const showConfigPanel = Boolean\(panelVisible && !isSrtSubtitle && !hasImageInlineSlots\);/);
+  assert.match(materialNodeSrc, /revealedPanelNodeIdRef\.current !== id/);
   assert.match(materialNodeSrc, /carrier:\s*'downstream',\s*panelWidthPx:\s*configPanelWidthRef\.current/);
   assert.match(materialNodeSrc, /findCanvasNodeElement\(id\)\?\.querySelector<HTMLElement>\('\.wf-panel-shell'\)/);
-  assert.match(materialNodeSrc, /if \(primaryPointerDown \|\| draggingRef\.current\) return;/);
+  assert.match(materialNodeSrc, /if \(nextHeight < lastHeight \|\| primaryPointerDown \|\| draggingRef\.current\) \{\s*lastHeight = nextHeight;\s*return;\s*\}/);
   assert.match(materialNodeSrc, /if \(nextHeight > lastHeight \+ 24\)[\s\S]*?resizeRaf = requestAnimationFrame\(/);
+  assert.match(materialNodeSrc, /\}, \[showConfigPanel, dragging, id, handleRevealNodeForTool\]\);/);
 });

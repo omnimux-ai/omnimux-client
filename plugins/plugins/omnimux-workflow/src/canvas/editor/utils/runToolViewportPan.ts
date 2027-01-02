@@ -7,7 +7,6 @@
 import type { ImageToolMode } from '../../../shared/imageTools/types.ts';
 import {
   DEFAULT_HEADER_CLEARANCE_PX,
-  DEFAULT_SAFE_BOTTOM_DOCK_PX,
   DEFAULT_SAFE_BOTTOM_INLINE_PX,
   estimateInlineImageToolVerticalAllowances,
   planToolViewportPan,
@@ -99,11 +98,11 @@ export function panViewportForTool(opts: {
     || (typeof targetNode?.data?.nodeHeight === 'number' && Number.isFinite(targetNode.data.nodeHeight) && targetNode.data.nodeHeight > 0),
   );
   const effectiveNodeBounds =
-    target.carrier === 'downstream' && !videoBarRect && nodeRect && viewport.zoom > 0
+    target.carrier === 'downstream' && !videoBarRect && nodeRect && Number.isFinite(viewport.zoom) && viewport.zoom > 0
       ? {
           ...nodeBounds,
-          width: hasExplicitWidth ? nodeBounds.width : nodeRect.width / viewport.zoom,
-          height: hasExplicitHeight ? nodeBounds.height : nodeRect.height / viewport.zoom,
+          width: !hasExplicitWidth && nodeRect.width > 0 ? nodeRect.width / viewport.zoom : nodeBounds.width,
+          height: !hasExplicitHeight && nodeRect.height > 0 ? nodeRect.height / viewport.zoom : nodeBounds.height,
         }
       : nodeBounds;
 
@@ -168,10 +167,7 @@ export function panViewportForTool(opts: {
     bottomAllowancePx,
     panelWidthPx,
     preferBottomVisible: target.carrier === 'downstream' || Boolean(configPanelRect),
-    safeBottomPx:
-      target.carrier === 'inline' || target.carrier === 'downstream' || Boolean(configPanelRect)
-        ? DEFAULT_SAFE_BOTTOM_INLINE_PX
-        : DEFAULT_SAFE_BOTTOM_DOCK_PX,
+    safeBottomPx: DEFAULT_SAFE_BOTTOM_INLINE_PX,
   });
 
   if (!plan.pan) return false;

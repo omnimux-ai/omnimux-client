@@ -9,10 +9,10 @@
 
 本修复包含四项最小改动：
 
-1. **底栏层叠让位扩展**：在 `workbench-theme.css` 的两处让位规则与 `prefers-reduced-motion` 块中加入 `.wf-panel-shell`，并增加 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))` 守卫，保证打开快捷键 `N` 添加节点菜单或指针模式菜单时底栏不被隐藏；基础 `.wf-canvas-toolbar` 与全屏 Comfy 卡片规则保持不变。
+1. **底栏层叠让位扩展**：在 `workbench-theme.css` 的两处让位规则与 `prefers-reduced-motion` 块中加入 `.wf-panel-shell`，并增加 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))` 守卫，保证打开快捷键 `N` 添加节点菜单、指针模式菜单或模板面板时底栏不被隐藏；基础 `.wf-canvas-toolbar` 与全屏 Comfy 卡片规则保持不变。
 2. **底边优先对齐**：在 `planToolViewportPan.ts` 新增可选 `preferBottomVisible` 参数（默认 `false`）；当组合高度 `boxHeight >= availH` 且 `preferBottomVisible` 开启、同时 `bottomAllowance <= availH` 时对齐 `safeBottomEdge`，保留完整配置面板与提交区在可视区内；内联工具保持默认顶边优先。
-3. **草稿真实高度与安全底距**：在 `runToolViewportPan.ts` 中，当 `carrier === 'downstream'` 且无内联视频条、节点缺少显式宽高时，使用 `nodeRect / viewport.zoom` 还原真实节点高度，同时参与 `measuredBottomAllowance` 与规划计算；因底栏已对 `.wf-panel-shell` 让位，下游面板统一使用 `safeBottomPx: 24` 并传入 `preferBottomVisible: true`。
-4. **集中式面板自动平移与延迟 ResizeObserver**：在 `MaterialNode/index.tsx` 抽出 `showConfigPanel = Boolean(panelVisible && !isSrtSubtitle && !hasImageInlineSlots)`，仅在 `[showConfigPanel, id, handleRevealNodeForTool]` 变化时通过双 `rAF` 触发一次自动平移，并在 `.wf-panel-shell` 上挂载受拖拽/主按键守卫保护且经 `requestAnimationFrame` 延迟的 `ResizeObserver`（面板异步增高 > 24px 时重新对齐），避免在观察回调中同步改写布局或对抗用户手动拖画布。
+3. **草稿真实高度与安全底距**：在 `runToolViewportPan.ts` 中，当 `carrier === 'downstream'` 且无内联视频条、节点缺少显式宽高时，按逐轴 `> 0` 且 `Number.isFinite(viewport.zoom) && viewport.zoom > 0` 使用 `nodeRect / viewport.zoom` 还原真实节点尺寸，同时参与 `measuredBottomAllowance` 与规划计算；因底栏已对 `.wf-panel-shell` 让位，统一使用 `safeBottomPx: 24`（移除不可达的 `DEFAULT_SAFE_BOTTOM_DOCK_PX` 分支）并传入 `preferBottomVisible: true`。
+4. **集中式面板自动平移与延迟 ResizeObserver**：在 `MaterialNode/index.tsx` 抽出 `showConfigPanel = Boolean(panelVisible && !isSrtSubtitle && !hasImageInlineSlots)`，依赖 `[showConfigPanel, dragging, id, handleRevealNodeForTool]` 并以 `revealedPanelNodeIdRef` 记录已完成首帧对齐的节点，确保拖拽期间打开的面板在松手后仍补执行一次自动平移与监听挂载，而拖动已对齐的面板时不对抗用户操作；`.wf-panel-shell` 上挂载受拖拽/主按键守卫保护且经 `requestAnimationFrame` 延迟的 `ResizeObserver`（跳过期同步更新 `lastHeight` 防止松手后误触发，异步增高 > 24px 时重新对齐）。
 
 ## 证伪方式
 
@@ -34,7 +34,7 @@
 - `plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planToolViewportPan.test.mjs` :: `workbench-theme.css yields .wf-canvas-toolbar below active inline tools without affecting comfy fullscreen`
   - 原断言：仅校验内联工具 5 个 `data-*` 属性触发 `.wf-canvas-toolbar` 让位，用例标题未包含 `.wf-panel-shell` 与底栏菜单守卫。
   - 必须改的理由：#1871 扩展让位规则覆盖 `.wf-panel-shell` 并新增底栏弹出菜单排除守卫，同步扩展断言并更新用例名为 `workbench-theme.css yields .wf-canvas-toolbar below active inline tools and .wf-panel-shell while keeping dock menus visible`。
-  - 新期望证据：原有用例对基础 `z-index: 20`、全部 5 个内联属性、`comfy-fullscreen` 排除及 `prefers-reduced-motion` 的断言全部保留并新增 `.wf-panel-shell` 与 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))` 断言；撤回后该用例失败，恢复后 17/17 通过。
+  - 新期望证据：原有用例对基础 `z-index: 20`、全部 5 个内联属性、`comfy-fullscreen` 排除及 `prefers-reduced-motion` 的断言全部保留并收紧为逐规则校验，新增 `.wf-panel-shell` 与 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))` 断言；撤回后该用例失败，恢复后 18/18 通过。
 
 ## 回归验证
 
@@ -44,7 +44,7 @@
 - 性质：打开任意 `.wf-panel-shell` 时，`.react-flow` 提升至 `z-index: 15` 且 `.wf-canvas-toolbar` 降为 `z-index: 5`、`opacity: 0`、`pointer-events: none`、`visibility: hidden`；打开底栏自有菜单时底栏保持可见可点；关闭面板后底栏恢复可见可点。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planToolViewportPan.test.mjs`
 - 撤回后失败：在隔离目录还原 `workbench-theme.css` 与 `runToolViewportPan.ts` 至 `origin/main` 后运行 `node --test plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planToolViewportPan.test.mjs`，返回码 1（12/17 通过、5/17 失败）；`panViewportForTool handles containerRect offset, zoom != 1, normal-flow video bar, downstream panel, and missing nodeEl` 报 `actual: -74, expected: -6`，且 `workbench-theme.css yields .wf-canvas-toolbar below active inline tools and .wf-panel-shell while keeping dock menus visible` 因缺少 `.wf-panel-shell` 与底栏菜单守卫失败。
-- 恢复后通过：恢复改动后运行 `node --test src/canvas/editor/utils/planToolViewportPan.test.mjs` 及相关面板套件 53/53 通过，退出码为 0。
+- 恢复后通过：恢复改动并补全 `.wf-template-panel` 守卫与逐规则校验后，运行 `node --test src/canvas/editor/utils/planToolViewportPan.test.mjs` 及全部 11 个相关测试套件共 54/54 通过（其中 `planToolViewportPan.test.mjs` 18/18），退出码为 0。
 
 ### 底部配置面板默认掉出可视区
 
@@ -52,6 +52,6 @@
 - 性质：开启 `preferBottomVisible` 且 `bottomAllowance <= availH` 时对齐 `safeBottomEdge` 保留完整底部面板与提交按钮；无显式尺寸草稿节点从 `nodeRect / viewport.zoom` 还原真实高度；`MaterialNode` 仅在 `[showConfigPanel, id, handleRevealNodeForTool]` 变化时通过双 `rAF` 触发自动平移，并挂载受拖拽/主按键守卫保护且经 `rAF` 延迟的 `ResizeObserver`（增高 > 24px 时重新对齐）。
 - 属性用例：`plugins/plugins/omnimux-workflow/src/canvas/editor/utils/planToolViewportPan.test.mjs`
 - 撤回后失败：在隔离目录还原 `planToolViewportPan.ts`、`runToolViewportPan.ts`、`MaterialNode/index.tsx` 至 `origin/main` 后运行同一测试命令，`planToolViewportPan: preferBottomVisible keeps tall portrait node ConfigPanel footer inside viewport` 报 `actual: false, expected: true`，`panViewportForTool derives draft node height from DOM rect when measured/nodeHeight are absent` 因回退 350px 高度失败，`MaterialNode wires centralized showConfigPanel auto-pan and rAF-deferred ResizeObserver` 因缺少集中式自动平移失败。
-- 恢复后通过：恢复改动后运行 `node --test src/canvas/editor/utils/planToolViewportPan.test.mjs` 及相关面板套件 53/53 通过，退出码为 0。
+- 恢复后通过：恢复改动并补充零轴尺寸守卫与拖拽后补对齐后，运行 `node --test src/canvas/editor/utils/planToolViewportPan.test.mjs` 及全部 11 个相关测试套件共 54/54 通过（其中 `planToolViewportPan.test.mjs` 18/18），退出码为 0。
 
-- **兄弟路径排查**：`.wf-panel-shell` 为全部 C 类与标准底部配置面板的唯一挂载外壳；内联工具保持既有 `carrier: 'inline'` 与 `preferBottomVisible: false` 顶边优先行为；底栏弹出菜单打开时通过 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu))` 保持可见可用；`--comfy-fullscreen` 保持原规则排除。
+- **兄弟路径排查**：`.wf-panel-shell` 为全部 C 类与标准底部配置面板的唯一挂载外壳；内联工具保持既有 `carrier: 'inline'` 与 `preferBottomVisible: false` 顶边优先行为；底栏弹出菜单与模板面板打开时通过 `:not(:has(.wf-canvas-toolbar .wf-node-menu--dock, .wf-canvas-toolbar__mode-menu, .wf-canvas-toolbar .wf-template-panel))` 保持可见可用；`--comfy-fullscreen` 保持原规则排除。
