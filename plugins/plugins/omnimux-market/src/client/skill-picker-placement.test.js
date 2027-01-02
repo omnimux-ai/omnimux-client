@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import * as SkillShelf from './skill-picker-logic.js'
@@ -109,5 +110,8 @@ test('SkillPickerPanel opens below on top-seated composer and above on bottom-do
   const botPanel = walk(botTree, (node) => node.props?.className === 'sh-picker')
   assert.equal(botPanel.props['data-placement'], 'top')
   assert.ok(parseInt(botPanel.props.style.top, 10) < 760, 'bottom-docked skill picker must open above card top')
+  const bootSource = readFileSync(new URL('./boot.js', import.meta.url), 'utf8')
+  assert.match(bootSource, /\bresolveComposerCard\b/, 'boot.js must re-export resolveComposerCard')
+  assert.match(bootSource, /\bshouldOpenComposerMenuBelow\b/, 'boot.js must re-export shouldOpenComposerMenuBelow')
   dom.window.close()
 })

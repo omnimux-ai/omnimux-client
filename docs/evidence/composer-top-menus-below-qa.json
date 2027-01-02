@@ -2,12 +2,12 @@
   "schema": "omnimux.ui-qa-evidence/v1",
   "task": "composer-top-menus-below",
   "issue": "#1867",
-  "verifiedAt": "2027-01-02T09:11:56.718Z",
+  "verifiedAt": "2027-01-02T09:23:42.231Z",
   "channel": "ego-browser-chromium-fixture",
   "note": "Uses bundled production composer-geometry.js, composer-commands-i18n.js, Menu.module.css, MenuSurface.module.css, HUB_CSS, QUICK_PROMPTS_CSS, COMPOSER_COMPACT_CSS, and GUIDE_CSS. Screenshots inspected visually outside Git.",
   "summary": {
-    "total": 16,
-    "passed": 16,
+    "total": 19,
+    "passed": 19,
     "failed": 0
   },
   "themes": [
@@ -16,7 +16,8 @@
   ],
   "viewports": [
     "1440x900",
-    "520x900"
+    "520x900",
+    "1280x560"
   ],
   "untested": [
     "Full packaged Electron desktop Dev instance requires post-merge omnimux:sync-dev verification."
@@ -162,6 +163,48 @@
       "menuRight": 160,
       "menuWidth": 144,
       "menuHeight": 76,
+      "viewportHeight": 900,
+      "viewportWidth": 1440,
+      "belowAttr": null,
+      "placementAttr": null,
+      "bg": "rgba(0, 0, 0, 0)",
+      "zIndex": "1100",
+      "backingAligned": null
+    },
+    {
+      "phase": "dark-top-1440-isolation",
+      "menu": "hero",
+      "pass": true,
+      "id": "hero-menu",
+      "cardTop": 192,
+      "cardBottom": 298,
+      "menuTop": 73,
+      "menuBottom": 149,
+      "menuLeft": 510,
+      "menuRight": 654,
+      "menuWidth": 144,
+      "menuHeight": 76,
+      "viewportHeight": 900,
+      "viewportWidth": 1440,
+      "belowAttr": null,
+      "placementAttr": null,
+      "bg": "rgba(0, 0, 0, 0)",
+      "zIndex": "1100",
+      "backingAligned": null
+    },
+    {
+      "phase": "dark-top-1440-isolation",
+      "menu": "context",
+      "pass": true,
+      "id": "context-menu",
+      "cardTop": 192,
+      "cardBottom": 298,
+      "menuTop": 0,
+      "menuBottom": 0,
+      "menuLeft": 0,
+      "menuRight": 0,
+      "menuWidth": 0,
+      "menuHeight": 0,
       "viewportHeight": 900,
       "viewportWidth": 1440,
       "belowAttr": null,
@@ -358,6 +401,27 @@
       "bg": "rgb(36, 37, 41)",
       "zIndex": "9990",
       "backingAligned": null
+    },
+    {
+      "phase": "dark-top-short-560",
+      "menu": "perm-tall",
+      "pass": true,
+      "id": "perm-menu",
+      "cardTop": 192,
+      "cardBottom": 298,
+      "menuTop": 12,
+      "menuBottom": 548,
+      "menuLeft": 533,
+      "menuRight": 677,
+      "menuWidth": 144,
+      "menuHeight": 536,
+      "viewportHeight": 560,
+      "viewportWidth": 1280,
+      "belowAttr": "true",
+      "placementAttr": null,
+      "bg": "rgba(0, 0, 0, 0)",
+      "zIndex": "1100",
+      "backingAligned": true
     }
   ]
 }

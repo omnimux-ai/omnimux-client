@@ -979,6 +979,8 @@ test('QuickPromptsPopover anchors above visible dock bars and clamps bottomOffse
     assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), '280px')
 
     // Top-seated home viewport: card sits near top -> popover opens below card with --omnimux-qp-top
+    const seatEl = win.document.querySelector('[data-composer-seat]')
+    seatEl.setAttribute('data-omnimux-starter-host', '')
     win.innerHeight = 900
     cardTop = 220
     floatTop = 186
@@ -991,6 +993,17 @@ test('QuickPromptsPopover anchors above visible dock bars and clamps bottomOffse
     assert.equal(getPop().getAttribute('data-placement'), 'bottom')
     assert.equal(getPop().style.getPropertyValue('--omnimux-qp-top'), '338px')
     assert.equal(getPop().style.getPropertyValue('--omnimux-qp-bottom'), '')
+
+    // Tight below space (spaceBelow = 168): topOffset must stay strictly below card bottom (732)
+    cardTop = 622
+    floatTop = 588
+    taskBarTop = 600
+    patchRects()
+    await act(async () => {
+      win.dispatchEvent(new win.Event('resize'))
+    })
+    await waitForActCondition(act, () => getPop()?.style.getPropertyValue('--omnimux-qp-top') === '740px', { label: 'popover stays below card border on tight space' })
+    assert.equal(getPop().style.getPropertyValue('--omnimux-qp-top'), '740px')
   } finally {
     await act(async () => {
       rootHandle.unmount()

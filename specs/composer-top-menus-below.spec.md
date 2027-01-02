@@ -75,6 +75,14 @@
 - 撤回后失败：运行 `node --test plugins/plugins/omnimux-market/src/client/skill-picker-placement.test.js`，顶部态 `data-placement` 实际为 `'top'`，断言 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: actual: 'top', expected: 'bottom'`。
 - 恢复后通过：同一命令和输入全部通过，退出码为 0。
 
+### 群聊回复目标选择器向下展开
+
+- 输入范围：宽屏 1440×900 顶部落座（`card.bottom=350`）、紧缩下方空间（`card.bottom=690`, `spaceBelow=210`）、右侧栏打开（`seat` `justifyContent: 'flex-end'`）与滚屏吸底（`[data-omnimux-dock-open]`）下的 `GroupReplyPicker`。
+- 性质：顶部落座时在输入框底边下 6px 展开且 `maxHeight` 严格收敛到视口底边（不回压覆盖输入框底边）；紧缩下方空间时 `top=696 >= 690` 且 `maxHeight=196`；右侧栏打开或吸底时翻回上方展开。
+- 属性用例：`plugins/plugins/omnimux-bots/src/client/group-reply-picker-placement.test.js`
+- 撤回后失败：运行 `node --test plugins/plugins/omnimux-bots/src/client/group-reply-picker-placement.test.js`，撤回 `maxHeight` 与防回压逻辑后断言 `AssertionError [ERR_ASSERTION]: Expected values to be strictly equal: actual: undefined, expected: 280`（退出码 1）。
+- 恢复后通过：同一命令和输入全部通过，退出码为 0。
+
 ## 兄弟路径排查
 
-以下归属输入框的浮层与菜单已一并统一至同一几何判定（无单独撤回重复列项，随构建、单测及真实浏览器 QA 覆盖）：`composer-mention-menu.js`（`@` 提及菜单）、`ComposerAuthChip.jsx`（底部登录方式菜单）、`ModelPicker.jsx`（快捷方式模型选择器）、`local-picker.js`（本地文件/文件夹二选一弹层）、`VideoLinkPopover.tsx`（链接弹层）、`ClipContextChip.jsx`（剪辑上下文弹层）与 `GroupReplyPicker.jsx`（群聊回复目标选择器，因无 `@omnimux/client-shared` 依赖已内联同构判定）。
+以下归属输入框的浮层与菜单已一并统一至同一几何判定并补齐或复用单测/浏览器验证：`composer-mention-menu.js`（`@` 提及菜单）、`ComposerAuthChip.jsx`（底部登录方式菜单）、`ModelPicker.jsx`（快捷方式模型选择器，同样约束 `maxHeight` 不超底边）、`local-picker.js`（本地文件/文件夹二选一弹层）、`VideoLinkPopover.tsx`（链接弹层，已补顶/底双向断言）与 `ClipContextChip.jsx`（剪辑上下文弹层，已补防重叠与顶/底双向单测）。

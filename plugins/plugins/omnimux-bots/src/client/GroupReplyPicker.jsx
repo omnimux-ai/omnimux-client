@@ -86,7 +86,7 @@ export function applyLeadingReplyTarget(text, targetName, members = [], allLabel
   return rest ? `@${cleanTarget} ${rest}` : `@${cleanTarget} `
 }
 
-function computeReplyPopoverPos(triggerEl, popoverEl) {
+export function computeReplyPopoverPos(triggerEl, popoverEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const width = Math.min(260, Math.max(200, vw - 16))
@@ -97,23 +97,40 @@ function computeReplyPopoverPos(triggerEl, popoverEl) {
   const cardEl = triggerEl?.closest?.('[data-composer-card]')
   if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
     const cardRect = cardEl.getBoundingClientRect()
-    const spaceAbove = cardRect.top
-    const spaceBelow = vh - cardRect.bottom
-    const docEl = triggerEl?.ownerDocument?.documentElement
-    const density = docEl?.getAttribute?.('data-omnimux-composer-density')
-    const isTopSeated = Boolean(cardEl.closest?.('[data-omnimux-starter-host]'))
-      && !cardEl.closest?.('[data-omnimux-dock-open]')
-      && !docEl?.hasAttribute?.('data-omnimux-split-compact')
-      && density !== 'short'
-      && density !== 'icon'
-    if (spaceBelow >= 160 && (isTopSeated || spaceBelow > spaceAbove)) {
-      const belowTop = Math.max(8, Math.round(cardRect.bottom + 6))
-      return { top: Math.min(belowTop, Math.max(8, vh - estHeight - 8)), left, width, placement: 'bottom' }
+    const isZeroRect = cardRect.top === 0 && cardRect.bottom === 0
+      && (!Number.isFinite(cardRect.height) || cardRect.height === 0)
+      && (!Number.isFinite(cardRect.width) || cardRect.width === 0)
+    if (Number.isFinite(cardRect.top) && !isZeroRect) {
+      const cardBottom = Number.isFinite(cardRect.bottom)
+        ? cardRect.bottom
+        : cardRect.top + (Number.isFinite(cardRect.height) && cardRect.height > 0 ? cardRect.height : 120)
+      const spaceAbove = cardRect.top
+      const spaceBelow = vh - cardBottom
+      const docEl = triggerEl?.ownerDocument?.documentElement
+      const density = docEl?.getAttribute?.('data-omnimux-composer-density')
+      const seat = cardEl.closest?.('[data-composer-seat]')
+      const seatJustify = seat && typeof window?.getComputedStyle === 'function'
+        ? window.getComputedStyle(seat)?.justifyContent
+        : ''
+      const isTopSeated = Boolean(cardEl.closest?.('[data-omnimux-starter-host]'))
+        && !cardEl.closest?.('[data-omnimux-dock-open]')
+        && !docEl?.hasAttribute?.('data-omnimux-split-compact')
+        && density !== 'short'
+        && density !== 'icon'
+        && seatJustify !== 'flex-end'
+      if (spaceBelow >= 160 && (isTopSeated || spaceBelow > spaceAbove)) {
+        const belowTop = Math.max(8, Math.round(cardBottom + 6))
+        const maxHeight = Math.min(280, Math.max(80, Math.floor(vh - belowTop - 8)))
+        return { top: belowTop, left, width, maxHeight, placement: 'bottom' }
+      }
     }
   }
   const aboveTop = rect.top - estHeight - 6
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 80) + 6, vh - estHeight - 8))
-  return { top, left, width, placement: aboveTop >= 8 ? 'top' : 'bottom' }
+  const maxHeight = aboveTop >= 8
+    ? Math.min(280, Math.max(80, Math.floor(rect.top - 14)))
+    : Math.min(280, Math.max(80, vh - 24))
+  return { top, left, width, maxHeight, placement: aboveTop >= 8 ? 'top' : 'bottom' }
 }
 
 export function GroupReplyPicker({
@@ -218,6 +235,7 @@ export function GroupReplyPicker({
     '--omnimux-bots-popover-top': `${pos.top}px`,
     '--omnimux-bots-popover-left': `${pos.left}px`,
     '--omnimux-bots-popover-width': `${pos.width}px`,
+    '--omnimux-bots-popover-max-height': pos.maxHeight ? `${pos.maxHeight}px` : undefined,
   }
 
   return <>

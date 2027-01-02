@@ -491,11 +491,11 @@ export function ensurePlacementStyles(doc) {
       bottom: max(12px, calc(anchor(top) + 4px));
       align-self: end;
     }
-    [data-menu-material][data-omnimux-composer-menu-below="true"] {
-      top: max(var(--dsh-menu-window-top, 12px), calc(anchor(bottom) + var(--omnimux-menu-below-offset, 8px))) !important;
-      bottom: 12px !important;
-      align-self: start !important;
-      position-try-fallbacks: --omnimux-composer-menu-wide-below, --omnimux-composer-menu-above !important;
+    [data-menu-material][data-anchor-side="top"][data-omnimux-composer-menu-below="true"] {
+      top: max(var(--dsh-menu-window-top, 12px), calc(anchor(bottom) + var(--omnimux-menu-below-offset, 8px)));
+      bottom: 12px;
+      align-self: start;
+      position-try-fallbacks: --omnimux-composer-menu-wide-below, --omnimux-composer-menu-above, --dsh-menu-window, --dsh-menu-wide-window;
     }
     /* 所有输入框菜单均赋予最高层级（z-index: 1000），避免被页面内胶囊栏或卡片遮挡 */
     [data-composer-card] [data-trigger-menu],
@@ -590,8 +590,12 @@ function readAnchorProp(el, propName) {
 }
 
 function clearPortaledMenuBelow(menu) {
-  menu.removeAttribute?.('data-omnimux-composer-menu-below')
-  menu.style?.removeProperty?.('--omnimux-menu-below-offset')
+  if (menu.hasAttribute?.('data-omnimux-composer-menu-below')) {
+    menu.removeAttribute('data-omnimux-composer-menu-below')
+  }
+  if (menu.style?.getPropertyValue?.('--omnimux-menu-below-offset')) {
+    menu.style.removeProperty('--omnimux-menu-below-offset')
+  }
 }
 
 /**
@@ -637,8 +641,13 @@ export function syncComposerPortaledMenus(doc = (typeof document !== 'undefined'
     const offset = cardRect && anchorRect && Number.isFinite(cardRect.bottom) && Number.isFinite(anchorRect.bottom)
       ? Math.max(4, Math.round(cardRect.bottom - anchorRect.bottom) + 8)
       : 8
-    menu.setAttribute('data-omnimux-composer-menu-below', 'true')
-    menu.style?.setProperty?.('--omnimux-menu-below-offset', `${offset}px`)
+    const offsetValue = `${offset}px`
+    if (menu.getAttribute?.('data-omnimux-composer-menu-below') !== 'true') {
+      menu.setAttribute('data-omnimux-composer-menu-below', 'true')
+    }
+    if (menu.style?.getPropertyValue?.('--omnimux-menu-below-offset') !== offsetValue) {
+      menu.style?.setProperty?.('--omnimux-menu-below-offset', offsetValue)
+    }
     placedBelowCount += 1
   }
   return placedBelowCount
@@ -684,8 +693,11 @@ export function syncMenuPlacement(menu, doc) {
     // Compute and constrain max-height based on available viewport space below card
     if (win && card) {
       const cardRect = card.getBoundingClientRect()
+      const cardBottom = Number.isFinite(cardRect.bottom)
+        ? cardRect.bottom
+        : cardRect.top + (Number.isFinite(cardRect.height) && cardRect.height > 0 ? cardRect.height : 120)
       const vHeight = win.innerHeight || d.documentElement?.clientHeight || 800
-      const available = vHeight - cardRect.bottom - 16
+      const available = Number.isFinite(cardBottom) ? vHeight - cardBottom - 16 : 320
       const maxHeight = Math.min(320, Math.max(160, Math.floor(available)))
       menu.style.setProperty('max-height', `${maxHeight}px`, 'important')
     }
@@ -810,7 +822,6 @@ export function installMenuAutoSync(doc = (typeof document !== 'undefined' ? doc
         if (hasMenuAdded) break
       }
       if (hasMenuAdded) {
-        syncComposerPortaledMenus(doc)
         syncAllComposerMenus(doc)
       } else if (needsSync) {
         scheduleSync()
@@ -823,6 +834,12 @@ export function installMenuAutoSync(doc = (typeof document !== 'undefined' ? doc
       attributes: true,
       attributeFilter: ['class', 'data-phase', 'data-anchor-side', 'data-omnimux-dock-open', 'style'],
     })
+    if (doc.documentElement) {
+      observer.observe(doc.documentElement, {
+        attributes: true,
+        attributeFilter: ['data-omnimux-split-compact', 'data-omnimux-composer-density'],
+      })
+    }
   }
 
   // Viewport resize & scroll listeners to dynamically adjust placement and max-height

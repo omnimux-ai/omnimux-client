@@ -77,6 +77,7 @@ test('composer-geometry: shouldOpenComposerMenuBelow and computeComposerPopoverV
   assert.equal(resolveComposerCard(topBtn, doc), topCard)
   assert.equal(resolveComposerCard(topCard, doc), topCard)
   assert.equal(resolveComposerCard(bottomBtn, doc), bottomCard)
+  assert.equal(resolveComposerCard(standalone, doc), null)
 
   win.innerHeight = 900
   win.getComputedStyle = (el) => ({ justifyContent: el === seat ? 'flex-start' : 'flex-end' })
@@ -124,7 +125,15 @@ test('composer-geometry: shouldOpenComposerMenuBelow and computeComposerPopoverV
   topCard.getBoundingClientRect = () => ({ top: 100, height: 120 })
   assert.equal(shouldOpenComposerMenuBelow(topCard, win), true)
 
-  // Standalone short viewport with tiny space above falls back below
+  // Hidden zero-sized rect and detached node return false
+  topCard.getBoundingClientRect = () => ({ top: 0, bottom: 0, width: 0, height: 0 })
+  assert.equal(shouldOpenComposerMenuBelow(topCard, win), false)
+  const detached = doc.createElement('div')
+  detached.setAttribute('data-composer-card', '')
+  detached.getBoundingClientRect = () => ({ top: 100, bottom: 200, width: 600, height: 100 })
+  assert.equal(shouldOpenComposerMenuBelow(detached, win), false)
+
+  // Standalone short viewport with tiny space above falls back below without overflowing bottom
   const soloDom = new JSDOM('<!doctype html><html><body><button id="standalone"></button></body></html>')
   const soloWin = soloDom.window
   const soloBtn = soloDom.window.document.getElementById('standalone')
@@ -134,6 +143,14 @@ test('composer-geometry: shouldOpenComposerMenuBelow and computeComposerPopoverV
   assert.equal(shortVert.placement, 'bottom')
   assert.equal(shortVert.top, 108)
   assert.equal(shortVert.maxHeight, 160)
+
+  // Tiny viewport caps maxHeight strictly within viewport bounds
+  soloWin.innerHeight = 180
+  const tinyVert = computeComposerPopoverVertical(soloBtn, soloWin, { gap: 8, edgeMargin: 12, maxHeight: 460, minHeight: 120 })
+  assert.ok(tinyVert.maxHeight <= 180 - 24, 'tiny viewport maxHeight must not exceed viewport height minus margins')
+  if (tinyVert.placement === 'bottom') {
+    assert.ok(tinyVert.top + tinyVert.maxHeight <= 180 - 12, 'bottom placement must not overflow viewport bottom')
+  }
   soloDom.window.close()
   dom.window.close()
 })

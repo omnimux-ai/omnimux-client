@@ -133,7 +133,7 @@ export const QUICK_PROMPTS_CSS = `
 .omx-qp-popover[data-placement="bottom"] {
   top: var(--omnimux-qp-top, 12px);
   bottom: auto;
-  max-height: min(560px, calc(100vh - var(--omnimux-qp-top, 12px) - 16px));
+  max-height: min(560px, calc(100vh - var(--omnimux-qp-top, 12px) - 12px));
   animation: omx-qp-pop-in-below 120ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 @keyframes omx-qp-pop-in-below {

@@ -24,9 +24,7 @@ export function resolveComposerCard(anchorOrCard, doc = null) {
     ? anchorOrCard.closest('[data-composer-seat], [data-phase]')
     : null
   const inSeat = seat?.querySelector?.('[data-composer-card]') ?? null
-  if (inSeat) return inSeat
-  const resolvedDoc = doc || anchorOrCard.ownerDocument || null
-  return resolvedDoc?.querySelector?.('[data-composer-card]') ?? null
+  return inSeat
 }
 
 /**
@@ -69,8 +67,12 @@ export function shouldOpenComposerMenuBelow(anchorOrCard, win = null, options = 
   const view = win || doc?.defaultView || (typeof window !== 'undefined' ? window : null)
   if (!anchorOrCard || !view) return false
   const card = resolveComposerCard(anchorOrCard, doc) || anchorOrCard
+  if ('isConnected' in card && card.isConnected === false) return false
   const rect = typeof card?.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null
   if (!rect || !Number.isFinite(rect.top)) return false
+  if (rect.top === 0 && rect.bottom === 0 && (!Number.isFinite(rect.height) || rect.height === 0) && (!Number.isFinite(rect.width) || rect.width === 0)) {
+    return false
+  }
   const vh = view.innerHeight || doc?.documentElement?.clientHeight || 800
   const bottom = Number.isFinite(rect.bottom)
     ? rect.bottom
@@ -134,11 +136,13 @@ export function computeComposerPopoverVertical(anchorOrCard, win = null, options
   const preferBelow = shouldOpenComposerMenuBelow(card, view, { minSpaceBelow })
 
   if (preferBelow || (availAbove < minHeight && availBelow >= minHeight)) {
+    const top = Math.max(edgeMargin, Math.round(bottomEdge + gap))
+    const availFromTop = Math.max(0, Math.floor(vh - top - edgeMargin))
     return {
       placement: 'bottom',
-      top: Math.max(edgeMargin, Math.round(bottomEdge + gap)),
+      top,
       bottom: null,
-      maxHeight: Math.min(maxHeight, Math.max(minHeight, availBelow)),
+      maxHeight: Math.min(maxHeight, availFromTop),
       availAbove,
       availBelow,
     }
@@ -148,7 +152,7 @@ export function computeComposerPopoverVertical(anchorOrCard, win = null, options
       placement: 'top',
       top: edgeMargin,
       bottom: null,
-      maxHeight: Math.max(minHeight, vh - edgeMargin * 2),
+      maxHeight: Math.min(maxHeight, Math.max(0, vh - edgeMargin * 2)),
       availAbove,
       availBelow,
     }

@@ -80,10 +80,12 @@ export function ClipContextChip(props) {
       const spaceBelow = window.innerHeight - belowAnchor - gap - margin
       const useAbove = !forceBelow && (spaceAbove >= popHeight || spaceAbove >= spaceBelow)
       const placement = useAbove ? 'top' : 'bottom'
-      const maxHeight = Math.max(120, useAbove ? spaceAbove : spaceBelow)
       const top = useAbove
-        ? Math.max(margin, rect.top - gap - Math.min(popHeight, maxHeight))
-        : Math.max(margin, Math.min(window.innerHeight - margin - Math.min(popHeight, maxHeight), belowAnchor + gap))
+        ? Math.max(margin, rect.top - gap - Math.min(popHeight, Math.max(80, Math.min(360, Math.floor(spaceAbove)))))
+        : Math.max(margin, Math.round(belowAnchor + gap))
+      const maxHeight = useAbove
+        ? Math.max(80, Math.min(360, Math.floor(spaceAbove)))
+        : Math.max(80, Math.min(360, Math.floor(window.innerHeight - top - margin)))
       const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin))
       setPopoverPos((prev) => (
         prev.left === left && prev.top === top && prev.width === width && prev.maxHeight === maxHeight && prev.placement === placement

@@ -5392,7 +5392,7 @@ button.omx-panel-row-main:focus-visible {
   top: var(--omnimux-bots-popover-top, 320px);
   left: var(--omnimux-bots-popover-left, 16px);
   width: var(--omnimux-bots-popover-width, 240px);
-  max-height: min(280px, calc(100vh - 24px));
+  max-height: var(--omnimux-bots-popover-max-height, min(280px, calc(100vh - 24px)));
   overflow-y: auto;
   display: grid;
   gap: 2px;

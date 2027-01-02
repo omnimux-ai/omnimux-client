@@ -166,9 +166,8 @@ export function QuickPromptsPopover({
     pop.style.setProperty('--omnimux-qp-left', `${Math.round(left)}px`)
     const openBelow = shouldOpenComposerMenuBelow(card || triggerEl, window)
     if (openBelow) {
-      // Reserve at least 160px popover height + 12px bottom margin without overlapping card bottom border.
-      const maxTop = Math.max(12, window.innerHeight - 172)
-      const topOffset = Math.max(12, Math.min(maxTop, Math.round(cardRect.bottom + 8)))
+      // Keep topOffset anchored strictly below card bottom border; CSS max-height trims to viewport bottom.
+      const topOffset = Math.max(12, Math.round(cardRect.bottom + 8))
       pop.setAttribute('data-placement', 'bottom')
       pop.style.setProperty('--omnimux-qp-top', `${topOffset}px`)
       pop.style.removeProperty('--omnimux-qp-bottom')

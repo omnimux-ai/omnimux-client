@@ -284,11 +284,12 @@
           const availBelow = Math.floor(window.innerHeight - cardRect.bottom - 16);
           if (openBelow || (availAbove < 160 && availBelow > availAbove)) {
             const top = Math.max(8, Math.round(cardRect.bottom + 8));
-            const maxHeight = Math.min(480, Math.max(160, Math.floor(window.innerHeight - top - 12)));
+            const availToBottom = Math.max(0, Math.floor(window.innerHeight - top - 12));
+            const maxHeight = Math.min(480, availToBottom);
             setPos({ left, top, width, maxHeight, placement: "bottom" });
             return;
           }
-          const maxHeight = Math.min(480, Math.max(160, availAbove));
+          const maxHeight = Math.min(480, Math.max(0, availAbove));
           const effectiveHeight = Math.min(height, maxHeight);
           const top = Math.max(8, Math.round(cardRect.top - effectiveHeight - 8));
           setPos({ left, top, width, maxHeight, placement: "top" });
