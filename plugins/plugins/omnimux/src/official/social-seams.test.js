@@ -183,6 +183,46 @@ describe('official social-seams & mount modularization', () => {
     seam.setAccountMeta('101', { agent_usable: true }, { caller: 'ui' })
     assert.equal(metaStoreData.get('101').agent_usable, true)
     assert.throws(() => presignMedia({ withPat: async () => ({}) }, { filename: '' }))
+
+    const makeListAccountsSeam = (accountMetaStore, accounts = [{ id: 101, provider: 'tiktok_direct', platform: 'tiktok', username: 'creator', capabilities: { upload_draft: true, publish_direct: true } }]) => {
+      const localProvided = new Map()
+      mountOfficial(
+        {
+          tools: { register() {} },
+          provide(name, api) { localProvided.set(name, api) },
+        },
+        {
+          hub: { official: { mount: true }, gate: parseGateConfig({}) },
+          accountMetaStore,
+          identity: { require: async () => ({ id: 'u-1', role: 10, is_admin: true }) },
+          store: { resolve: async () => 'tok' },
+          siteBaseUrl: 'https://omnimux.ai',
+          fetcher: async () => new Response(JSON.stringify({ success: true, data: { accounts } }), { status: 200, headers: { 'content-type': 'application/json' } }),
+          objectParams: (fields) => ({ type: 'object', properties: fields }),
+          jsonOut: { type: 'object' },
+          rethrow: (error) => { throw error },
+        },
+      )
+      return localProvided.get('omnimuxOfficialSocial')
+    }
+
+    const corruptSeam = makeListAccountsSeam({
+      read: () => ({}),
+      readForAuthorization: () => { throw new Error('account-policy-unavailable: corrupt') },
+    })
+    await assert.rejects(() => corruptSeam.listAccounts({ provider: 'tiktok_direct' }), /account-policy-unavailable/)
+
+    const missingStoreSeam = makeListAccountsSeam(undefined)
+    await assert.rejects(() => missingStoreSeam.listAccounts({ provider: 'tiktok_direct' }), (err) => err?.code === 'account-policy-unavailable')
+
+    const protoRowSeam = makeListAccountsSeam(
+      { readForAuthorization: () => ({}) },
+      [{ id: 'toString', provider: 'tiktok_direct', platform: 'tiktok', username: 'proto', capabilities: { upload_draft: true, publish_direct: true } }],
+    )
+    const protoRes = await protoRowSeam.listAccounts({ provider: 'tiktok_direct' })
+    assert.equal(protoRes.accounts.length, 1)
+    assert.equal(protoRes.accounts[0].group, undefined)
+    assert.equal(protoRes.accounts[0].agent_usable, undefined)
   })
 
   it('putPresignedMedia enforces SSRF, credential, method, redirect=error, and loopback-opt-in guards', async () => {

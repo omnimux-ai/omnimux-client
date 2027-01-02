@@ -214,11 +214,15 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       listAccounts: async (args) => {
         assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
         const res = await listAccounts(client, args ?? {})
-        const meta = typeof deps.accountMetaStore?.read === 'function' ? deps.accountMetaStore.read() : {}
+        if (typeof deps.accountMetaStore?.readForAuthorization !== 'function') {
+          throw new OmnimuxError('account-policy-unavailable', 'account permissions are unavailable', { status: 503 })
+        }
+        const meta = deps.accountMetaStore.readForAuthorization()
         const now = Date.now()
         return {
           accounts: res.accounts.map((row) => {
-            const merged = row?.id && meta[row.id] ? mergeMeta(row, meta[row.id]) : { ...row }
+            const id = row?.id != null ? String(row.id) : ''
+            const merged = id && Object.hasOwn(meta, id) ? mergeMeta(row, meta[id]) : { ...row }
             merged.status = computeStatus(merged, now)
             return merged
           }),

@@ -1,6 +1,7 @@
 import { normalizePlatformId } from 'dsh-ui-kit/social-platforms'
 import { PLATFORM_DRAFT_SUPPORTED, PLATFORM_MANAGE_URLS, PUBLISH_ACTIONS } from '../constants.js'
 import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
+import { isOfficialAccountId } from '../official/service.js'
 import { SocialError } from '../errors.js'
 import { createAdapterRegistry } from './adapters/registry.js'
 import { createCloudMediaStager } from './cloud-media-stage.js'
@@ -217,7 +218,9 @@ export function createPublishOrchestrator(deps) {
   })
 
   function isOfficialTask(task) {
-    return task?.runtimeKind === 'official_api' || Boolean(officialService?.isOfficialAccountId?.(task?.accountId))
+    return task?.runtimeKind === 'official_api'
+      || isOfficialAccountId(task?.accountId)
+      || Boolean(officialService?.isOfficialAccountId?.(task?.accountId))
   }
 
   function normalizeOfficialStatus(res, hasOfficialService) {

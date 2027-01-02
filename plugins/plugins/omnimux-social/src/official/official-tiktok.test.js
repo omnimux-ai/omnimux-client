@@ -540,6 +540,45 @@ describe('official TikTok API channel & dual view isolation', () => {
           (err) => err?.code === tc.expectedCode,
         )
       }
+
+      const noServiceOrchestrator = createPublishOrchestrator({
+        accountsStore,
+        officialService: null,
+        driver: fakeDriver,
+        mediaStore: { resolveMediaItems: async () => [] },
+        recordsStore,
+        riskController,
+      })
+      const legacyRec = await recordsStore.create({
+        platform: 'tiktok',
+        mode: 'video',
+        caption: 'missing runtimeKind check',
+        media: [{ sha256: 'c'.repeat(64), kind: 'video', fileName: 'clip.mp4' }],
+        accounts: [{ id: 'official:tiktok_direct:910', platform: 'tiktok', handle: '@legacy' }],
+      })
+      const legacyTaskId = legacyRec.tasks[0].id
+      await recordsStore.updateTask(legacyRec.id, legacyTaskId, { runtimeKind: null, status: 'uncertain', ambiguousAfterSubmit: true })
+      await assert.rejects(
+        () => noServiceOrchestrator.resolveUncertain({ recordId: legacyRec.id, taskId: legacyTaskId, resolution: 'confirmed_published', confirm: true, caller: 'agent' }),
+        (err) => err?.code === 'runtime-unavailable',
+      )
+      await assert.rejects(
+        () => noServiceOrchestrator.deleteRecord({ recordId: legacyRec.id, confirm: true, caller: 'agent' }),
+        (err) => err?.code === 'runtime-unavailable',
+      )
+      await assert.rejects(
+        () => noServiceOrchestrator.cancelTask({ recordId: legacyRec.id, taskId: legacyTaskId, caller: 'agent' }),
+        (err) => err?.code === 'runtime-unavailable',
+      )
+      await recordsStore.updateTask(legacyRec.id, legacyTaskId, { status: 'failed', ambiguousAfterSubmit: false })
+      await assert.rejects(
+        () => noServiceOrchestrator.schedulePublish({ recordId: legacyRec.id, scheduledAt: Date.now() + 3_600_000, confirm: true, caller: 'agent' }),
+        (err) => err?.code === 'runtime-unavailable',
+      )
+      await assert.rejects(
+        () => noServiceOrchestrator.retryTask({ recordId: legacyRec.id, taskId: legacyTaskId, caller: 'agent' }),
+        (err) => err?.code === 'runtime-unavailable',
+      )
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
