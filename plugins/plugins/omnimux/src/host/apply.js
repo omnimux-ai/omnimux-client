@@ -527,6 +527,7 @@ export function apply(ctx, config = {}) {
   mountRuntimeSecurityGuard(ctx, {
     homeDir: homedir(),
     dshHomeDir: homeDir,
+    confirmPaidMedia: true,
     interactiveConfirm,
     evaluateMediaCost: (exec, capability) => evaluateCatalogMediaCost({
       catalogView: accountCatalog.resolve(),

@@ -69,6 +69,7 @@ The active workbench viewport is provided via native runtime context injection (
 When the block includes view: canvas and workspace: <id>, use that workspace as the workspace_id for workflow_* tools whenever the task genuinely uses Canvas (do not call workflow_list merely to rediscover it or ask which canvas to use). When the block marks canvas: empty, treat the open canvas as a default empty shell — do not force standalone Clip editing, code-motion, recipe batching, or light single-shot/chat tasks onto Canvas.
 Call workbench_get_active_view only if the block is missing, stale, or contradictory.
 Call workbench_open_tab only when the user needs to see a result; always pass reason.
+When the user explicitly asks to open a workbench tab or canvas and the right sidebar is collapsed, pass expandIfCollapsed: true on workbench_open_tab.
 If a tool returns applied=false, tell the user in one sentence — reuse the returned \`message\` verbatim when present; do not retry in a loop.
 Never claim an image/video was generated unless the media result mode is "live".
 When you write a prompt the user can send straight to image or video generation, put that prompt alone in a fenced block whose language is exactly prompt-image or prompt-video. Use prompt-image for a still image and prompt-video for a video. Do not use those marks for scripts, breakdowns, JSON, or ordinary code; those stay in their own fences. The product adds a fill button only on those two marks.`
@@ -146,6 +147,10 @@ export function mountWorkbenchTools(ctx, deps) {
           type: 'string',
           description: '用于撤销上一次切换动作的凭证（60秒内有效）',
         },
+        expandIfCollapsed: {
+          type: 'boolean',
+          description: '仅当用户明确要求打开页面查看且右侧栏已收起时传 true 自动展开右侧栏；默认 false',
+        },
       },
       required: ['tabId', 'reason'],
       additionalProperties: false,
@@ -153,6 +158,7 @@ export function mountWorkbenchTools(ctx, deps) {
     output,
     execute: async (args, exec) => {
       const { tabId, reason, view, highlightIds, undoToken } = args || {}
+      const expandIfCollapsed = args?.expandIfCollapsed === true
 
       if (!reason || typeof reason !== 'string' || reason.trim().length < 4) {
         return {
@@ -195,7 +201,7 @@ export function mountWorkbenchTools(ctx, deps) {
       const expandedEmptySidebar = matchedContext?.reason === 'no-workbench'
       const hasLiveOpenPanel = Boolean(matchedContext && mailbox.hasOpenPanel?.(matchedContext.sessionId))
 
-      if (viewportFresh && surface?.panelOpen === false && !expandedEmptySidebar && !hasLiveOpenPanel) {
+      if (!expandIfCollapsed && viewportFresh && surface?.panelOpen === false && !expandedEmptySidebar && !hasLiveOpenPanel) {
         return {
           ok: true,
           applied: false,
@@ -249,6 +255,7 @@ export function mountWorkbenchTools(ctx, deps) {
         previousTabId: surface?.tabId,
         undoToken: newUndoToken,
         sessionId,
+        ...(expandIfCollapsed ? { expandIfCollapsed: true } : {}),
         ...(hasLiveOpenPanel && surface?.panelOpen === false && !expandedEmptySidebar ? { preferForeground: true } : {}),
       }
 

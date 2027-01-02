@@ -114,6 +114,7 @@ function reject(partial) {
       ...(partial.field ? { field: partial.field } : {}),
       ...(partial.disposition ? { disposition: partial.disposition } : {}),
       ...(partial.profileId ? { profileId: partial.profileId } : {}),
+      ...(partial.declaredOperations ? { declaredOperations: partial.declaredOperations } : {}),
       ...(partial.extra ?? {}),
     },
   }
@@ -158,8 +159,14 @@ function gatewayMembershipRejection(modelId, opts = {}) {
 }
 
 function withSameFamilySuggestions(rejection, suggestionCtx) {
+  const requireExactOperation = Boolean(
+    suggestionCtx.operationId
+    && rejection.code === GUARD_CODES.OPERATION_NOT_ON_MODEL,
+  )
   const suggestedModels = findReadySameFamilyModels(suggestionCtx.index, suggestionCtx.model, {
     operationId: suggestionCtx.operationId,
+    rawOperationId: suggestionCtx.rawOperationId,
+    requireExactOperation,
     outputType: suggestionCtx.outputType,
     profiles: suggestionCtx.profiles,
     dispositions: suggestionCtx.dispositions,
@@ -240,12 +247,16 @@ export function guardSubmit(request, opts = {}) {
     return reject(modelAdmit)
   }
 
-  const requestedOperationId = normalized.operation ? mapLegacyOperation(normalized.operation) : undefined
+  const rawRequestedOperation = typeof normalized.operation === 'string' && normalized.operation.trim()
+    ? normalized.operation.trim()
+    : undefined
+  const requestedOperationId = rawRequestedOperation ? mapLegacyOperation(rawRequestedOperation) : undefined
   const snapshot = opts.snapshot ?? resolveCurrentSnapshot().snapshot
   const suggestionCtx = {
     index,
     model: modelAdmit.model,
     operationId: requestedOperationId,
+    rawOperationId: rawRequestedOperation,
     outputType: opts.outputType,
     profiles,
     dispositions,
@@ -469,18 +480,18 @@ export function guardSubmit(request, opts = {}) {
               modelId: modelAdmit.modelId,
             })
           }
-        } else {
-          operationId = mapLegacyOperation(operationId)
         }
-        const opAdmit = admitOperation(narrowedModel, operationId, profiles, {
+        const rawOpForAdmit = operationInferred ? operationId : (rawRequestedOperation ?? operationId)
+        const opAdmit = admitOperation(narrowedModel, rawOpForAdmit, profiles, {
           requireListed: opts.requireListed !== false,
           gateAllows: opts.gateAllows,
           seam: opts.seam || normalized.seam || normalized.capability,
         })
         if (!opAdmit.ok) {
+          const rejectedOpId = opAdmit.operationId ?? mapLegacyOperation(rawOpForAdmit)
           const rejection = reject({ ...opAdmit, modelId: modelAdmit.modelId })
           return OP_SUGGESTION_CODES.has(opAdmit.code)
-            ? withSameFamilySuggestions(rejection, { ...narrowedSuggestionCtx, operationId })
+            ? withSameFamilySuggestions(rejection, { ...narrowedSuggestionCtx, operationId: rejectedOpId })
             : rejection
         }
         const result = validateAndMapSubmission({
@@ -493,7 +504,7 @@ export function guardSubmit(request, opts = {}) {
           operationInferred,
           diagnostics,
           managed: false,
-          suggestionCtx: { ...narrowedSuggestionCtx, operationId },
+          suggestionCtx: { ...narrowedSuggestionCtx, operationId: opAdmit.operationId },
         })
         if (!result.ok) return result
         acceptedResult ??= result
@@ -526,23 +537,22 @@ export function guardSubmit(request, opts = {}) {
       operationId,
       modelId: modelAdmit.modelId,
     })
-  } else {
-    operationId = mapLegacyOperation(operationId)
   }
-
-  const opAdmit = admitOperation(modelAdmit.model, operationId, profiles, {
+  const rawStandardOpForAdmit = operationInferred ? operationId : (rawRequestedOperation ?? operationId)
+  const opAdmit = admitOperation(modelAdmit.model, rawStandardOpForAdmit, profiles, {
     requireListed: opts.requireListed !== false,
     gateAllows: opts.gateAllows,
     seam: opts.seam || normalized.seam || normalized.capability,
   })
   if (!opAdmit.ok) {
+    const rejectedOpId = opAdmit.operationId ?? mapLegacyOperation(rawStandardOpForAdmit)
     const rejection = reject({ ...opAdmit, modelId: modelAdmit.modelId })
     return OP_SUGGESTION_CODES.has(opAdmit.code)
-      ? withSameFamilySuggestions(rejection, { ...suggestionCtx, operationId })
+      ? withSameFamilySuggestions(rejection, { ...suggestionCtx, operationId: rejectedOpId })
       : rejection
   }
   return validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit, disp,
-    operationInferred, diagnostics, managed: false, suggestionCtx: { ...suggestionCtx, operationId } })
+    operationInferred, diagnostics, managed: false, suggestionCtx: { ...suggestionCtx, operationId: opAdmit.operationId } })
 }
 
 function validateAndMapSubmission({ request, opts, normalized, modelAdmit, opAdmit, disp,

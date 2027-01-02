@@ -189,7 +189,9 @@ export const CHAT_MEDIA_TAIL_CSS = `
 }
 
 .omx-chat-media-tail__card {
-  flex: 1;
+  flex: 0 1 auto;
+  width: fit-content;
+  max-width: 100%;
   border-radius: 14px;
   overflow: hidden;
   background: var(--dsw-alias-bg-layer-2);
@@ -214,6 +216,7 @@ export const CHAT_MEDIA_TAIL_CSS = `
   right: 10px;
   z-index: 3;
   height: 26px;
+  max-width: calc(100% - 20px);
   padding: 0 11px 0 9px;
   border-radius: 9999px;
   background: rgba(20, 20, 24, 0.85); /* exempt-ui03: 磨砂深黑胶囊底色 */
@@ -223,6 +226,7 @@ export const CHAT_MEDIA_TAIL_CSS = `
   color: #ffffff; /* exempt-ui03: 胶囊按钮纯白字体 */
   font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -249,16 +253,26 @@ export const CHAT_MEDIA_TAIL_CSS = `
   transform: translateY(0) scale(1.02);
 }
 
-.omx-chat-media-tail__img,
+.omx-chat-media-tail__card > .omx-chat-media-tail__img,
 .omx-chat-media-tail__card > .omx-chat-media-tail__video {
-  width: 100%;
-  height: 180px;
-  object-fit: cover;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: min(360px, 48vh);
+  object-fit: contain;
   display: block;
 }
 
+.omx-chat-media-tail__grid .omx-chat-media-tail__card {
+  flex: 1;
+  width: auto;
+}
+
 .omx-chat-media-tail__grid .omx-chat-media-tail__img {
+  width: 100%;
   height: 140px;
+  object-fit: cover;
+  display: block;
 }
 
 @media (prefers-reduced-motion: reduce) {

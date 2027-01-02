@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { join } from 'node:path'
+import { createHubEventBus } from '../events/hub-event-bus.js'
+import { createInteractiveConfirmCoordinator } from './interactive-confirm.js'
 import {
   SECRET_PATH_DENIED_CODE,
   createRuntimeSecurityGuard,
@@ -601,4 +604,163 @@ test('workflow_run guard enforces exemptions, max_points, batch/cost thresholds,
     arguments: { workspace_id: 'ws_1' },
     signal: controller.signal,
   }), { kind: 'cancel' })
+})
+
+test('confirmPaidMedia prompts on single quoted media submits and quoted workflow_run with isolated remember grantKeys', async () => {
+  const applySrc = readFileSync(new URL('../host/apply.js', import.meta.url), 'utf8')
+  assert.match(applySrc, /mountRuntimeSecurityGuard\([\s\S]*confirmPaidMedia:\s*true/)
+
+  const bus = createHubEventBus()
+  const unsub = bus.subscribe(() => {})
+  const coordinator = createInteractiveConfirmCoordinator({ hubEvents: bus })
+  const guard = createGuard({
+    confirmPaidMedia: true,
+    interactiveConfirm: coordinator,
+    evaluateMediaCost: (_exec, capability) => ({
+      priceStatus: 'quoted',
+      pointsEstimate: capability === 'audio' ? 0.2 : 0.39,
+      count: 1,
+    }),
+    evaluateWorkflowRunCost: async (exec) => {
+      if (exec.arguments?.workspace_id === 'ws_batch') {
+        return { status: 'quoted', workspaceName: '批量画布', mediaNodeCount: 5, mediaUnitCount: 5, totalKnownPoints: 1.95, unknownCostNodes: [], priceStatus: 'quoted' }
+      }
+      if (exec.arguments?.workspace_id === 'ws_high') {
+        return { status: 'quoted', workspaceName: '高额画布', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 80, unknownCostNodes: [], priceStatus: 'quoted' }
+      }
+      if (exec.arguments?.workspace_id === 'ws_free') {
+        return { status: 'free', mediaNodeCount: 0, mediaUnitCount: 0, totalKnownPoints: 0, unknownCostNodes: [] }
+      }
+      if (exec.arguments?.workspace_id === 'ws_byok') {
+        return { status: 'quoted', workspaceName: 'BYOK画布', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 0, unknownCostNodes: [], priceStatus: 'byok' }
+      }
+      return { status: 'quoted', workspaceName: '单图画布', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 0.39, unknownCostNodes: [], priceStatus: 'quoted' }
+    },
+  })
+
+  try {
+    // 1. Single quoted image, video, and audio each prompt when confirmPaidMedia is enabled.
+    for (const [tool, args, expectedCap] of [
+      ['omnimux_image_submit', { dest: '/tmp/a.png', model: 'img-a' }, 'image'],
+      ['omnimux_video_submit', { dest: '/tmp/a.mp4', model: 'vid-a' }, 'video'],
+      ['omnimux_audio_submit', { dest: '/tmp/a.mp3', model: 'aud-a' }, 'audio'],
+    ]) {
+      const pending = guard.evaluatePreExecute({
+        name: tool,
+        callId: `single-${expectedCap}`,
+        agent: { session: { id: 's-paid' } },
+        arguments: args,
+      })
+      await new Promise((r) => setTimeout(r, 0))
+      const list = coordinator.listPending('s-paid')
+      assert.equal(list.length, 1, `${tool} should prompt`)
+      assert.equal(list[0].riskKind, 'media-cost')
+      assert.equal(list[0].allowRemember, true)
+      assert.equal(list[0].priceStatus, 'quoted')
+      assert.equal(list[0].approveLabel, '批准生成')
+      // Remember ONLY the image single grant.
+      const res = coordinator.resolve(list[0].id, {
+        decision: 'allow',
+        rememberInSession: expectedCap === 'image',
+      })
+      assert.equal(res.remembered, expectedCap === 'image')
+      assert.equal(await pending, null)
+    }
+
+    // 2. Second single image in the same session passes due to remembered media-gen-single:image.
+    assert.equal(await guard.evaluatePreExecute({
+      name: 'omnimux_image_submit',
+      callId: 'single-image-2',
+      agent: { session: { id: 's-paid' } },
+      arguments: { dest: '/tmp/b.png', model: 'img-a' },
+    }), null)
+
+    // 3. Single-image remember grant MUST NOT bypass batch >= 4, high max_points > 50, video, or another session.
+    const batchP = guard.evaluatePreExecute({
+      name: 'omnimux_image_submit',
+      callId: 'batch-image',
+      agent: { session: { id: 's-paid' } },
+      arguments: { dest: '/tmp/batch.png', model: 'img-a', n: 4 },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(coordinator.listPending('s-paid').length, 1)
+    coordinator.resolve(coordinator.listPending('s-paid')[0].id, { decision: 'deny' })
+    assert.equal((await batchP)?.kind, 'deny')
+
+    const highPtsP = guard.evaluatePreExecute({
+      name: 'omnimux_image_submit',
+      callId: 'high-image',
+      agent: { session: { id: 's-paid' } },
+      arguments: { dest: '/tmp/high.png', model: 'img-a', max_points: 80 },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(coordinator.listPending('s-paid').length, 1)
+    coordinator.resolve(coordinator.listPending('s-paid')[0].id, { decision: 'deny' })
+    assert.equal((await highPtsP)?.kind, 'deny')
+
+    const otherSessP = guard.evaluatePreExecute({
+      name: 'omnimux_image_submit',
+      callId: 'other-sess-image',
+      agent: { session: { id: 's-other' } },
+      arguments: { dest: '/tmp/c.png', model: 'img-a' },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(coordinator.listPending('s-other').length, 1)
+    coordinator.resolve(coordinator.listPending('s-other')[0].id, { decision: 'deny' })
+    assert.equal((await otherSessP)?.kind, 'deny')
+
+    // 4. Exemptions still pass.
+    for (const [tool, args] of [
+      ['omnimux_image_submit', { dest: '/tmp/d.png', model: 'img-a', dry_run: true }],
+      ['omnimux_image_submit', { dest: '/tmp/d.png', model: 'img-a', task_id: 'task_1' }],
+      ['omnimux_image_submit', { dest: '/tmp/d.png', model: 'img-a', task_ref: 'mtask_1' }],
+      ['workflow_run', { workspace_id: 'ws_single', dry_run: true }],
+      ['workflow_run', { workspace_id: 'ws_single', execution_id: 'exec_1' }],
+      ['workflow_run', { workspace_id: 'ws_free' }],
+      ['workflow_run', { workspace_id: 'ws_byok' }],
+    ]) {
+      assert.equal(await guard.evaluatePreExecute({
+        name: tool,
+        agent: { session: { id: 's-exempt' } },
+        arguments: args,
+      }), null, `${tool} exemption failed`)
+    }
+
+    // 5. Quoted single workflow_run prompts and its remembered grant is isolated from batch/high-cost.
+    const wfP = guard.evaluatePreExecute({
+      name: 'workflow_run',
+      callId: 'wf-single',
+      agent: { session: { id: 's-wf' } },
+      arguments: { workspace_id: 'ws_single' },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    assert.equal(coordinator.listPending('s-wf').length, 1)
+    coordinator.resolve(coordinator.listPending('s-wf')[0].id, { decision: 'allow', rememberInSession: true })
+    assert.equal(await wfP, null)
+
+    // Second small workflow passes
+    assert.equal(await guard.evaluatePreExecute({
+      name: 'workflow_run',
+      callId: 'wf-single-2',
+      agent: { session: { id: 's-wf' } },
+      arguments: { workspace_id: 'ws_single' },
+    }), null)
+
+    // Batch and high-cost workflow STILL prompt
+    for (const wsId of ['ws_batch', 'ws_high']) {
+      const p = guard.evaluatePreExecute({
+        name: 'workflow_run',
+        callId: wsId,
+        agent: { session: { id: 's-wf' } },
+        arguments: { workspace_id: wsId },
+      })
+      await new Promise((r) => setTimeout(r, 0))
+      assert.equal(coordinator.listPending('s-wf').length, 1, `${wsId} must still prompt`)
+      coordinator.resolve(coordinator.listPending('s-wf')[0].id, { decision: 'deny' })
+      assert.equal((await p)?.kind, 'deny')
+    }
+  } finally {
+    coordinator.disposeAll()
+    unsub()
+  }
 })

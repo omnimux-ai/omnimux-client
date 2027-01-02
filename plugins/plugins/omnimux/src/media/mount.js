@@ -125,7 +125,7 @@ export function mountMedia(ctx, opts) {
   const operationDescription = kind === 'video'
     ? 'Operation id (e.g. text_to_video, first_frame, first_last_frame, video_multi_ref, digital_human); required if ambiguous.'
     : kind === 'image'
-      ? 'Operation id (e.g. text_to_image, image_edit); required if ambiguous.'
+      ? 'Operation id (e.g. text_to_image, image_to_image, multi_reference); required if ambiguous.'
       : 'Operation id (e.g. text_to_speech, text_to_music); required if ambiguous.'
   const referencesDescription = kind === 'video'
     ? 'Typed media refs; for video_multi_ref use { type: "video", role: "reference", pathOrUrl }, checking totalMaxDurationSec and trimming via video_process(capability="video_trim") first.'

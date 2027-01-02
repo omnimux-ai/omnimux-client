@@ -570,6 +570,7 @@ export function evaluateCatalogMediaCost({ catalogView, capability, args = {}, s
  *   dshHomeDir?: string,
  *   costThresholdPoints?: number,
  *   batchThreshold?: number,
+ *   confirmPaidMedia?: boolean,
  *   evaluateMediaCost?: (exec: object, capability: string) => unknown | Promise<unknown>,
  *   evaluateWorkflowRunCost?: (exec: object) => unknown | Promise<unknown>,
  *   interactiveConfirm?: {
@@ -588,6 +589,7 @@ export function createRuntimeSecurityGuard(options = {}) {
   const batchThreshold = typeof options.batchThreshold === 'number' && Number.isFinite(options.batchThreshold) && options.batchThreshold >= 1
     ? Math.floor(options.batchThreshold)
     : DEFAULT_BATCH_THRESHOLD
+  const confirmPaidMedia = options.confirmPaidMedia === true
   const evaluateMediaCost = typeof options.evaluateMediaCost === 'function' ? options.evaluateMediaCost : null
   const evaluateWorkflowRunCost = typeof options.evaluateWorkflowRunCost === 'function' ? options.evaluateWorkflowRunCost : null
   const interactiveConfirm = options.interactiveConfirm ?? null
@@ -912,6 +914,34 @@ export function createRuntimeSecurityGuard(options = {}) {
             },
           })
         }
+        if (confirmPaidMedia && quote && quote.priceStatus === 'quoted' && Number.isFinite(quote.pointsEstimate) && quote.pointsEstimate > 0) {
+          const count = Number.isFinite(quote.count) && quote.count > 0 ? quote.count : 1
+          const modelLabel = typeof args.model === 'string' && args.model.trim() ? args.model.trim() : '默认模型'
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-cost',
+            tone: 'warn',
+            title: `确认${capabilityLabel}生成`,
+            subtitle: `本次将发起 ${count} 个付费生成任务`,
+            specs: [
+              { label: '模型与渠道', value: modelLabel },
+              { label: '媒体类型', value: capabilityLabel },
+              { label: '任务数量', value: `${count} 项` },
+              { label: '预估消耗', value: `${quote.pointsEstimate} 积分` },
+            ],
+            riskNote: '单次付费生成需先确认；勾选下方选项后，本会话内小额同类生成将不再重复提示',
+            allowRemember: true,
+            grantKey: `media-gen-single:${mediaCapability}`,
+            estimatedPoints: quote.pointsEstimate,
+            priceStatus: 'quoted',
+            approveLabel: '批准生成',
+            placeholder: '例如：先调整提示词或改用更低分辨率',
+            fallbackReason: `Paid media generation via ${toolName} estimated at ${quote.pointsEstimate} points (${count} item(s)) requires explicit user approval.`,
+            fallbackDisplayReason: {
+              en: `Approve paid media generation (~${quote.pointsEstimate} pts, ${count} item(s))`,
+              zh: `确认发起付费${capabilityLabel}生成（${count} 项，预估 ${quote.pointsEstimate} 积分）`,
+            },
+          })
+        }
       }
     }
 
@@ -1128,6 +1158,31 @@ export function createRuntimeSecurityGuard(options = {}) {
           fallbackDisplayReason: {
             en: `Approve high-cost workflow run (~${totalKnownPoints} pts, threshold ${costThresholdPoints} pts)`,
             zh: `确认高额工作流运行（预估 ${totalKnownPoints} 点，阈值 ${costThresholdPoints} 点）`,
+          },
+        })
+      }
+
+      if (confirmPaidMedia && quote.status === 'quoted' && quote.priceStatus !== 'byok' && totalKnownPoints > 0) {
+        return maybeAskInteractive(exec, {
+          riskKind: 'media-cost',
+          tone: 'warn',
+          title: '确认运行工作流生成',
+          subtitle: `本次画布将发起 ${effectiveBatchSize} 项付费媒体生成`,
+          specs: [
+            ...baseSpecs,
+            { label: '预估消耗', value: `${totalKnownPoints} 积分` },
+          ],
+          riskNote: '付费工作流运行需先确认；勾选下方选项后，本会话内小额工作流运行将不再重复提示',
+          allowRemember: true,
+          grantKey: 'workflow-run-single',
+          estimatedPoints: totalKnownPoints,
+          priceStatus: 'quoted',
+          approveLabel: '批准执行',
+          placeholder: '例如：先只跑单个节点或先用 dry_run 核对',
+          fallbackReason: `Paid workflow run via ${toolName} estimated at ${totalKnownPoints} points (${effectiveBatchSize} media item(s)) requires explicit user approval.`,
+          fallbackDisplayReason: {
+            en: `Approve paid workflow run (~${totalKnownPoints} pts, ${effectiveBatchSize} media item(s))`,
+            zh: `确认运行付费工作流（${effectiveBatchSize} 项媒体任务，预估 ${totalKnownPoints} 积分）`,
           },
         })
       }
