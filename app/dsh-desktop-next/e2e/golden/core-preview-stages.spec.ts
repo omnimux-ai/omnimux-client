@@ -266,20 +266,48 @@ async function stageProductImage(page: Page, imagePath: string) {
   const client = await page.context().newCDPSession(page)
   try {
     // Let the desktop preload observe the native drop without navigating the open canvas.
+    // Keep dragover prevented across the entire sequence: Chromium emits a second dragover
+    // during drop, and an unhandled one falls through to dropEffect='none' and cancels drop.
     await page.evaluate(() => {
-      window.addEventListener('dragover', event => event.preventDefault(), { capture: true, once: true })
+      const state = { controller: new AbortController(), dropped: false }
+      const win = window as Window & { __omnimuxDropFixture?: typeof state }
+      win.__omnimuxDropFixture?.controller.abort()
+      win.__omnimuxDropFixture = state
+      window.addEventListener('dragover', event => event.preventDefault(), {
+        capture: true,
+        signal: state.controller.signal,
+      })
       window.addEventListener('drop', event => {
+        state.dropped = true
         event.preventDefault()
         event.stopPropagation()
-      }, { capture: true, once: true })
+      }, {
+        capture: true,
+        signal: state.controller.signal,
+      })
     })
     for (const type of ['dragEnter', 'dragOver', 'drop'] as const) {
       await client.send('Input.dispatchDragEvent', {
         type, x: 10, y: 10, data: { items: [], files: [imagePath], dragOperationsMask: 1 },
       })
     }
+    const dropped = await page.evaluate(() => {
+      const win = window as Window & { __omnimuxDropFixture?: { dropped: boolean } }
+      return win.__omnimuxDropFixture?.dropped === true
+    })
+    expect(dropped, 'CDP native drop event fired').toBe(true)
   } finally {
-    await client.detach()
+    try {
+      if (!page.isClosed()) {
+        await page.evaluate(() => {
+          const win = window as Window & { __omnimuxDropFixture?: { controller: AbortController } }
+          win.__omnimuxDropFixture?.controller.abort()
+          delete win.__omnimuxDropFixture
+        })
+      }
+    } finally {
+      await client.detach()
+    }
   }
   const { media } = await hostJson<{ media: Array<{ id: string; real_path: string }> }>(
     page, '/omnimux/products/media/stage', { paths: [imagePath] },

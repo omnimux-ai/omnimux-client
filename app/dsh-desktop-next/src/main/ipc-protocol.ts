@@ -80,10 +80,24 @@ export interface DesktopProtocolAndIpcDeps {
   refreshNative: () => void
 }
 
+function waitForPendingDropSelections(pending: readonly Promise<void>[], signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve()
+  const settled = Promise.all(pending)
+  return new Promise<void>(resolve => {
+    const onAbort = () => { resolve() }
+    signal.addEventListener('abort', onAbort, { once: true })
+    void settled.finally(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
 export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): {
   disposeFileDrag: (() => Promise<void>) | undefined
 } {
   const { assertSender, assertDesktopSender } = deps
+  const pendingDropSelections = new Set<{ documentId: string; done: Promise<void> }>()
 
   protocol.handle('dsh-app', async request => {
     const url = new URL(request.url)
@@ -97,6 +111,20 @@ export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): 
       || ['/favicon.svg', '/manifest.webmanifest'].includes(url.pathname)) return serveWebDocument(request, deps.webRoot)
     const auth = deps.runtime.auth
     if (!deps.runtime.backend.host || !auth) return new Response(null, { status: 503 })
+    if (request.method !== 'GET' && request.method !== 'HEAD' && pendingDropSelections.size > 0) {
+      const activeDocumentId = deps.getRendererDocumentId()
+      const relevant: Promise<void>[] = []
+      for (const entry of pendingDropSelections) {
+        if (entry.documentId === activeDocumentId) relevant.push(entry.done)
+        else pendingDropSelections.delete(entry)
+      }
+      if (relevant.length > 0) {
+        await waitForPendingDropSelections(relevant, request.signal)
+        const currentAuth = deps.runtime.auth
+        if (!deps.runtime.backend.host || !currentAuth) return new Response(null, { status: 503 })
+        return forwardWebRequest(request, currentAuth.url, currentAuth.cookie, currentAuth.token)
+      }
+    }
     return forwardWebRequest(request, auth.url, auth.cookie, auth.token)
   })
 
@@ -414,12 +442,25 @@ export function registerDesktopProtocolAndIpc(deps: DesktopProtocolAndIpcDeps): 
     return result
   })
   ipcMain.on(DESKTOP_FILE_DROP_CHANNEL, (event, documentId: unknown, paths: unknown) => {
-    if (!documentId || documentId !== deps.getRendererDocumentId() || deps.isQuitting() || deps.runtime.recoveryMode) return
-    try { assertSender(event, deps.getMainWindow(), APP_URL) } catch { return }
-    if (!isDesktopSelection(paths)) return
-    void deps.runtime.selectedFilesReporter()?.(paths).catch(() => {
-      // The eventual import request fails closed when a superseded Host cannot receive the selection.
-    })
+    let registered = false
+    try {
+      if (!documentId || documentId !== deps.getRendererDocumentId() || deps.isQuitting() || deps.runtime.recoveryMode) return
+      try { assertSender(event, deps.getMainWindow(), APP_URL) } catch { return }
+      if (!isDesktopSelection(paths)) return
+      const report = deps.runtime.selectedFilesReporter()?.(paths)
+      if (!report) return
+      const entry = {
+        documentId,
+        done: report.catch(() => {
+          // The eventual import request fails closed when a superseded Host cannot receive the selection.
+        }),
+      }
+      pendingDropSelections.add(entry)
+      void entry.done.finally(() => { pendingDropSelections.delete(entry) })
+      registered = true
+    } finally {
+      event.returnValue = registered
+    }
   })
 
   session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
