@@ -190,7 +190,7 @@ function printHelp() {
   doctor                          三层环境合规自检
   profile rebuild --target dev --app <frozen-candidate.app>
                                   从冻结候选 App 全量重建 Dev Profile 依赖图
-  profile upgrade-dev --app <frozen-dev.app> --recovery-dir <nas-batch-dir> [--dry-run]
+  profile upgrade-dev --app <frozen-dev.app> --recovery-dir <nas-batch-dir> [--dry-run] [--full-backup]
                                   预检或升级共享 Dev，恢复副本直接归档到 NAS
   profile recover-dev|accept-dev --recovery-dir <nas-batch-dir>
                                   恢复同批次 Dev，或在运行验收后确认切换

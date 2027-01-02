@@ -1,4 +1,4 @@
-/** Local macOS Dev cutover. The previous installation is archived only on the recovery share. */
+/** Local macOS Dev cutover. All archives are written directly to the recovery share. */
 
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
@@ -29,6 +29,14 @@ import { acquireDesktopDataOperationLock } from './desktop-data-operation-lock.t
 import { MANAGED_GRAPH_ENTRIES } from './managed-profile.ts'
 
 const ROOT_KEYS = ['appPath', 'homeDir', 'userDataDir'] as const
+const MANAGED_ROOTS = ['homeDir', 'userDataDir'] as const
+export const DEV_ACTIVE_PROFILE_FILE = 'desktop-next.json'
+export const DEV_LAST_HOME_FILE = 'desktop-next-last-home.json'
+const PROFILE = join('profiles', 'omnimux')
+const MANAGED_FILES = {
+  homeDir: [...MANAGED_GRAPH_ENTRIES.map(name => join(PROFILE, name)), DEV_ACTIVE_PROFILE_FILE],
+  userDataDir: [join('home', DEV_LAST_HOME_FILE)],
+}
 const ARCHIVE_OPTIONS = ['--acls', '--xattrs', '--mac-metadata']
 const HASH = /^[a-f0-9]{64}$/
 
@@ -54,6 +62,8 @@ export interface DevRecoveryOptions {
 }
 
 interface DevUpgradeOptions extends DevRecoveryOptions {
+  readonly fullBackup?: boolean
+  readonly writeConfiguration?: () => void
   readonly candidateApp: string
   readonly profileDir: string
   readonly graph: {
@@ -75,16 +85,20 @@ interface ArchiveReceipt {
 }
 
 interface Receipt {
-  readonly version: 1
+  /** v1 restores whole roots. v2 restores only the fixed installation write set. */
+  readonly version: 1 | 2
   readonly id: string
   readonly paths: DevUpgradePaths
   readonly phase: Phase
   readonly archives: readonly ArchiveReceipt[]
+  readonly originalApp?: { readonly identity: string; readonly content: string }
 }
 
 interface ActiveTransaction {
   readonly id: string
   readonly recoveryDir: string
+  readonly managedDigest?: string
+  readonly phase?: Phase
 }
 
 interface TreeEntry {
@@ -176,7 +190,7 @@ function readActive(paths: DevUpgradePaths): ActiveTransaction | undefined {
   if (!result || typeof result.id !== 'string' || typeof result.recoveryDir !== 'string') {
     throw new Error('Invalid Dev transaction record')
   }
-  return { id: result.id, recoveryDir: result.recoveryDir }
+  return { id: result.id, recoveryDir: result.recoveryDir, managedDigest: result.managedDigest, phase: result.phase }
 }
 
 function requireNoActiveTransaction(paths: DevUpgradePaths): void {
@@ -196,12 +210,17 @@ function writeRecord(path: string, value: unknown): void {
   const temporary = join(dirname(path), '.' + randomUUID() + '.partial')
   const descriptor = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600)
   try {
-    writeFileSync(descriptor, JSON.stringify(value) + '\n')
-    fsyncSync(descriptor)
-  } finally {
-    closeSync(descriptor)
+    try {
+      writeFileSync(descriptor, JSON.stringify(value) + '\n')
+      fsyncSync(descriptor)
+    } finally {
+      closeSync(descriptor)
+    }
+    renameSync(temporary, path)
+  } catch (error) {
+    rmSync(temporary, { force: true })
+    throw error
   }
-  renameSync(temporary, path)
   syncFile(dirname(path))
 }
 
@@ -219,28 +238,58 @@ function assertBatch(options: DevRecoveryOptions, device: number): void {
 function setPhase(options: DevRecoveryOptions, device: number, receipt: Receipt, phase: Phase): Receipt {
   const next: Receipt = { ...receipt, phase }
   assertBatch(options, device)
-  writeRecord(receiptPath(options), next)
+  // During preparation the NAS must have a readable receipt before we bind
+  // the local record to it. After cutover the local decision takes precedence.
+  const preparing = phase === 'prepared' || phase === 'switching'
+  if (preparing) writeRecord(receiptPath(options), next)
+  if (receipt.version === 2) {
+    writeRecord(activePath(options.paths), {
+      id: receipt.id, recoveryDir: options.recoveryDir, managedDigest: managedDigest(receipt), phase,
+    })
+  }
+  if (!preparing) writeRecord(receiptPath(options), next)
   return next
 }
 
 function readReceipt(options: DevRecoveryOptions, device: number): Receipt {
   assertBatch(options, device)
   const result = readJson(receiptPath(options)) as Partial<Receipt> | null
-  if (!result || result.version !== 1 || typeof result.id !== 'string' || !result.paths ||
+  const noArchives = result?.version === 2 && (result.phase === 'prepared' || result.phase === 'restored') &&
+    result.archives?.length === 0
+  const expected = noArchives ? [] : result?.version === 2 ? MANAGED_ROOTS : ROOT_KEYS
+  if (!result || (result.version !== 1 && result.version !== 2) || typeof result.id !== 'string' || !result.paths ||
+      (result.version === 2 && (!/^[0-9a-f-]{36}$/.test(result.id) || !result.originalApp ||
+        !HASH.test(result.originalApp.content) || typeof result.originalApp.identity !== 'string')) ||
       !result.phase || !['prepared', 'switching', 'switched', 'recovering', 'restored', 'accepted'].includes(result.phase) ||
       ROOT_KEYS.some(key => result.paths?.[key] !== options.paths[key]) || !Array.isArray(result.archives) ||
-      result.archives.length !== ROOT_KEYS.length || ROOT_KEYS.some(key => !result.archives?.some((entry: ArchiveReceipt) =>
+      result.archives.length !== expected.length || expected.some(key => !result.archives?.some((entry: ArchiveReceipt) =>
         entry?.root === key && HASH.test(entry.sha256) && HASH.test(entry.content)))) {
     throw new Error('Invalid recovery receipt or Dev target mismatch')
   }
   return result as Receipt
 }
 
-function requireActiveBatch(options: DevRecoveryOptions, receipt: Receipt): void {
+// Bind the restore scope and the archive checksums to the local transaction.
+// Existing full-backup transactions have no managed digest.
+function managedDigest(receipt: Receipt): string | undefined {
+  if (receipt.version === 1) return undefined
+  return createHash('sha256').update(JSON.stringify([receipt.originalApp, receipt.archives])).digest('hex')
+}
+
+function requireActiveBatch(options: DevRecoveryOptions, receipt: Receipt): Phase {
   const current = readActive(options.paths)
-  if (current?.id !== receipt.id || current.recoveryDir !== options.recoveryDir) {
+  // The verified checksums may have reached the NAS just before the local
+  // switch record. The prepared record may only cancel, never restore data.
+  const bound = current?.phase === 'prepared' ? { ...receipt, archives: [] } : receipt
+  if (current?.id !== receipt.id || current.recoveryDir !== options.recoveryDir ||
+      current.managedDigest !== managedDigest(bound)) {
     throw new Error('Recovery batch is not the active Dev upgrade')
   }
+  if (receipt.version === 1) return receipt.phase
+  if (!current.phase || (['accepted', 'restored'].includes(receipt.phase) && current.phase !== receipt.phase)) {
+    throw new Error('Recovery decision differs from the active Dev upgrade')
+  }
+  return current.phase
 }
 
 function run(command: string, args: readonly string[]): void {
@@ -263,7 +312,26 @@ async function fileHash(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
-async function readTree(root: string): Promise<Map<string, TreeEntry>> {
+// An absent member is intentional: rollback must remove the file created by the
+// upgrade. Parent links must never redirect a scoped read or replacement.
+function existingMembers(root: string, members: readonly string[]): string[] {
+  const device = physicalDirectory(root)
+  return members.filter(name => {
+    const path = join(root, name)
+    const parent = dirname(path)
+    if (!lstatSync(parent, { throwIfNoEntry: false })) return false
+    if (physicalDirectory(parent) !== device) throw new Error('Managed directory crosses a filesystem boundary')
+    const info = lstatSync(path, { throwIfNoEntry: false })
+    if (!info) return false
+    const directory = basename(name) === 'node_modules' || basename(name) === '.materialize-snapshots'
+    if (info.dev !== device || (directory ? !info.isDirectory() : !info.isFile())) {
+      throw new Error('Expected a physical managed entry: ' + name)
+    }
+    return true
+  })
+}
+
+async function readTree(root: string, members?: readonly string[], rootName = basename(root)): Promise<Map<string, TreeEntry>> {
   const entries = new Map<string, TreeEntry>()
   const files = new Map<string, string>()
   async function visit(path: string, name: string): Promise<void> {
@@ -283,7 +351,11 @@ async function readTree(root: string): Promise<Map<string, TreeEntry>> {
       throw new Error('Dev data contains a file type that cannot be restored')
     }
   }
-  await visit(root, basename(root))
+  if (members) {
+    for (const name of existingMembers(root, members)) await visit(join(root, name), name)
+  } else {
+    await visit(root, rootName)
+  }
   return entries
 }
 
@@ -301,6 +373,20 @@ function archivePath(options: DevRecoveryOptions, root: RootKey): string {
 }
 
 async function verifyArchive(path: string, tree: Map<string, TreeEntry>): Promise<string> {
+  // A first installation can have neither launch record. node-tar rejects
+  // archives without a header, so check the empty tar end markers directly.
+  if (!tree.size) {
+    const hash = createHash('sha256')
+    let size = 0
+    for await (const chunk of readPhysicalFile(path)) {
+      const block = chunk as Buffer
+      if (block.some(byte => byte !== 0)) throw new Error('Unexpected data in an empty recovery archive')
+      hash.update(block)
+      size += block.length
+    }
+    if (size < 1024 || size % 512 !== 0) throw new Error('Incomplete empty recovery archive')
+    return hash.digest('hex')
+  }
   const seen = new Set<string>()
   const metadata = new Set<string>()
   const archiveHash = createHash('sha256')
@@ -367,9 +453,15 @@ function archiveIdentity(path: string): string {
   }
 }
 
-async function capture(options: DevRecoveryOptions, device: number, root: RootKey): Promise<ArchiveReceipt> {
+function scopedMembers(version: Receipt['version'], root: RootKey): readonly string[] | undefined {
+  return version === 2 && root !== 'appPath' ? MANAGED_FILES[root] : undefined
+}
+
+async function capture(options: DevRecoveryOptions, device: number, root: RootKey, version: Receipt['version']): Promise<ArchiveReceipt> {
   assertBatch(options, device)
   const source = options.paths[root]
+  const members = scopedMembers(version, root)
+  const names = members ? existingMembers(source, members) : [basename(source)]
   const archive = archivePath(options, root)
   const temporary = archive + '.partial'
   const descriptor = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600)
@@ -377,16 +469,19 @@ async function capture(options: DevRecoveryOptions, device: number, root: RootKe
     if (fstatSync(descriptor).dev !== device) throw new Error('Recovery archive is outside its NAS volume')
     // Archive logical file bytes. The streaming verifier expects ordinary PAX
     // members, while libarchive otherwise substitutes GNU sparse paths.
-    const tar = spawnSync('/usr/bin/tar', ['-c', '--format=pax', '--no-read-sparse', ...ARCHIVE_OPTIONS, '-f', '-', '-C', dirname(source), '--', basename(source)], {
+    const tar = spawnSync('/usr/bin/tar', [
+      '-c', '--format=pax', '--no-read-sparse', ...ARCHIVE_OPTIONS, '-f', '-',
+      '-C', members ? source : dirname(source), ...(names.length ? ['--', ...names] : ['-T', '/dev/null']),
+    ], {
       stdio: ['ignore', descriptor, 'ignore'],
     })
-    if (tar.status !== 0) throw new Error('Could not archive stopped Dev on NAS', { cause: tar.error })
+    if (tar.status !== 0) throw new Error(`Could not archive stopped Dev on NAS (${root}, ${tar.signal ?? tar.status})`, { cause: tar.error })
     fchmodSync(descriptor, 0o600)
     fsyncSync(descriptor)
   } finally {
     closeSync(descriptor)
   }
-  const tree = await readTree(source)
+  const tree = await readTree(source, members)
   const original = archiveIdentity(temporary)
   const sha256 = await verifyArchive(temporary, tree)
   if (archiveIdentity(temporary) !== original) throw new Error('Recovery archive changed during verification')
@@ -442,6 +537,119 @@ function removeActive(paths: DevUpgradePaths): void {
   syncFile(controlPath(paths))
 }
 
+// Never enumerate or recursively delete a recovery share. Only the temporary
+// installation archives in the batch owned by this transaction are disposable.
+function releaseArchives(options: DevRecoveryOptions, device: number): void {
+  assertBatch(options, device)
+  for (const root of MANAGED_ROOTS) {
+    const path = archivePath(options, root)
+    rmSync(path, { force: true })
+    rmSync(path + '.partial', { force: true })
+  }
+  syncFile(options.recoveryDir)
+}
+
+// Keep the installed bundle on its original filesystem until acceptance.
+// macOS can refuse to launch an ad-hoc build after extracting it from a share.
+function cutoverPath(paths: DevUpgradePaths, receipt: Receipt): string {
+  return join(dirname(paths.appPath), '.omnimux-dev-cutover-' + receipt.id)
+}
+
+function appIdentity(path: string): string {
+  physicalDirectory(path)
+  const info = lstatSync(path, { bigint: true })
+  return String(info.dev) + ':' + String(info.ino)
+}
+
+function assertOriginal(path: string, receipt: Receipt): void {
+  if (appIdentity(path) !== receipt.originalApp?.identity) throw new Error('Original Dev App directory changed')
+}
+
+function finish(options: DevRecoveryOptions, device: number, receipt: Receipt, phase: 'accepted' | 'restored'): void {
+  const previous = cutoverPath(options.paths, receipt)
+  const disposeApp = receipt.version === 2 && phase === 'accepted'
+  if (disposeApp && lstatSync(previous, { throwIfNoEntry: false })) assertOriginal(previous, receipt)
+  setPhase(options, device, receipt, phase)
+  if (receipt.version === 2) releaseArchives(options, device)
+  if (disposeApp) {
+    if (lstatSync(previous, { throwIfNoEntry: false })) {
+      assertOriginal(previous, receipt)
+      rmSync(previous, { recursive: true })
+    }
+    syncFile(dirname(previous))
+  }
+  removeActive(options.paths)
+}
+
+async function beginCutover(options: DevUpgradeOptions, device: number): Promise<Receipt> {
+  const { paths, recoveryDir } = options
+  const version = options.fullBackup ? 1 : 2
+  if (version === 2) {
+    existingMembers(paths.homeDir, MANAGED_FILES.homeDir)
+    existingMembers(paths.userDataDir, MANAGED_FILES.userDataDir)
+  }
+  try {
+    mkdirSync(recoveryDir, { mode: 0o700 })
+  } catch (cause) {
+    throw new Error('Could not reserve a new NAS recovery directory', { cause })
+  }
+  assertBatch(options, device)
+  const batch = lstatSync(recoveryDir, { bigint: true })
+  const id = randomUUID()
+  try {
+    const archives: ArchiveReceipt[] = []
+    const identities = new Map<RootKey, string>()
+    const originalApp = version === 2 ? {
+      identity: appIdentity(paths.appPath), content: treeHash(await readTree(paths.appPath)),
+    } : undefined
+    const receipt: Receipt = { version, id, paths, phase: 'prepared', archives, originalApp }
+    // Record ownership before the first large write, even if the process
+    // terminates without running the cleanup handler.
+    if (version === 2) setPhase(options, device, receipt, 'prepared')
+    for (const root of version === 2 ? MANAGED_ROOTS : ROOT_KEYS) {
+      archives.push(await capture(options, device, root, version))
+      identities.set(root, archiveIdentity(archivePath(options, root)))
+    }
+    if (version === 1) setPhase(options, device, receipt, 'prepared')
+    options.confirmStopped()
+    ensureProfileGraph(options)
+    if (validatePaths(options, true) !== device) throw new Error('Recovery share changed before cutover')
+    assertBatch(options, device)
+    if (archives.some(({ root }) => archiveIdentity(archivePath(options, root)) !== identities.get(root))) {
+      throw new Error('Recovery archive changed before cutover')
+    }
+    setPhase(options, device, receipt, 'switching')
+    // A Dock launch can race a slow network flush without taking our lock.
+    options.confirmStopped()
+    // The first live mutation is the last fallible step in the preparation
+    // scope. From here on an interruption must preserve the rollback material.
+    if (version === 2) {
+      assertOriginal(paths.appPath, receipt)
+      const previous = cutoverPath(paths, receipt)
+      if (lstatSync(previous, { throwIfNoEntry: false })) throw new Error('Dev cutover path already exists')
+      renameSync(paths.appPath, previous)
+    } else {
+      // A full restore replaces user data. Only activate it once the last
+      // process check has passed and we are ready to mutate the installation.
+      writeRecord(activePath(paths), { id, recoveryDir })
+    }
+    return receipt
+  } catch (error) {
+    try {
+      if (version === 2) {
+        if (lstatSync(recoveryDir, { bigint: true }).ino !== batch.ino) throw new Error('Recovery batch changed')
+        releaseArchives(options, device)
+      }
+      if (lstatSync(activePath(paths), { throwIfNoEntry: false })?.isFile() && readActive(paths)?.id === id) {
+        removeActive(paths)
+      }
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Dev archive preparation failed and cleanup was incomplete', { cause: error })
+    }
+    throw error
+  }
+}
+
 export function inspectDevUpgrade(options: DevRecoveryOptions): { recoveryDir: string; availableBytes: string } {
   validatePaths(options, true)
   requireNoActiveTransaction(options.paths)
@@ -456,7 +664,7 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
     inspectDevUpgrade(options)
     options.confirmStopped()
     ensureProfileGraph(options)
-    const { paths, recoveryDir, candidateApp, profileDir, graph } = options
+    const { paths, candidateApp, profileDir, graph } = options
     const checkApp = options.hooks?.verifyApp ?? verifyApp
     physicalDirectory(candidateApp)
     if (!candidateApp.endsWith('.app') || ROOT_KEYS.some(key => inside(paths[key], candidateApp) || inside(candidateApp, paths[key]))) {
@@ -470,36 +678,12 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
       checkApp(stagedApp)
       options.confirmStopped()
       const device = validatePaths(options, true)
-      try {
-        mkdirSync(recoveryDir, { mode: 0o700 })
-      } catch (cause) {
-        throw new Error('Could not reserve a new NAS recovery directory', { cause })
-      }
-      const receipt: Receipt = {
-        version: 1, id: randomUUID(), paths, phase: 'prepared', archives: [],
-      }
-      const archives: ArchiveReceipt[] = []
-      const identities = new Map<RootKey, string>()
-      for (const root of ROOT_KEYS) {
-        archives.push(await capture(options, device, root))
-        identities.set(root, archiveIdentity(archivePath(options, root)))
-      }
-      const captured = setPhase(options, device, { ...receipt, archives }, 'prepared')
-      options.confirmStopped()
-      ensureProfileGraph(options)
-      if (validatePaths(options, true) !== device) throw new Error('Recovery share changed before cutover')
-      assertBatch(options, device)
-      if (ROOT_KEYS.some(root => archiveIdentity(archivePath(options, root)) !== identities.get(root))) {
-        throw new Error('Recovery archive changed before cutover')
-      }
-      // The local pointer contains only transaction metadata. It blocks a second cutover until
-      // acceptance or recovery even if the process dies after deleting the first live entry.
-      writeRecord(activePath(paths), { id: receipt.id, recoveryDir })
-      setPhase(options, device, captured, 'switching')
+      const captured = await beginCutover(options, device)
       // Leave the shared App path absent throughout publication. A Dock launch must not
       // open either shell against a hybrid Profile.
-      rmSync(paths.appPath, { recursive: true })
+      if (captured.version === 1) rmSync(paths.appPath, { recursive: true })
       syncFile(dirname(paths.appPath))
+      options.confirmStopped()
       for (const name of MANAGED_GRAPH_ENTRIES) {
         const target = join(profileDir, name)
         rmSync(target, { recursive: true, force: true })
@@ -507,6 +691,12 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
       }
       syncFile(profileDir)
       graph.verify(profileDir)
+      if (options.writeConfiguration) {
+        options.writeConfiguration()
+        syncFile(paths.homeDir)
+        syncFile(join(paths.userDataDir, 'home'))
+        syncFile(paths.userDataDir)
+      }
       options.confirmStopped()
       assertBatch(options, device)
       renameSync(stagedApp, paths.appPath)
@@ -519,22 +709,60 @@ export async function upgradeDevWithRecovery(options: DevUpgradeOptions): Promis
   })
 }
 
+function restoreMembers(source: string, target: string, members: readonly string[]): void {
+  const saved = new Set(existingMembers(source, members))
+  const current = new Set(existingMembers(target, members))
+  const changed = new Set<string>()
+  for (const member of members) {
+    const path = join(target, member)
+    if (!current.has(member) && !saved.has(member)) continue
+    const parent = dirname(path)
+    if (!lstatSync(parent, { throwIfNoEntry: false })) {
+      mkdirSync(parent, { mode: 0o700 })
+      syncFile(dirname(parent))
+    }
+    if (physicalDirectory(parent) !== physicalDirectory(target)) throw new Error('Managed directory changed')
+    if (current.has(member)) rmSync(path, { recursive: true })
+    if (saved.has(member)) renameSync(join(source, member), path)
+    changed.add(parent)
+  }
+  for (const parent of changed) syncFile(parent)
+}
+
 export async function recoverDevFromArchive(options: DevRollbackOptions): Promise<void> {
   const device = validatePaths(options, false)
   await lockAsync(options.paths, 'Dev profile recovery', async () => {
     const receipt = readReceipt(options, device)
     if (receipt.phase === 'restored' && !readActive(options.paths)) return
-    requireActiveBatch(options, receipt)
+    const phase = requireActiveBatch(options, receipt)
     options.confirmStopped()
 
-    if (receipt.phase === 'prepared' || receipt.phase === 'restored') {
-      setPhase(options, device, receipt, 'restored')
-      removeActive(options.paths)
+    if (receipt.version === 1 && (phase === 'prepared' || phase === 'restored')) {
+      finish(options, device, receipt, 'restored')
       return
     }
-    if (receipt.phase === 'accepted') throw new Error('An accepted upgrade cannot be rolled back automatically')
+    if (phase === 'accepted') throw new Error('An accepted upgrade cannot be rolled back automatically')
 
-    const staging: { scratch: string; source: string; target: string }[] = []
+    const { appPath } = options.paths
+    const checkApp = options.hooks?.verifyApp ?? verifyApp
+    const verifyOriginal = async (path: string) => {
+      assertOriginal(path, receipt)
+      if (treeHash(await readTree(path, undefined, basename(appPath))) !== receipt.originalApp?.content) {
+        throw new Error('Original Dev App content changed')
+      }
+      checkApp(path)
+    }
+    const previous = cutoverPath(options.paths, receipt)
+    if (receipt.version === 2 && (phase === 'prepared' || phase === 'restored' ||
+        !lstatSync(previous, { throwIfNoEntry: false }))) {
+      // Interruption immediately before the first rename or after the last one.
+      // Only the exact original in its live position proves there is no work left.
+      if (phase === 'switched') throw new Error('Missing original Dev App')
+      await verifyOriginal(appPath)
+      finish(options, device, receipt, 'restored')
+      return
+    }
+    const staging: { scratch: string; source: string; target: string; members?: readonly string[] }[] = []
     try {
       for (const { root, sha256, content } of receipt.archives) {
         assertBatch(options, device)
@@ -543,32 +771,42 @@ export async function recoverDevFromArchive(options: DevRollbackOptions): Promis
         if (await fileHash(archive) !== sha256) throw new Error('NAS archive checksum differs from its receipt')
         const target = options.paths[root]
         const scratch = mkdtempSync(join(dirname(target), '.omnimux-dev-restore-'))
-        const source = join(scratch, basename(target))
-        staging.push({ scratch, source, target })
+        const members = scopedMembers(receipt.version, root)
+        const source = members ? scratch : join(scratch, basename(target))
+        staging.push({ scratch, source, target, members })
         run('/usr/bin/tar', ['-x', '-p', '-S', ...ARCHIVE_OPTIONS, '-f', archive, '-C', scratch])
         if (archiveIdentity(archive) !== identity) throw new Error('Recovery archive changed during restore')
-        if (treeHash(await readTree(source)) !== content) throw new Error('Restored Dev data differs from the NAS archive')
-        if (root === 'appPath') (options.hooks?.verifyApp ?? verifyApp)(source)
+        if (treeHash(await readTree(source, members)) !== content) throw new Error('Restored Dev data differs from the NAS archive')
+        if (root === 'appPath') checkApp(source)
       }
-      options.confirmStopped()
+      if (receipt.version === 2) await verifyOriginal(previous)
       if (validatePaths(options, false) !== device) throw new Error('Recovery share changed before restore')
+      if (receipt.version === 2) physicalDirectory(join(options.paths.homeDir, PROFILE))
+      for (const { target, members } of staging) {
+        if (members) existingMembers(target, members)
+      }
       setPhase(options, device, receipt, 'recovering')
-      const { appPath } = options.paths
+      options.confirmStopped()
       rmSync(appPath, { recursive: true, force: true })
       syncFile(dirname(appPath))
-      for (const { source, target } of staging) {
+      if (receipt.version === 2) options.confirmStopped()
+      for (const { source, target, members } of staging) {
         if (target === appPath) continue
+        if (members) {
+          restoreMembers(source, target, members)
+          continue
+        }
         rmSync(target, { recursive: true, force: true })
         renameSync(source, target)
         syncFile(dirname(target))
       }
-      const restoredApp = staging.find(({ target }) => target === appPath)!
-      options.confirmStopped()
       assertBatch(options, device)
-      renameSync(restoredApp.source, appPath)
+      options.confirmStopped()
+      if (receipt.version === 2) assertOriginal(previous, receipt)
+      const original = receipt.version === 2 ? previous : staging.find(({ target }) => target === appPath)!.source
+      renameSync(original, appPath)
       syncFile(dirname(appPath))
-      setPhase(options, device, receipt, 'restored')
-      removeActive(options.paths)
+      finish(options, device, receipt, 'restored')
     } finally {
       for (const { scratch } of staging) rmSync(scratch, { recursive: true, force: true })
     }
@@ -580,9 +818,8 @@ export function acceptDevUpgrade(options: DevRecoveryOptions): void {
   lock(options.paths, 'Dev profile upgrade acceptance', () => {
     const receipt = readReceipt(options, device)
     if (receipt.phase === 'accepted' && !readActive(options.paths)) return
-    requireActiveBatch(options, receipt)
-    if (receipt.phase !== 'switched' && receipt.phase !== 'accepted') throw new Error('Dev upgrade has not completed its cutover')
-    setPhase(options, device, receipt, 'accepted')
-    removeActive(options.paths)
+    const phase = requireActiveBatch(options, receipt)
+    if (phase !== 'switched' && phase !== 'accepted') throw new Error('Dev upgrade has not completed its cutover')
+    finish(options, device, receipt, 'accepted')
   })
 }

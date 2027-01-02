@@ -1,5 +1,6 @@
 import {
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -13,14 +14,16 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { dataDirectoryChange } from '../../src/data-directory.ts'
+import { DEV_ACTIVE_PROFILE_FILE } from '../../src/dev-upgrade-transaction.ts'
 import {
   DESKTOP_NEXT_LAST_HOME_FILE,
   DEV_BUNDLE_IDENTIFIER,
   DEV_USER_DATA_DIRECTORY_NAME,
   NEXT_SHELL_NAME,
+  writeDesktopNextActiveProfile,
   writeDesktopNextLastHome,
 } from '../../scripts/next-profile-upgrade.ts'
-import { runDevProfileUpgrade } from '../../scripts/rebuild-managed-profile.ts'
+import { parseProfileArguments, runDevProfileUpgrade } from '../../scripts/rebuild-managed-profile.ts'
 
 const roots: string[] = []
 
@@ -205,13 +208,62 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
     expect(JSON.parse(readFileSync(fixture.prodLastHomePath, 'utf8'))).toEqual({ home: fixture.prodHome })
   })
 
-  it('never writes desktop-next-last-home.json during --dry-run or when upgradeDevWithRecovery fails', async () => {
+  it('refuses a linked active Profile and leaves the target intact', () => {
+    const fixture = makeIsolatedUpgradeFixture()
+    const profile = join(fixture.homeDir, DEV_ACTIVE_PROFILE_FILE)
+    const target = join(fixture.homeDir, 'session')
+    writeFileSync(target, 'original session')
+    symlinkSync(target, profile)
+    expect(() => writeDesktopNextActiveProfile(fixture.homeDir)).toThrow(/linked or non-file/u)
+    expect(readFileSync(target, 'utf8')).toBe('original session')
+  })
+
+  it('replaces startup configuration without changing other hard links to the old files', () => {
+    const fixture = makeIsolatedUpgradeFixture()
+    const profile = join(fixture.homeDir, DEV_ACTIVE_PROFILE_FILE)
+    const originalProfile = join(fixture.homeDir, 'previous-profile')
+    const originalLastHome = join(fixture.devLocationRoot, 'previous-last-home')
+    writeFileSync(profile, JSON.stringify({ version: 1, active: 'desktop' }))
+    linkSync(profile, originalProfile)
+    linkSync(fixture.devLastHomePath, originalLastHome)
+
+    expect(writeDesktopNextActiveProfile(fixture.homeDir)).toBe(profile)
+    expect(writeDesktopNextLastHome(fixture.devUserDataDir, fixture.homeDir)).toBe(fixture.devLastHomePath)
+    expect(JSON.parse(readFileSync(profile, 'utf8'))).toEqual({ version: 1, active: 'omnimux' })
+    expect(JSON.parse(readFileSync(originalProfile, 'utf8'))).toEqual({ version: 1, active: 'desktop' })
+    expect(JSON.parse(readFileSync(originalLastHome, 'utf8'))).toEqual({ home: fixture.staleHome })
+    if (process.platform !== 'win32') {
+      expect(lstatSync(profile).mode & 0o777).toBe(0o600)
+    }
+  })
+
+  it('accepts a single full backup option only when upgrading Dev', () => {
+    const { candidateApp: app, recoveryDir } = makeIsolatedUpgradeFixture()
+    const upgrade = ['upgrade-dev', '--app', app, '--recovery-dir', recoveryDir]
+    expect(parseProfileArguments([...upgrade, '--full-backup', '--dry-run'])).toEqual({
+      command: 'upgrade-dev', app, recoveryDir, fullBackup: true, dryRun: true,
+    })
+    expect(() => parseProfileArguments([...upgrade, '--full-backup', '--full-backup'])).toThrow('usage:')
+    expect(() => parseProfileArguments(['rebuild', '--app', app, '--target', 'prod', '--full-backup'])).toThrow('usage:')
+    for (const command of ['recover-dev', 'accept-dev']) {
+      expect(() => parseProfileArguments([command, '--recovery-dir', recoveryDir, '--full-backup'])).toThrow('usage:')
+    }
+  })
+
+  it.each(['managed', 'full'] as const)('reports %s scope in preflight and writes configuration during cutover', async (backupScope) => {
     const fixture = makeIsolatedUpgradeFixture()
     const paths = {
       appPath: fixture.installedApp,
       homeDir: fixture.homeDir,
       userDataDir: fixture.devUserDataDir,
     }
+    const argv = ['upgrade-dev', '--app', fixture.candidateApp, '--recovery-dir', fixture.recoveryDir]
+    if (backupScope === 'full') argv.push('--full-backup')
+    const upgrade = parseProfileArguments(argv)
+    const preflight = parseProfileArguments([...argv, '--dry-run'])
+    if (upgrade.command !== 'upgrade-dev' || preflight.command !== 'upgrade-dev') throw new Error('Unexpected command')
+    expect(upgrade.dryRun).toBe(false)
+    expect(preflight.dryRun).toBe(true)
     const baseHooks = {
       verifySignature: () => {},
       inspect: () => ({ ok: true } as never),
@@ -224,17 +276,14 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
     }
 
     // 1. --dry-run must never touch desktop-next-last-home.json or desktop-next.json.
-    await runDevProfileUpgrade(
-      { app: fixture.candidateApp, recoveryDir: fixture.recoveryDir, dryRun: true },
-      paths,
-      baseHooks,
-    )
+    await expect(runDevProfileUpgrade(preflight, paths, baseHooks))
+      .resolves.toMatchObject({ backupScope })
     expect(JSON.parse(readFileSync(fixture.devLastHomePath, 'utf8'))).toEqual({ home: fixture.staleHome })
     expect(existsSync(join(fixture.homeDir, 'desktop-next.json'))).toBe(false)
 
     // 2. Failed/aborted upgrade transaction must not overwrite desktop-next-last-home.json prematurely.
     await expect(runDevProfileUpgrade(
-      { app: fixture.candidateApp, recoveryDir: fixture.recoveryDir, dryRun: false },
+      upgrade,
       paths,
       {
         ...baseHooks,
@@ -246,15 +295,23 @@ describe('upgrade-dev desktop-next-last-home.json calibration & safety boundarie
 
     // 3. Committed upgrade calibrates Dev desktop-next-last-home.json and desktop-next.json, leaving prod untouched.
     const result = await runDevProfileUpgrade(
-      { app: fixture.candidateApp, recoveryDir: fixture.recoveryDir, dryRun: false },
+      upgrade,
       paths,
       {
         ...baseHooks,
-        upgrade: async () => undefined,
+        upgrade: async ({ fullBackup, writeConfiguration }) => {
+          expect(fullBackup).toBe(backupScope === 'full')
+          expect(writeConfiguration).toBeTypeOf('function')
+          writeConfiguration!()
+          expect(JSON.parse(readFileSync(fixture.devLastHomePath, 'utf8'))).toEqual({ home: resolve(fixture.homeDir) })
+          expect(JSON.parse(readFileSync(join(fixture.homeDir, DEV_ACTIVE_PROFILE_FILE), 'utf8')))
+            .toEqual({ version: 1, active: 'omnimux' })
+        },
       },
-    ) as { status: string; activeConfig: string; lastHomeConfig: string }
+    ) as { status: string; activeConfig: string; lastHomeConfig: string; backupScope: string }
 
     expect(result.status).toBe('switched')
+    expect(result.backupScope).toBe(backupScope)
     expect(result.lastHomeConfig).toBe(fixture.devLastHomePath)
     expect(JSON.parse(readFileSync(fixture.devLastHomePath, 'utf8'))).toEqual({ home: resolve(fixture.homeDir) })
     expect(JSON.parse(readFileSync(result.activeConfig, 'utf8'))).toEqual({ version: 1, active: 'omnimux' })

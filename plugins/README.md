@@ -82,10 +82,16 @@ OmniMux 自行编写的插件代码采用 **[AGPL-3.0](LICENSE)**，另附 [NOTI
 
 在 `app/` 下执行以下步骤，`<batch>` 使用已挂载的 SMB 或 NFS 上尚不存在的批次目录绝对路径，其父目录须已存在。
 
-1. 运行 `corepack yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <batch> --dry-run`，核对构建提交、DSH 版本、恢复位置和可用空间。此步不重建插件依赖图。
-2. 正常退出 Dev，等 Host 和其他 App 子进程退出。去掉 `--dry-run` 执行切换，脚本在改动应用和依赖之前会直接向 NAS 归档并校验原状态。
+日常升级由安装脚本在同一卷暂移旧应用，无需复制应用包。macOS 可能拒绝启动从归档解包的临时签名开发版，即使签名检查通过。请通过恢复命令移回原应用，禁止手工复制、重新签名或关闭系统保护。
+
+NAS 只临时保存托管依赖的五项文件和目录，以及活动配置和上次启动目录记录。日常回退保留会话、工程、浏览器缓存，也保留新版首启对其他数据的修改。涉及旧版无法读取的数据迁移时，先评估迁移范围。如需恢复整个环境，预检和执行都显式加 `--full-backup`，沿用原有全量归档和恢复流程。全量回退会覆盖升级后新增的数据。
+
+1. 运行 `corepack yarn omnimux:profile upgrade-dev --app <frozen-dev.app> --recovery-dir <batch> --dry-run`，核对构建提交、DSH 版本、恢复位置、可用空间和备份范围（默认 `managed`，显式全量为 `full`）。此步不重建插件依赖图。
+2. 正常退出 Dev，等 Host 和其他 App 子进程退出。去掉 `--dry-run` 执行切换，脚本在改动前直接向 NAS 归档并校验所选范围。
 3. 保持 Dev 关闭。升级按新包重建基础和预览插件，保留已选用的 Beta，移除 Alpha 注册。正式版默认关闭可手动开关的 Beta 插件；需要验收 Dev 本地物化插件时，先运行 `corepack yarn omnimux:sync --dev` 同步共享组件和默认清单（含分析、角色、社媒、选品），再运行 `corepack yarn omnimux:sync --dev omnimux-bots`。侧栏、浏览器和查看器由桌面包提供，正式在线市场上架范围仍仅为 `preview`。
 4. 打开共享 Dev，核对版本、原有会话、项目和已启用插件，并实测受影响的入口。验收后运行 `corepack yarn omnimux:profile accept-dev --recovery-dir <batch>`。首启失败或切换中断时，退出 Dev 后运行 `corepack yarn omnimux:profile recover-dev --recovery-dir <batch>`，验证旧版启动。
+
+日常升级验收后，脚本移除暂存的旧应用。回退时移回原应用。两种情况均释放本批 NAS 临时归档，只保留回执。准备阶段报错且 NAS 仍可访问时，脚本也会清理本批临时归档。若归档进程意外退出，重新连接原网络卷后，使用同一批次执行 `recover-dev` 清理未完成的归档。切换中断时保留恢复点。既有批次和显式全量归档不会自动清理。
 
 #### 隔离浏览器冒烟
 

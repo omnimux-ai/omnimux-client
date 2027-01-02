@@ -11,11 +11,14 @@
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import {
-  chmodSync,
+  closeSync,
   existsSync,
+  fchmodSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -24,6 +27,7 @@ import {
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import PLUGIN_TIERS from '../../config/plugin-tiers.json' with { type: 'json' }
+import { DEV_ACTIVE_PROFILE_FILE, DEV_LAST_HOME_FILE } from '../src/dev-upgrade-transaction.ts'
 import {
   MANAGED_GRAPH_ENTRIES,
   MANAGED_SOURCE_DIRECTORY,
@@ -33,7 +37,7 @@ import {
 export const NEXT_SHELL_NAME = 'dsh-desktop-next'
 export const DEV_BUNDLE_IDENTIFIER = 'ai.omnimux.desktop.dev'
 export const DEV_USER_DATA_DIRECTORY_NAME = 'OmniMux-Dev'
-export const DESKTOP_NEXT_LAST_HOME_FILE = 'desktop-next-last-home.json'
+export const DESKTOP_NEXT_LAST_HOME_FILE = DEV_LAST_HOME_FILE
 
 /** Canonical DSH profile pnpm policy (matches @deepseek-ai/dsh-app-boot initProfile). */
 export const NEXT_PROFILE_PNPM_WORKSPACE = `packages:
@@ -397,10 +401,38 @@ export async function prepareNextManagedProfileGraph(options: {
 
 /** Persist `desktop-next.json` so Desktop Next always boots into `profiles/omnimux` without drift. */
 export function writeDesktopNextActiveProfile(homeDir: string, profileName = 'omnimux'): string {
-  const filePath = join(resolve(homeDir), 'desktop-next.json')
-  writeFileSync(filePath, `${JSON.stringify({ version: 1, active: profileName }, null, 2)}\n`, { mode: 0o600 })
-  chmodSync(filePath, 0o600)
+  if (!isAbsolute(homeDir) || homeDir.includes('\0')) {
+    throw new Error(`Dev homeDir must be an absolute path: ${homeDir}`)
+  }
+  const directory = resolve(homeDir)
+  if (basename(directory) === '.omnimux' || !lstatSync(directory).isDirectory()) {
+    throw new Error(`Refusing to write an active Dev profile outside a Dev directory: ${directory}`)
+  }
+  const filePath = join(directory, DEV_ACTIVE_PROFILE_FILE)
+  writeDevConfig(filePath, { version: 1, active: profileName })
   return filePath
+}
+
+function writeDevConfig(filePath: string, value: object): void {
+  const existing = lstatSync(filePath, { throwIfNoEntry: false })
+  if (existing && !existing.isFile()) {
+    throw new Error(`Refusing to replace linked or non-file Dev configuration: ${filePath}`)
+  }
+
+  const temporary = `${filePath}.${randomUUID()}.tmp`
+  const descriptor = openSync(temporary, 'wx', 0o600)
+  try {
+    try {
+      writeFileSync(descriptor, `${JSON.stringify(value, null, 2)}\n`)
+      fchmodSync(descriptor, 0o600)
+      fsyncSync(descriptor)
+    } finally {
+      closeSync(descriptor)
+    }
+    renameSync(temporary, filePath)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
 }
 
 function assertRealDirectoryOrCreate(dirPath: string): void {
@@ -452,18 +484,6 @@ export function writeDesktopNextLastHome(userDataDir: string, homeDir: string): 
   assertRealDirectoryOrCreate(locationRoot)
 
   const filePath = join(locationRoot, DESKTOP_NEXT_LAST_HOME_FILE)
-  const existing = lstatSync(filePath, { throwIfNoEntry: false })
-  if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
-    throw new Error(`Refusing to replace linked or non-file Dev last-home record: ${filePath}`)
-  }
-
-  const temporary = `${filePath}.${randomUUID()}.tmp`
-  try {
-    writeFileSync(temporary, `${JSON.stringify({ home: resolvedHomeDir }, null, 2)}\n`, { mode: 0o600, flag: 'wx' })
-    chmodSync(temporary, 0o600)
-    renameSync(temporary, filePath)
-  } finally {
-    rmSync(temporary, { force: true })
-  }
+  writeDevConfig(filePath, { home: resolvedHomeDir })
   return filePath
 }

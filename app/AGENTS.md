@@ -30,14 +30,14 @@ This subtree is the **main ops entry** for OmniMux plugin develop / browser QA /
 | --- | --- |
 | `yarn omnimux:sync --isolated --wait [plugin…]` | Build then materialize into the active Profile (`desktop-next.json` / `profiles/omnimux` / `profiles/desktop`) under `~/.omnimux-dev` (`--prod` targets `~/.omnimux`, keeping production version-override protection and printing override status), queueing on active locks and skipping unchanged source SHA unless `--force` (**does not restart App**) |
 | `yarn omnimux:restart dev --wait` | Reload the Dev app after syncing the merged build, waiting on active operation locks |
-| `yarn omnimux:profile upgrade-dev --app <app> --recovery-dir <batch>` | Rebuild the shared macOS Dev Profile and install a frozen Dev App with NAS recovery |
+| `yarn omnimux:profile upgrade-dev --app <app> --recovery-dir <batch>` | Rebuild shared macOS Dev with a same-volume App move and temporary NAS recovery for managed dependencies and launch settings |
 | `yarn omnimux:doctor` | Compliance check (prod must not link, etc.) |
 | `yarn omnimux:path` | Print resolved product/plugin paths |
 | `yarn omnimux:prod-reset` | Dry-run wipe of local **production** install (`OmniMux.app` + `~/.omnimux`); add `--yes` to execute. Never touches Dev. For clean user-scenario retests. |
 | `yarn omnimux:dev-reset` | Reset **Dev** to first-run state so the runtime guide reappears; auto-backs up `~/.omnimux-dev/profiles/omnimux/cordis.patch.yml`; `--dry-run` previews, `--restart` quits/reopens Dev. |
 
 MUST NOT hand-`rsync`/`cp` into any profile. Use `omnimux:sync` and, when a reload is needed, `omnimux:restart dev` for shared Dev verification after merge. Packaging uses `package:dir` / `package:dev` / `dist:*` directly (local plugins are bundled automatically).
-For a shared macOS Dev rebuild with NAS recovery, use the [Dev upgrade procedure](../plugins/README.md#重建并升级共享-macos-dev).
+For shared macOS Dev upgrades, follow the [Dev upgrade procedure](../plugins/README.md#重建并升级共享-macos-dev). Keep the default scoped recovery for routine upgrades. Assess incompatible user data migrations before proceeding and explicitly select `--full-backup` when whole-profile recovery is required.
 **Packaging Pre-requisite Rule**: Before `yarn package:dir` / `package:dev` / `dist:*`, build product plugins (`corepack pnpm --dir ../plugins run build:all` if needed — `dsh-desktop-next` packaging invokes `prepare-local-plugins.mjs` automatically and no longer uses legacy `stage-preset-profile` / `omnimux:stage`) and run `corepack yarn install --immutable` inside `app/` when `node_modules` may be stale: a hollow tree (declared `@deepseek-ai/*` missing from workspace `node_modules`) fails `tsc --emitDeclarationOnly` and makes electron-builder abort on missing production deps such as `@deepseek-ai/dsh-api-session-controller`.
 
 - `deepseek-harness/` is a pinned upstream Git submodule. Never edit files inside it from a desktop feature branch.
