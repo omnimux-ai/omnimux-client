@@ -1,0 +1,57 @@
+{
+  "task": "fix-browser-light-toggle-track",
+  "issue": 1865,
+  "verifiedAt": "2027-01-02T08:46:01Z",
+  "baseCommit": "23c1fffa40048bf56ad3793a116f91102b432dc8",
+  "stylesUnchangedSinceVisualPass": true,
+  "harness": "isolated Chromium (Chrome for Testing via playwright-core) loading unpacked extension/dist settings view with checked image-hover toggle and unchecked velocity toggle",
+  "matrix": [
+    {
+      "mode": "auto-system-light",
+      "dataTheme": null,
+      "colorScheme": "light",
+      "on": { "trackBg": "rgb(9, 9, 11)", "trackBorder": "rgb(9, 9, 11)", "knobBg": "rgb(255, 255, 255)" },
+      "off": { "trackBg": "rgb(226, 232, 240)", "trackBorder": "rgb(203, 213, 225)", "knobBg": "rgb(255, 255, 255)" },
+      "overflowX": false,
+      "narrow360OverflowX": false,
+      "passed": true
+    },
+    {
+      "mode": "auto-system-dark",
+      "dataTheme": null,
+      "colorScheme": "dark",
+      "on": { "trackBg": "rgb(255, 255, 255)", "trackBorder": "rgb(255, 255, 255)", "knobBg": "rgb(9, 9, 11)" },
+      "off": { "trackBg": "rgb(39, 39, 42)", "trackBorder": "rgba(255, 255, 255, 0.15)", "knobBg": "rgb(161, 161, 170)" },
+      "overflowX": false,
+      "passed": true
+    },
+    {
+      "mode": "explicit-light-over-system-dark",
+      "dataTheme": "light",
+      "colorScheme": "dark",
+      "on": { "trackBg": "rgb(9, 9, 11)", "trackBorder": "rgb(9, 9, 11)", "knobBg": "rgb(255, 255, 255)" },
+      "off": { "trackBg": "rgb(226, 232, 240)", "trackBorder": "rgb(203, 213, 225)", "knobBg": "rgb(255, 255, 255)" },
+      "overflowX": false,
+      "passed": true
+    },
+    {
+      "mode": "explicit-dark-over-system-light",
+      "dataTheme": "dark",
+      "colorScheme": "light",
+      "on": { "trackBg": "rgb(255, 255, 255)", "trackBorder": "rgb(255, 255, 255)", "knobBg": "rgb(9, 9, 11)" },
+      "off": { "trackBg": "rgb(39, 39, 42)", "trackBorder": "rgba(255, 255, 255, 0.15)", "knobBg": "rgb(161, 161, 170)" },
+      "overflowX": false,
+      "passed": true
+    }
+  ],
+  "notes": [
+    "Checked (Image hover bar) and unchecked (X velocity badge) switches are both clearly framed with crisp tracks in auto+light, auto+dark, explicit light, and explicit dark.",
+    "Revert-fail/restore-pass verified for both panel-toggle-light-theme.spec.ts (3/3) and toggle-light-theme.e2e.spec.ts (1/1); full extension suite passed 198/198 files (2018 passed, 1 expected fail).",
+    "Not tested live in Firefox browser runtime."
+  ],
+  "summary": {
+    "totalChecks": 4,
+    "passed": 4,
+    "failed": 0
+  }
+}

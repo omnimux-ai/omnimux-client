@@ -2689,22 +2689,17 @@ textarea:focus-visible {
   opacity: 0;
 }
 
+/* 基础规则对齐 :root 浅色优先真源（覆盖 auto + 系统浅色及显式 data-theme="light"） */
 .setting-toggle-control {
   position: relative;
   display: block;
   width: 36px;
   height: 21px;
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  border: 1px solid #cbd5e1;
   border-radius: 999px;
-  background: #27272a;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
-  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
-}
-
-:root[data-theme="light"] .setting-toggle-control {
-  border-color: #cbd5e1;
   background: #e2e8f0;
   box-shadow: inset 0 1px 2px rgba(23, 32, 51, 0.08);
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
 .setting-toggle-control > span {
@@ -2714,36 +2709,66 @@ textarea:focus-visible {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  background: #a1a1aa;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(23, 32, 51, 0.25);
   transition: transform 150ms ease, background-color 150ms ease;
 }
 
-:root[data-theme="light"] .setting-toggle-control > span {
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(23, 32, 51, 0.25);
-}
-
-/* 开启激活态 (Checked)：深色下纯白高亮槽底+纯黑滑块；浅色下纯黑槽底+纯白滑块 */
+/* 开启激活态 (Checked)：浅色下纯黑槽底+纯白滑块；深色下纯白高亮槽底+纯黑滑块 */
 .setting-toggle-input:checked + .setting-toggle-control {
-  border-color: #ffffff;
-  background: #ffffff;
-  box-shadow: 0 0 10px rgba(255, 255, 255, 0.25);
-}
-
-.setting-toggle-input:checked + .setting-toggle-control > span {
-  background: #09090b;
-  transform: translateX(15px);
-}
-
-:root[data-theme="light"] .setting-toggle-input:checked + .setting-toggle-control {
   border-color: #09090b;
   background: #09090b;
   box-shadow: none;
 }
 
-:root[data-theme="light"] .setting-toggle-input:checked + .setting-toggle-control > span {
+.setting-toggle-input:checked + .setting-toggle-control > span {
   background: #ffffff;
+  transform: translateX(15px);
+}
+
+/* 深色覆盖使用 :where(...) 保持与基础规则和 :focus-visible 同级特异性 */
+@media (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])) .setting-toggle-control {
+    border-color: rgba(255, 255, 255, 0.15);
+    background: #27272a;
+    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+
+  :where(:root:not([data-theme="light"])) .setting-toggle-control > span {
+    background: #a1a1aa;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  }
+
+  :where(:root:not([data-theme="light"])) .setting-toggle-input:checked + .setting-toggle-control {
+    border-color: #ffffff;
+    background: #ffffff;
+    box-shadow: 0 0 10px rgba(255, 255, 255, 0.25);
+  }
+
+  :where(:root:not([data-theme="light"])) .setting-toggle-input:checked + .setting-toggle-control > span {
+    background: #09090b;
+  }
+}
+
+:where(:root[data-theme="dark"]) .setting-toggle-control {
+  border-color: rgba(255, 255, 255, 0.15);
+  background: #27272a;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+
+:where(:root[data-theme="dark"]) .setting-toggle-control > span {
+  background: #a1a1aa;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+:where(:root[data-theme="dark"]) .setting-toggle-input:checked + .setting-toggle-control {
+  border-color: #ffffff;
+  background: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.25);
+}
+
+:where(:root[data-theme="dark"]) .setting-toggle-input:checked + .setting-toggle-control > span {
+  background: #09090b;
 }
 
 .setting-toggle-input:focus-visible + .setting-toggle-control {
