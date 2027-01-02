@@ -18,7 +18,6 @@ import { platformForHost } from '../platform/registry.ts'
 import { BRIDGE_MESSAGE, CONTENT_MESSAGE_SOURCE, TIMING } from './media-hover/messages.ts'
 import { BRAND_GHOST_PATH } from './media-hover/overlay-icons.ts'
 import type { HoveredMedia } from './media-hover/types.ts'
-import { FEATURE_FLAG, readFlagSync } from '../feature-flags.ts'
 import {
   FAB_VISIBILITY_DEFAULT,
   addFabHiddenHost,
@@ -170,6 +169,7 @@ export function initFabCompanion(): void {
         opacity: 0;
         transform: scale(0.6);
         pointer-events: none;
+        visibility: hidden;
       }
 
       .omnimux-fab svg.omnimux-fab-brand {
@@ -523,12 +523,8 @@ export function initFabCompanion(): void {
   let hiddenHosts: string[] = []
   let hiddenThisPage = false
   let isFullscreen = isDocumentFullscreen()
-
-  // Respect legacy synchronous flag mirror only when explicitly set to false
-  // in an environment that has no async storage yet.
-  if (readFlagSync(FEATURE_FLAG.fab) === false) {
-    fabMode = 'off'
-  }
+  let modeEpoch = 0
+  let hiddenHostsEpoch = 0
 
   function applyFabVisibility(): void {
     const visible = shouldShowFab({
@@ -544,11 +540,17 @@ export function initFabCompanion(): void {
 
   applyFabVisibility()
 
-  void readFabVisibilityMode().then((mode) => {
+  // Initial reads never consult host-page localStorage and never overwrite newer
+  // updates arriving from user clicks or live storage/message events.
+  const initialModeEpoch = modeEpoch
+  void readFabVisibilityMode({ mirror: false }).then((mode) => {
+    if (disposed || modeEpoch !== initialModeEpoch) return
     fabMode = mode
     applyFabVisibility()
   })
-  void readFabHiddenHosts().then((hosts) => {
+  const initialHostsEpoch = hiddenHostsEpoch
+  void readFabHiddenHosts({ mirror: false }).then((hosts) => {
+    if (disposed || hiddenHostsEpoch !== initialHostsEpoch) return
     hiddenHosts = hosts
     applyFabVisibility()
   })
@@ -819,6 +821,7 @@ export function initFabCompanion(): void {
   hideSiteBtn.addEventListener('click', (e: MouseEvent) => {
     e.stopPropagation()
     const hostName = normalizeFabSiteHost(window.location.hostname)
+    hiddenHostsEpoch += 1
     if (hostName !== '' && !hiddenHosts.includes(hostName)) {
       hiddenHosts = [...hiddenHosts, hostName]
     }
@@ -1161,8 +1164,15 @@ export function initFabCompanion(): void {
   // Register after runtimeMessageListener so existing tests targeting the first
   // runtime.onMessage listener continue to hit the companion message handler.
   unsubscribeFlag = subscribeFabVisibility((update) => {
-    if (update.mode !== undefined) fabMode = update.mode
-    if (update.hiddenHosts !== undefined) hiddenHosts = update.hiddenHosts
+    if (disposed) return
+    if (update.mode !== undefined) {
+      modeEpoch += 1
+      fabMode = update.mode
+    }
+    if (update.hiddenHosts !== undefined) {
+      hiddenHostsEpoch += 1
+      hiddenHosts = update.hiddenHosts
+    }
     applyFabVisibility()
   })
 }

@@ -45,7 +45,6 @@ import {
   type FeatureFlagKey,
 } from '../feature-flags.ts'
 import {
-  DEFAULT_PANEL_SHORTCUT,
   FAB_VISIBILITY_MODES,
   clearFabHiddenHosts,
   fabVisibilityMessage,
@@ -53,9 +52,9 @@ import {
   readFabHiddenHostsSync,
   readFabVisibilityMode,
   readFabVisibilityModeSync,
-  removeFabHiddenHost,
   resolvePanelShortcutFromCommands,
   subscribeFabVisibility,
+  writeFabHiddenHosts,
   writeFabVisibilityMode,
   type FabVisibilityMode,
   type FabVisibilityUpdate,
@@ -931,7 +930,9 @@ export function App(): React.JSX.Element {
   const [manualLocale, setManualLocale] = useState<string>(() => safeGetStorage('omnimux_manual_locale') || 'auto')
   const [fabVisibilityMode, setFabVisibilityMode] = useState<FabVisibilityMode>(() => readFabVisibilityModeSync())
   const [fabHiddenHosts, setFabHiddenHosts] = useState<string[]>(() => readFabHiddenHostsSync())
-  const [panelShortcut, setPanelShortcut] = useState<string>(DEFAULT_PANEL_SHORTCUT)
+  const fabHiddenHostsRef = useRef<string[]>(fabHiddenHosts)
+  fabHiddenHostsRef.current = fabHiddenHosts
+  const [panelShortcut, setPanelShortcut] = useState<string>('')
   const [mediaHoverEnabled, setMediaHoverEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.mediaHover))
   const [velocityEnabled, setVelocityEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.velocity))
   const [posterEnabled, setPosterEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.poster))
@@ -1885,18 +1886,18 @@ export function App(): React.JSX.Element {
   }
 
   function restoreFabHiddenHost(host: string): void {
-    const next = fabHiddenHosts.filter((item) => item !== host)
+    const next = fabHiddenHostsRef.current.filter((item) => item !== host)
+    fabHiddenHostsRef.current = next
     setFabHiddenHosts(next)
-    void removeFabHiddenHost(host).then((stored) => {
-      setFabHiddenHosts(stored)
+    void writeFabHiddenHosts(next).then((stored) => {
       void notifyFabVisibility({ hiddenHosts: stored })
     })
   }
 
   function restoreAllFabHiddenHosts(): void {
+    fabHiddenHostsRef.current = []
     setFabHiddenHosts([])
     void clearFabHiddenHosts().then((stored) => {
-      setFabHiddenHosts(stored)
       void notifyFabVisibility({ hiddenHosts: stored })
     })
   }
@@ -1939,7 +1940,7 @@ export function App(): React.JSX.Element {
     const refreshShortcut = () => {
       const getAll = chrome.commands?.getAll
       if (typeof getAll !== 'function') {
-        if (live) setPanelShortcut(DEFAULT_PANEL_SHORTCUT)
+        if (live) setPanelShortcut('')
         return
       }
       try {

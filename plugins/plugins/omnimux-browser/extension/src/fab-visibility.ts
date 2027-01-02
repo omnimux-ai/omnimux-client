@@ -178,10 +178,11 @@ export function readFabVisibilityModeSync(): FabVisibilityMode {
   )
 }
 
-/** Authoritative async read from `chrome.storage.local` with mirror fallback. */
-export async function readFabVisibilityMode(): Promise<FabVisibilityMode> {
+/** Authoritative async read from `chrome.storage.local`, optionally falling back to the panel mirror. */
+export async function readFabVisibilityMode(options: { mirror?: boolean } = {}): Promise<FabVisibilityMode> {
+  const allowMirror = options.mirror !== false
   const local = chromeStorageLocal()
-  if (local === null) return readFabVisibilityModeSync()
+  if (local === null) return allowMirror ? readFabVisibilityModeSync() : FAB_VISIBILITY_DEFAULT
   try {
     const [newResult, legacyResult] = await Promise.all([
       local.get(FAB_VISIBILITY_MODE_KEY),
@@ -193,10 +194,12 @@ export async function readFabVisibilityMode(): Promise<FabVisibilityMode> {
     const legacyRaw = typeof legacyResult === 'object' && legacyResult !== null
       ? (legacyResult as Record<string, unknown>)[FEATURE_FLAG.fab]
       : undefined
-    if (newRaw === undefined && legacyRaw === undefined) return readFabVisibilityModeSync()
+    if (newRaw === undefined && legacyRaw === undefined) {
+      return allowMirror ? readFabVisibilityModeSync() : FAB_VISIBILITY_DEFAULT
+    }
     return parseFabVisibilityMode(newRaw, legacyRaw)
   } catch {
-    return readFabVisibilityModeSync()
+    return allowMirror ? readFabVisibilityModeSync() : FAB_VISIBILITY_DEFAULT
   }
 }
 
@@ -231,18 +234,19 @@ export function readFabHiddenHostsSync(): string[] {
   return parseFabHiddenHosts(safeGetStorage(FAB_HIDDEN_HOSTS_KEY))
 }
 
-/** Authoritative async read of hidden hostnames from `chrome.storage.local`. */
-export async function readFabHiddenHosts(): Promise<string[]> {
+/** Authoritative async read of hidden hostnames from `chrome.storage.local`, optionally falling back to the panel mirror. */
+export async function readFabHiddenHosts(options: { mirror?: boolean } = {}): Promise<string[]> {
+  const allowMirror = options.mirror !== false
   const local = chromeStorageLocal()
-  if (local === null) return readFabHiddenHostsSync()
+  if (local === null) return allowMirror ? readFabHiddenHostsSync() : []
   try {
     const result = await local.get(FAB_HIDDEN_HOSTS_KEY)
-    if (typeof result !== 'object' || result === null) return readFabHiddenHostsSync()
+    if (typeof result !== 'object' || result === null) return allowMirror ? readFabHiddenHostsSync() : []
     const raw = (result as Record<string, unknown>)[FAB_HIDDEN_HOSTS_KEY]
-    if (raw === undefined) return readFabHiddenHostsSync()
+    if (raw === undefined) return allowMirror ? readFabHiddenHostsSync() : []
     return parseFabHiddenHosts(raw)
   } catch {
-    return readFabHiddenHostsSync()
+    return allowMirror ? readFabHiddenHostsSync() : []
   }
 }
 
@@ -268,30 +272,36 @@ export async function writeFabHiddenHosts(
   return normalized
 }
 
-/** Adds one normalized hostname to the hidden list and returns the updated list. */
+/**
+ * Adds one normalized hostname to the hidden list and returns the updated list.
+ * Aborts without overwriting storage when the existing list cannot be read.
+ */
 export async function addFabHiddenHost(
   hostname: string,
   options: { mirror?: boolean } = {},
-): Promise<string[]> {
+): Promise<string[] | null> {
   const host = normalizeFabSiteHost(hostname)
   const current = options.mirror === false
     ? await readStoredHiddenHostsOnly()
     : await readFabHiddenHosts()
+  if (current === null) return null
   if (host === '') return current
   if (current.includes(host)) return current
   return writeFabHiddenHosts([...current, host], options)
 }
 
-/** Reads `chrome.storage.local` without consulting a page-owned `localStorage`. */
-async function readStoredHiddenHostsOnly(): Promise<string[]> {
+/** Reads `chrome.storage.local` without consulting page `localStorage`; returns `null` on read failure so callers never wipe existing entries. */
+async function readStoredHiddenHostsOnly(): Promise<string[] | null> {
   const local = chromeStorageLocal()
-  if (local === null) return []
+  if (local === null) return null
   try {
     const result = await local.get(FAB_HIDDEN_HOSTS_KEY)
     if (typeof result !== 'object' || result === null) return []
-    return parseFabHiddenHosts((result as Record<string, unknown>)[FAB_HIDDEN_HOSTS_KEY])
-  } catch {
-    return []
+    const raw = (result as Record<string, unknown>)[FAB_HIDDEN_HOSTS_KEY]
+    return raw === undefined ? [] : parseFabHiddenHosts(raw)
+  } catch (error) {
+    console.debug('[omnimux-browser] aborted hidden-host read before write:', error)
+    return null
   }
 }
 
@@ -357,7 +367,13 @@ export function subscribeFabVisibility(listener: (update: FabVisibilityUpdate) =
     const hostsChange = changes[FAB_HIDDEN_HOSTS_KEY]
 
     if (modeChange !== undefined) {
-      update.mode = parseFabVisibilityMode(modeChange.newValue, legacyChange?.newValue)
+      if (modeChange.newValue === undefined && legacyChange === undefined) {
+        // Defer when the explicit mode key is deleted so any remaining legacy
+        // opt-out in storage is respected via an authoritative read.
+        void readFabVisibilityMode().then((mode) => listener({ mode }))
+      } else {
+        update.mode = parseFabVisibilityMode(modeChange.newValue, legacyChange?.newValue)
+      }
     } else if (legacyChange !== undefined) {
       // Only honor a standalone legacy toggle write when no explicit mode was written alongside it.
       update.mode = parseFlagValue(legacyChange.newValue) ? FAB_VISIBILITY_DEFAULT : 'off'

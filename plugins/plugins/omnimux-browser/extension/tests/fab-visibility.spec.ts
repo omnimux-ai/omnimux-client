@@ -325,11 +325,86 @@ describe('fab-companion visibility, quick menu, and fullscreen behavior', () => 
     expect(fab.style.display).toBe('')
   })
 
-  it('keeps zero backdrop-filter inside fab-companion styles', () => {
+  it('keeps zero backdrop-filter on both quick menu and dismiss trigger styles', () => {
     const source = readFileSync(resolve(process.cwd(), 'src/content/fab-companion.ts'), 'utf8')
     const menuRule = source.match(/\.omnimux-fab-quick-menu\s*\{[^}]*\}/)
+    const dismissRule = source.match(/\.omnimux-fab-dismiss\s*\{[^}]*\}/)
     expect(menuRule).not.toBeNull()
+    expect(dismissRule).not.toBeNull()
     expect(menuRule![0]).not.toContain('backdrop-filter')
+    expect(dismissRule![0]).not.toContain('backdrop-filter')
+  })
+
+  it('ignores untrusted host-page localStorage inside content script reads', async () => {
+    stubChrome()
+    localStorage.setItem(FAB_VISIBILITY_MODE_KEY, 'all')
+    localStorage.setItem(FEATURE_FLAG.fab, 'false')
+    localStorage.setItem(FAB_HIDDEN_HOSTS_KEY, JSON.stringify(['x.com']))
+
+    setHost('example.com')
+    initFabCompanion()
+    await settle()
+    expect((shadow().getElementById('omnimux-fab-btn') as HTMLElement).style.display).toBe('none')
+
+    stopCompanion()
+    setHost('x.com')
+    initFabCompanion()
+    await settle()
+    expect((shadow().getElementById('omnimux-fab-btn') as HTMLElement).style.display).toBe('')
+  })
+
+  it('aborts addFabHiddenHost without wiping existing hosts when storage read fails', async () => {
+    const stub = stubChrome({ [FAB_HIDDEN_HOSTS_KEY]: ['tiktok.com'] })
+    stub.storage.get.mockRejectedValueOnce(new Error('transient read failure'))
+    const result = await addFabHiddenHost('x.com', { mirror: false })
+    expect(result).toBeNull()
+    expect(stub.storage.set).not.toHaveBeenCalled()
+    expect(stub.store[FAB_HIDDEN_HOSTS_KEY]).toEqual(['tiktok.com'])
+  })
+
+  it('does not let a stale initial storage read overwrite a newer hide update', async () => {
+    let resolveInitialHosts!: (value: Record<string, unknown>) => void
+    let interceptedInitial = false
+    const stub = stubChrome()
+    stub.storage.get.mockImplementation(async (key: string | string[]) => {
+      if (key === FAB_HIDDEN_HOSTS_KEY && !interceptedInitial) {
+        interceptedInitial = true
+        return new Promise((resolve) => { resolveInitialHosts = resolve })
+      }
+      return {}
+    })
+    setHost('x.com', '/home')
+    initFabCompanion()
+    const fab = shadow().getElementById('omnimux-fab-btn') as HTMLElement
+    const hideSite = shadow().getElementById('omnimux-fab-hide-site') as HTMLButtonElement
+    expect(fab.style.display).toBe('')
+
+    // User hides x.com before the initial async read settles
+    fab.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+    hideSite.click()
+    expect(fab.style.display).toBe('none')
+
+    // Stale initial read finishes with an empty list; must not resurrect the ball
+    resolveInitialHosts({ [FAB_HIDDEN_HOSTS_KEY]: [] })
+    await settle()
+    expect(fab.style.display).toBe('none')
+  })
+
+  it('truncates hidden host lists to MAX_FAB_HIDDEN_HOSTS and handles webkitfullscreenchange', async () => {
+    const manyHosts = Array.from({ length: 220 }, (_, i) => `site-${i}.example.com`)
+    expect(parseFabHiddenHosts(manyHosts)).toHaveLength(200)
+
+    stubChrome()
+    setHost('www.tiktok.com', '/foryou')
+    initFabCompanion()
+    await settle()
+    const fab = shadow().getElementById('omnimux-fab-btn') as HTMLElement
+    Object.defineProperty(document, 'webkitFullscreenElement', { configurable: true, writable: true, value: document.body })
+    document.dispatchEvent(new Event('webkitfullscreenchange'))
+    expect(fab.style.display).toBe('none')
+    Object.defineProperty(document, 'webkitFullscreenElement', { configurable: true, writable: true, value: null })
+    document.dispatchEvent(new Event('webkitfullscreenchange'))
+    expect(fab.style.display).toBe('')
   })
 })
 
