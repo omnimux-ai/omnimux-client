@@ -22,6 +22,7 @@ export const STATIC_REPO_GATES = Object.freeze([
   'scripts/verify-next-shell-selectors.mjs',
   'scripts/verify-message-source-kinds.mjs',
   'scripts/verify-license-consistency.mjs',
+  'scripts/verify-local-cli-acp-contract.mjs',
   'scripts/verify-no-cycles.mjs',
   'scripts/i18n-lint.mjs',
   'scripts/check-tracked-artifacts.mjs',

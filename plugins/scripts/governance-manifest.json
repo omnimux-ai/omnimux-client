@@ -184,6 +184,8 @@
     "verify-host-kit-bundles.test.mjs",
     "verify-license-consistency.mjs",
     "verify-license-consistency.test.mjs",
+    "verify-local-cli-acp-contract.mjs",
+    "verify-local-cli-acp-contract.test.mjs",
     "verify-lockfile-registry.mjs",
     "verify-lockfile-registry.test.mjs",
     "verify-message-source-kinds.mjs",
