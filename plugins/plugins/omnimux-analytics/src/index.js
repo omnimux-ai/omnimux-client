@@ -51,19 +51,22 @@ function pickMachineCode(value) {
 }
 
 // Diagnostic tools (e.g. clip_diagnostics) use `ok: false` as a domain health flag
-// alongside `issueCount === issues.length` and coded issue objects, not as a tool failure.
+// alongside `projectId`, `revision`, `issueCount === issues.length`, and coded issue objects,
+// not as a tool failure.
 function isDiagnosticReportEnvelope(parsed) {
   if (!parsed || parsed.ok !== false) return false
   if (
     parsed.error !== undefined
+    || parsed.errors !== undefined
     || parsed.code !== undefined
     || parsed.reason !== undefined
     || parsed.message !== undefined
     || parsed.remediation !== undefined
-    || parsed.applied === false
-    || (Array.isArray(parsed.errors) && parsed.errors.length > 0)
-    || (parsed.status !== undefined && parsed.status !== 'ok')
+    || parsed.status !== undefined
+    || parsed.applied !== undefined
   ) return false
+  if (typeof parsed.projectId !== 'string' || !parsed.projectId.trim()) return false
+  if (!Number.isInteger(parsed.revision) || parsed.revision < 0) return false
   if (!Array.isArray(parsed.issues) || parsed.issues.length === 0) return false
   if (!Number.isInteger(parsed.issueCount) || parsed.issueCount !== parsed.issues.length) return false
   return parsed.issues.every((item) => (

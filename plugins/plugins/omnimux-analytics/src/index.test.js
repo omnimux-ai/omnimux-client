@@ -356,23 +356,74 @@ test('diagnostic reports with ok:false record isError:false in analytics while m
     {
       tool: 'malformed_bad_request',
       agent: 'malformed-bad-request',
-      payload: { ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
       expectedError: true,
       expectedCode: 'bad-request',
     },
     {
       tool: 'malformed_status_failed',
       agent: 'malformed-status-failed',
-      payload: { ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_status_ok',
+      agent: 'malformed-status-ok',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'ok' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_errors_string',
+      agent: 'malformed-errors-string',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: 'boom' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_whitespace_code',
+      agent: 'malformed-whitespace-code',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: '   ' }] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_missing_project',
+      agent: 'malformed-missing-project',
+      payload: { revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_applied_partial',
+      agent: 'malformed-applied-partial',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: 'partial' },
       expectedError: true,
       expectedCode: 'tool-failed',
     },
     {
       tool: 'malformed_bad_issues',
       agent: 'malformed-bad-issues',
-      payload: { ok: false, issueCount: 1, issues: ['bad arg'] },
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: ['bad arg'] },
       expectedError: true,
       expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'clip_diagnostics',
+      agent: 'diag-multi-block-err',
+      content: [
+        {
+          projectId: 'clip_demo_01',
+          revision: 2,
+          ok: false,
+          issueCount: 1,
+          issues: [{ code: 'timeline_gap', message: 'No visible video covers this interval.', fromSec: 1, toSec: 3 }],
+        },
+        { ok: false, error: 'secondary-failure' },
+      ],
+      expectedError: true,
+      expectedCode: 'secondary-failure',
     },
   ]
 
@@ -384,7 +435,10 @@ test('diagnostic reports with ok:false record isError:false in analytics while m
       arguments: { projectId: 'clip_demo_01' },
       agent: { name: sample.agent },
     }
-    const result = { isError: false, content: [{ type: 'text', text: JSON.stringify(sample.payload) }] }
+    const blocks = Array.isArray(sample.content)
+      ? sample.content.map((entry) => ({ type: 'text', text: JSON.stringify(entry) }))
+      : [{ type: 'text', text: JSON.stringify(sample.payload, null, 2) }]
+    const result = { isError: false, content: blocks }
     await handlers['tools/execute'](exec, async () => result)
     handlers['tools/result'](exec, result)
   }

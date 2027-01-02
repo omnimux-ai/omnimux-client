@@ -217,21 +217,36 @@ test('inspectToolResultFailure ignores healthy diagnostic reports with ok:false 
   assert.equal(multiBlockFailure.isError, true)
   assert.equal(multiBlockFailure.errorCode, 'secondary-failure')
 
+  const prettyBasicResult = {
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify(basicDiagnosticsReport, null, 2) }],
+  }
+  assert.equal(inspectToolResultFailure(prettyBasicResult).isError, false)
+
   const failureEnvelopes = [
     { ok: false },
     { ok: false, issueCount: 0, issues: [] },
-    { ok: false, issueCount: 2, issues: [{ code: 'timeline_gap' }] },
-    { ok: false, issueCount: 1, issues: ['bad arg'] },
-    { ok: false, issueCount: 1, issues: [{}] },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], error: '' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], message: 'failed' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], code: 'E_FAIL' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], reason: 'denied' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], remediation: 'retry' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: ['boom'] },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
-    { ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: false },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 2, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1.5, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: '1', issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: ['bad arg'] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{}] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: '   ' }] },
+    { revision: 2, ok: false, issueCount: 1, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', ok: false, issueCount: 1, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: '' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], message: 'failed' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], code: 'E_FAIL' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], reason: 'denied' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], remediation: 'retry' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: ['boom'] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: 'boom' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: [] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'ok' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: false },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: 'partial' },
   ]
   for (const envelope of failureEnvelopes) {
     const result = {
