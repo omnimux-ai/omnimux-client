@@ -59,7 +59,7 @@ export function mountReader(ctx, deps) {
   ctx.tools.register({
     name: toolName,
     description:
-      'Fetch a public web page as markdown via OmniMux Jina Reader (POST /v1/reader, model jina-reader-v1). Official-only; uses OMNIMUX_API_KEY. Pass an http(s) url. Returns {mode, model, url, title, pageContent}. Do not invent page text if this tool fails.',
+      'Fetch a public web page as markdown via OmniMux Web Reader (POST /v1/reader, model web-reader-v1). Official-only; uses OMNIMUX_API_KEY. Pass an http(s) url. Returns {mode, model, url, title, pageContent}. Do not invent page text if this tool fails.',
     parameters: deps.objectParams({
       url: { type: 'string', required: true, description: 'Public http(s) URL to read' },
     }),
