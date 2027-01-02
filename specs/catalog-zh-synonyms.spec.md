@@ -8,18 +8,18 @@
 3. 云端灵感检索（`searchInspirations` 与 `queryInspirationCatalogFallback`）在纯中文窄词首查返回 0 条时未尝试规范英文词单次回退。
 4. `catalog-telemetry` 的 `parseEnvelopeMeta` 仅读取 `total_hits`/`total`/`items.length`，把仅云端命中的 `inspiration_search` 与 `assets_search` 误计为零命中或漏计。
 
-关联工单：#1775。
+关联工单：#1775、#1821。
 
 ## 假设
 
-1. 在 `@omnimux/host-kit` 的单一真源 `BILINGUAL_SYNONYM_GROUPS` 中按聚焦语义拆分补齐鞋靴、蜡烛/香水、大促/海报/礼盒、耳机/数码/腕表/游戏（剔除歧义动词 `watch`）、厨电/家具/饮具、箱包/眼镜/首饰、口腔/护发与母婴词簇，并隔离 `茶室`（`tea`/`zen`/`teahouse`）避免拉入浴室/街景；移除 `SOFT_STOP_TERMS` 中的 `海报`/`poster`，消除 `玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物` 等细分中文词零命中。
+1. 在 `@omnimux/host-kit` 的单一真源 `BILINGUAL_SYNONYM_GROUPS` 中按聚焦语义拆分补齐鞋靴、蜡烛/香水、大促/海报/礼盒、耳机/数码/腕表/游戏（剔除歧义动词 `watch`）、厨电/家具/饮具、箱包/眼镜/首饰、口腔/护发与母婴词簇，并隔离 `茶室`（`tea`/`zen`/`teahouse`）避免拉入浴室/街景；#1821 进一步将 `咖啡馆`/`咖啡厅` 与 `餐厅`/`饭店`/`餐桌`/`西餐厅` 拆开，新增 `书房`/`书桌`/`居家办公` 与 `暖光`/`暖调`/`暖色`/`暖色调`/`暖黄`/`柔光`/`氛围光`/`烛光` 词簇（刻意剔除裸 `warm`、`sunset`、`bookshelf` 以防跨场景过召回）；移除 `SOFT_STOP_TERMS` 中的 `海报`/`poster`，消除 `玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物`、`暖光`、`书房`、`餐厅` 等细分中文词零命中或错配。
 2. 对所有 3 字符及以上纯字母英文同义词扩展统一施加词边界及简单复数匹配（`(?<![a-z0-9])<term>(?:s|es)?(?![a-z0-9])`），保留 `cat->cats`、`cup->cups`、`bag->bags`、`sneaker->sneakers`、`candle->candles` 等复数召回，同时拦截 `cat->catch`、`man->many`、`ring->wearing/during/spring`、`heel->wheel`、`scent->fluorescent/iridescent`、`oral->floral/coral` 等子串误撞。
 3. 通过显式 `FALLBACK_TERM_MAP` 与纯字母校验导出 `getBilingualFallbackQuery(query)`，避免返回 `618` 或错配跨组回退词，并保留含字母的型号/规格词（如 `iPhone15`、`PS5`、`SPF50`、`3D`、`3C`）而仅忽略纯时长/计量单位前缀（如 `15s`）。在 `searchInspirations` 与 `queryInspirationCatalogFallback` 中仅当云端首查 0 条、未中止且剩余壁钟预算大于 `300ms` 时单次重试，并在 `raceWithAbort` 观测延迟拒绝以防 `unhandledRejection`；在 `catalog-telemetry` 中合并本地与云端命中数，对负数夹断至 0，且在云端请求失败时避免误记 `zeroHit: true`。
 
 ## 证伪方式
 
 1. 若出现以下任一结果即证伪上述假设：
-   - `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯` 在真实随包模板/预设库仍返回 0 条，或 `玻尿酸`/`茶室`/`客厅`/`降噪耳机` 在随包云端资产库仍返回 0 条；
+   - `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯`、`暖光`、`书房`、`餐厅`、`咖啡馆` 在真实随包模板/预设库仍返回 0 条，或 `玻尿酸`/`茶室`/`客厅`/`降噪耳机`/`暖光`/`书房`/`餐厅`/`咖啡馆` 在随包云端资产库仍返回 0 条，或 `餐厅` 云端命中误返咖啡馆条目；
    - `戒指` 误中 `wearing`/`during`/`spring`、`高跟鞋` 误中 `wheel`、`香薰` 误中 `fluorescent`/`iridescent`、`口腔` 误中 `floral`/`coral` 或 `手表` 误中 `watch party`；
    - 云端灵感首查已有命中或信号预中止时仍发出二次回退请求，或遥测把 `cloud_total > 0` 记为 `zeroHit: true`；
    - 13 份 `lib/host-kit.js` 摘要不一致或 `verify:tools` / `prepush:check` 阻断。
@@ -68,26 +68,26 @@
 ### 证伪条件与最小验证
 
 - 推翻条件：若在真实随包模板/预设/云端资产库上出现细分中文词仍零命中、英文词边界造成显著误撞或漏召回，或单次回退在云端接口触发超时放大，则回退并调整词簇/策略。
-- 最小实验：先以 `git show origin/main:...` 验证旧实现 8/8 失败且遥测误报 `zeroHit: true`，再落地本提交并跑通 5 份属性测试文件共 32 项测试（31 通过、1 项可选宿主环境跳过、0 失败）与真实随包库断言，合入后同步 Dev 对 `T1`、`T7`、`T9` 做真实对话前后对比复测。
+- 最小实验：先以 `git show origin/main:...` 验证旧实现 8/8 失败且遥测误报 `zeroHit: true`，再落地本提交并跑通 5 份属性测试文件共 33 项测试（32 通过、1 项可选宿主环境跳过、0 失败）与真实随包库断言，合入后同步 Dev 对 `T1`、`T7`、`T9` 做真实对话前后对比复测。
 - 原创与许可证声明：全部实现为本仓原创纯 JavaScript 逻辑，无第三方代码或资产复制。
 
 ## 回归验证
 
 ### 共享双语检索引擎细分中文同义词与英文词边界保护
 
-- 输入范围：中文电商细分词（`玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促主图海报`、`降噪蓝牙耳机`、`榨汁杯`、`猫粮`、`气泡果茶`、`风衣`）、易误撞英文同义词（`戒指`/`ring`、`高跟鞋`/`heel`、`香薰`/`scent`、`口腔`/`oral`、`手表`/`wristwatch`）、3 字母复数名词（`pets`/`cats`/`dogs`/`cups`/`mugs`/`bags`）与 `getBilingualFallbackQuery` 输入（含 `大促`/`海报`/`双11`/`礼盒`/`香水`/`手表`/`15s玻尿酸`/`3C耳机`/`iPhone15 手机壳`/`SPF50 防晒`/`3D 蜡烛`）。
-- 性质：细分中文词通过聚焦同义词簇命中目标英文条目且 `茶室` 不误拉浴室场景；3 字符及以上纯字母英文同义词按词边界及简单复数（`(?:s|es)?`）匹配而不误撞 `catch`/`catalogue`/`many`/`wearing`/`wheel`/`fluorescent`/`floral`/`watch party`；`海报` 在多词查询中保留；`getBilingualFallbackQuery` 对纯中文词（及带纯时长/单位前缀词如 `15s玻尿酸`）返回显式或纯字母规范英文回退词，不返回 `618`，并保留显式字母/型号词（如 `skincare`、`3C`、`iPhone15`、`SPF50`、`3D`）。
+- 输入范围：中文电商细分词（`玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促主图海报`、`降噪蓝牙耳机`、`榨汁杯`、`猫粮`、`气泡果茶`、`风衣`）、场景与灯光词簇（`暖光`/`柔光`/`暖调`、`书房`/`书桌`/`居家办公`、`餐厅`/`饭店`/`西餐厅` 与 `咖啡馆`/`咖啡厅` 拆分）、非组合复合词跨簇子词屏蔽（`咖啡馆`/`咖啡厅`/`咖啡机` 屏蔽 `咖啡`、`居家办公` 屏蔽 `居家`、`背景音乐` 屏蔽 `背景`、`无火香薰` 屏蔽 `香薰`、`运动鞋` 屏蔽 `运动`，独立重复词 `咖啡馆咖啡` 保留双词）与双意图白名单（`痛点反转`/`种草图文`/`产品特写`）、易误撞英文同义词（`戒指`/`ring`、`高跟鞋`/`heel`、`香薰`/`scent`、`口腔`/`oral`、`手表`/`wristwatch`、`暖光`/`amber`、`书房`/`study`/`desk`）、3 字母复数名词（`pets`/`cats`/`dogs`/`cups`/`mugs`/`bags`）与 `getBilingualFallbackQuery` 输入。
+- 性质：细分中文词通过聚焦同义词簇命中目标英文条目且 `茶室` 不误拉浴室场景；`暖光`/`柔光`/`暖调` 命中暖柔光条目而不误撞 `Chamber`（`amber` 边界）；`书房`/`书桌`/`居家办公` 均严格隔离 `Desktop`/`Studio`/`Studying`/`Bathroom`；`餐厅`/`饭店`/`西餐厅` 与 `咖啡馆`/`咖啡厅` 彼此隔离且 `咖啡馆`/`咖啡厅` 不再误中 `wine`/`juice`/`soda`/`ice`/`matcha` 饮品簇；3 字符及以上纯字母英文同义词按词边界及简单复数（`(?:s|es)?`）匹配；`海报` 在多词查询中保留；`getBilingualFallbackQuery` 对纯中文词返回显式或纯字母规范英文回退词，不返回 `618`，并保留显式字母/型号词（如 `skincare`、`3C`、`iPhone15`、`SPF50`、`3D`）。
 - 属性用例：`plugins/packages/host-kit/test/catalog-search.test.mjs`
-- 撤回后失败：使用 `git show origin/main:plugins/packages/host-kit/src/catalog-search.js` 实跑同一组输入断言时，8/8 中文细分词未命中目标项（`玻尿酸->skincare`、`跑鞋->sneakers`、`蜡烛->candle`、`茶室->interior`、`静物->macro`、`大促主图海报->poster`、`降噪蓝牙耳机->earbuds`、`榨汁杯->kitchen`），且 `tokenizeBilingualQuery('跑鞋大促主图海报').primaryTerms.includes('海报')` 为 `false`、`getBilingualFallbackQuery` 不存在；首版评审提交 `d0975453f` 亦存在 `大促` 等 20 词回退误返 `618` 与 `茶室` 泛化匹配 170 模板。
-- 恢复后通过：应用本提交改动后运行 `node --test plugins/packages/host-kit/test/catalog-search.test.mjs`，7/7 用例全部通过。
+- 撤回后失败：使用 `git show origin/main:plugins/packages/host-kit/src/catalog-search.js` 实跑同一组输入断言时，#1775 前 8/8 中文细分词未命中目标项且 `getBilingualFallbackQuery` 不存在；#1821 首版提交 `06e3d8b1b` 未做区间屏蔽时，`咖啡馆`/`咖啡厅` 额外发射 `咖啡` 误拉饮品簇（21 条模板中 12 条无关并包含 `Venue Walkthrough Review`，203 条云端资产中 194 条为饮品/音效），`居家办公` 额外发射 `居家` 膨胀至 133 模板 / 3,910 云端资产。
+- 恢复后通过：重编 13 份 `lib/host-kit.js`（`0e4ce75f2582`）后运行 `node --test plugins/packages/host-kit/test/catalog-search.test.mjs`，8/8 用例全部通过。
 
 ### 统一目录检索真实库召回与云端灵感零命中回退
 
-- 输入范围：真实随包 402 模板与 222 预设库的 `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯` 查询，`茶室` 召回规模上限（`< 40`）、`prompt`/`description` 正文中含 `wearing`/`during`/`spring` 的非首饰真实模板负例检查，以及 `inspirationCatalog` 云端零命中/剩余预算 `<= 300ms`/首查命中/预中止场景。
-- 性质：上述细分词全部返回 `total_hits > 0`；`茶室` 召回聚焦（`> 0` 且 `< 40`）；至少 10 条真实含 `wearing`/`during`/`spring` 的非首饰模板不被 `戒指` 误召回；云端灵感回退仅在首查 0 条、未中止且剩余壁钟预算大于 `300ms` 时重试 1 次规范英文词。
+- 输入范围：真实随包模板与预设库的 `玻尿酸`、`跑鞋`、`蜡烛`、`香薰蜡烛`、`茶室`、`静物`、`大促海报`、`降噪耳机`、`榨汁杯`、`暖光`、`书房`、`居家办公`、`餐厅`、`咖啡馆`、`咖啡厅` 查询，`茶室`/`暖光`（`< 40`）、`书房`/`居家办公`/`餐厅`（`< 20`）、`咖啡馆`/`咖啡厅`（`< 15`）召回规模上限与 `餐厅`/`咖啡馆` 模板零重叠、`prompt`/`description` 正文中含 `wearing`/`during`/`spring` 的非首饰真实模板负例检查，以及 `inspirationCatalog` 云端零命中/剩余预算 `<= 300ms`/首查命中/预中止场景。
+- 性质：上述细分词全部返回 `total_hits > 0`；规模收窄（实测模板数：`暖光` 15、`书房` 8、`居家办公` 8、`餐厅` 1、`咖啡馆` 4、`咖啡厅` 4），`餐厅` 与 `咖啡馆` 零重叠；至少 10 条真实含 `wearing`/`during`/`spring` 的非首饰模板不被 `戒指` 误召回；云端灵感回退仅在首查 0 条、未中止且剩余壁钟预算大于 `300ms` 时重试 1 次规范英文词。
 - 属性用例：`plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js`
-- 撤回后失败：修复前 `origin/main` 缺少新增同义词与 `queryInspirationCatalogFallback` 单次回退分支，实测 10 条端到端对话中 `玻尿酸`、`跑鞋`、`蜡烛`、`茶室`、`静物` 均出现零命中；首版提交 `d0975453f` 中 `茶室` 召回 170/402 模板。
-- 恢复后通过：应用本提交并重打 13 份 `lib/host-kit.js`（`fcde1b6919c5`）后运行 `node --test plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js`，5/5 用例全部通过。
+- 撤回后失败：修复前 `origin/main` 缺少新增同义词与 `queryInspirationCatalogFallback` 单次回退分支，#1776 合入后 `T9` 复测中 `暖光` 返回 0 条、`餐厅` 与 `咖啡馆` 混淆；#1821 首版提交 `06e3d8b1b` 未屏蔽跨簇子词时，`咖啡馆` 膨胀至 21 条（含 `餐厅` 唯一模板 `Venue Walkthrough Review`），`居家办公` 膨胀至 133 条。
+- 恢复后通过：应用区间屏蔽并重打 13 份 `lib/host-kit.js`（`0e4ce75f2582`）后运行 `node --test plugins/plugins/omnimux/src/catalog-search/catalog-search.test.js`，5/5 用例全部通过。
 
 ### 目录发现遥测云端命中计数修复
 
@@ -107,8 +107,8 @@
 
 ### 资产工具随包云端库细分中文词召回
 
-- 输入范围：随包真实云端资产目录（`manifest.json` + `index.json`）上的 `玻尿酸`、`茶室`、`客厅`、`降噪耳机` 查询（随包云端资产无 `still life`/`tabletop` 条目，故 `静物` 仅在真实模板库断言）。
-- 性质：四项查询均返回 `cloud_total > 0` 且 `cloud_assets` 非空。
+- 输入范围：随包真实云端资产目录（`manifest.json` + `index.json`）上的 `玻尿酸`、`茶室`、`客厅`、`降噪耳机`、`暖光`、`书房`、`居家办公`、`餐厅`、`咖啡馆`、`咖啡厅` 查询（随包云端资产无 `still life`/`tabletop` 条目，故 `静物` 仅在真实模板库断言）。
+- 性质：十项查询均返回 `cloud_total > 0` 且 `cloud_assets` 非空（实测云端资产数：`暖光` 15、`书房` 112、`居家办公` 112、`餐厅` 2、`咖啡馆` 9、`咖啡厅` 9），`餐厅` 命中均含 `restaurant` 而不含 `cafe`，`咖啡馆` 命中 `< 30` 且均匹配 `cafe`/`coffee`/`咖啡`（无饮品或音效噪声），`居家办公` 命中 `< 200`。
 - 属性用例：`plugins/plugins/omnimux-assets/src/tools.test.js`
-- 撤回后失败：修复前 `origin/main` 共享双语词典不含上述词映射，8/8 基准断言均未命中目标英文项。
-- 恢复后通过：应用本提交后运行 `node --test plugins/plugins/omnimux-assets/src/tools.test.js`，共 12 项（11 通过、1 项可选宿主环境跳过、0 失败）。
+- 撤回后失败：修复前 `origin/main` 共享双语词典不含上述词映射，且 #1821 首版提交 `06e3d8b1b` 未屏蔽跨簇子词时，`咖啡馆` 云端资产膨胀至 203 条（仅 9 条含咖啡馆，其余为饮品/音效），`居家办公` 膨胀至 3,910 条。
+- 恢复后通过：#1821 应用区间屏蔽并重打 13 份 `lib/host-kit.js`（`0e4ce75f2582`）后重跑 5 份规格测试共 33 项（32 通过、1 项可选宿主环境跳过、0 失败），其中本文件 12 项（11 通过、1 项可选宿主环境跳过、0 失败），`assets_search matches narrow Chinese e-commerce synonyms against shipped cloud catalog` 耗时 1426ms 通过。

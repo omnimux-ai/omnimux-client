@@ -61,7 +61,10 @@ export const BILINGUAL_SYNONYM_GROUPS = Object.freeze([
   Object.freeze(['卧室', '床品', 'bedroom', 'bed']),
   Object.freeze(['浴室', '卫生间', 'bathroom']),
   Object.freeze(['阳台', '露台', 'terrace', 'balcony']),
-  Object.freeze(['咖啡馆', '餐厅', 'cafe']),
+  Object.freeze(['咖啡馆', '咖啡厅', 'cafe', 'coffee shop']),
+  Object.freeze(['餐厅', '饭店', '餐桌', '西餐厅', 'restaurant', 'dining room', 'dining', 'bistro']),
+  Object.freeze(['书房', '书桌', '居家办公', 'study', 'study room', 'home office', 'desk', 'library']),
+  Object.freeze(['暖光', '暖调', '暖色', '暖色调', '暖黄', '柔光', '氛围光', '烛光', 'warm light', 'warm lighting', 'warm tone', 'warm glow', 'soft light', 'golden hour', 'amber', 'candlelight']),
   Object.freeze(['海边', 'beach']),
   Object.freeze(['街头', 'street']),
   Object.freeze(['场景', '背景', '室内', '摄影棚', '居家', '家居', '家装', 'scene', 'background', 'studio', 'indoor', 'interior']),
@@ -137,6 +140,23 @@ const FALLBACK_TERM_MAP = new Map([
   ['客厅', 'living room'],
   ['卧室', 'bedroom'],
   ['浴室', 'bathroom'],
+  ['咖啡馆', 'cafe'],
+  ['咖啡厅', 'cafe'],
+  ['餐厅', 'restaurant'],
+  ['饭店', 'restaurant'],
+  ['餐桌', 'dining room'],
+  ['西餐厅', 'restaurant'],
+  ['书房', 'study'],
+  ['书桌', 'desk'],
+  ['居家办公', 'home office'],
+  ['暖光', 'warm light'],
+  ['暖调', 'warm light'],
+  ['暖色', 'warm light'],
+  ['暖色调', 'warm light'],
+  ['暖黄', 'warm light'],
+  ['柔光', 'soft light'],
+  ['氛围光', 'warm lighting'],
+  ['烛光', 'candlelight'],
   ['多巴胺', 'dopamine'],
   ['冬季', 'winter'],
   ['夏日', 'summer'],
@@ -264,10 +284,32 @@ export function normalizeSearchText(input) {
     .trim()
 }
 
+// Multi-intent compounds whose covered shorter lexicon terms reflect genuine secondary search intent.
+const COMPOSITIONAL_COMPOUND_TERMS = new Set(['痛点反转', '种草图文', '产品特写'])
+
 function extractCjkLexiconMatches(chunk) {
+  const covered = new Uint8Array(chunk.length)
   const found = []
   for (const term of CJK_LEXICON_TERMS) {
-    if (chunk.includes(term)) found.push(term)
+    let idx = chunk.indexOf(term)
+    let matchedUncovered = false
+    while (idx !== -1) {
+      let allCovered = true
+      for (let i = idx; i < idx + term.length; i += 1) {
+        if (!covered[i]) {
+          allCovered = false
+          break
+        }
+      }
+      if (!allCovered) {
+        matchedUncovered = true
+        if (!COMPOSITIONAL_COMPOUND_TERMS.has(term)) {
+          for (let i = idx; i < idx + term.length; i += 1) covered[i] = 1
+        }
+      }
+      idx = chunk.indexOf(term, idx + 1)
+    }
+    if (matchedUncovered) found.push(term)
   }
   return found
 }

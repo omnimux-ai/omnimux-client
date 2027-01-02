@@ -1006,9 +1006,26 @@ test('assets_search matches narrow Chinese e-commerce synonyms against shipped c
   }, { catalogDir })
 
   const searchTool = registered.get('assets_search')
-  for (const term of ['玻尿酸', '茶室', '客厅', '降噪耳机']) {
+  for (const term of ['玻尿酸', '茶室', '客厅', '降噪耳机', '暖光', '书房', '居家办公', '餐厅', '咖啡馆', '咖啡厅']) {
     const res = await searchTool.execute({ query: term, limit: 5, include_cloud: true })
     assert.ok(res.cloud_total > 0, `expected shipped cloud assets to match ${term}, got cloud_total=${res.cloud_total}`)
     assert.ok(res.cloud_assets?.length > 0, `expected non-empty cloud_assets for ${term}`)
   }
+
+  const restaurantRes = await searchTool.execute({ query: '餐厅', limit: 5, include_cloud: true })
+  for (const row of restaurantRes.cloud_assets) {
+    const hay = [row.name, row.description, ...(Array.isArray(row.tags) ? row.tags : [])].filter(Boolean).join(' ')
+    assert.match(hay, /restaurant/i, `expected 餐厅 cloud asset to match restaurant, got ${row.name}`)
+    assert.doesNotMatch(hay, /\bcafe\b/i, `expected 餐厅 cloud asset not to match cafe, got ${row.name}`)
+  }
+
+  const cafeRes = await searchTool.execute({ query: '咖啡馆', limit: 15, include_cloud: true })
+  assert.ok(cafeRes.cloud_total > 0 && cafeRes.cloud_total < 30, `expected focused 咖啡馆 cloud assets, got ${cafeRes.cloud_total}`)
+  for (const row of cafeRes.cloud_assets) {
+    const hay = [row.name, row.description, ...(Array.isArray(row.tags) ? row.tags : [])].filter(Boolean).join(' ')
+    assert.match(hay, /\b(?:cafe|coffee)\b|咖啡/i, `expected 咖啡馆 cloud asset to match cafe/coffee, got ${row.name}`)
+  }
+
+  const homeOfficeRes = await searchTool.execute({ query: '居家办公', limit: 5, include_cloud: true })
+  assert.ok(homeOfficeRes.cloud_total > 0 && homeOfficeRes.cloud_total < 200, `expected focused 居家办公 cloud assets, got ${homeOfficeRes.cloud_total}`)
 })

@@ -292,3 +292,104 @@ test('getBilingualFallbackQuery returns focused alphabetic English peers and pre
   assert.equal(getBilingualFallbackQuery('!!!'), '')
   assert.equal(getBilingualFallbackQuery(''), '')
 })
+
+test('warm lighting, study, restaurant, and cafe clusters match focused items with word-boundary guards', () => {
+  const catalog = [
+    { id: 'warm-portrait', title: 'Warm Light Portrait' },
+    { id: 'amber-glow', title: 'Amber Glow Close-up' },
+    { id: 'golden-candle', title: 'Golden Hour Candle' },
+    { id: 'soft-zh', title: '古偶唯美柔光' },
+    { id: 'noise-chamber', title: 'Chamber Music Hall' },
+    { id: 'study-ava', title: 'Ava in the Study' },
+    { id: 'home-office', title: 'Home Office Desk Setup' },
+    { id: 'library', title: 'Library Reading' },
+    { id: 'noise-desktop', title: 'Desktop App Demo' },
+    { id: 'noise-studio', title: 'Studio Portrait' },
+    { id: 'noise-studying', title: 'Student Studying' },
+    { id: 'restaurant', title: 'Fine Dining Restaurant' },
+    { id: 'dining-room', title: 'Cozy Dining Room' },
+    { id: 'cafe', title: 'Dorothy Storyteller Cafe' },
+    { id: 'cafe-latte', title: 'Cafe Latte Pour' },
+    { id: 'coffee-shop', title: 'Coffee Shop Vlog' },
+    { id: 'noise-wine', title: 'Red Wine Pouring Video' },
+    { id: 'noise-juice', title: 'Fresh Orange Juice Splash' },
+    { id: 'noise-soda', title: 'Sparkling Soda Commercial' },
+    { id: 'noise-ice', title: 'Crystal Ice Cubes Macro' },
+    { id: 'noise-matcha', title: 'Matcha Latte Whisking' },
+    { id: 'bathroom', title: 'Modern Bathroom Interior' },
+  ]
+  const searchIds = (q) => rankCatalogItems(catalog, q, { getFields: (it) => [{ text: it.title, weight: 6 }] }).map((r) => r.item.id)
+
+  for (const q of ['暖光', '柔光', '暖调']) {
+    const hits = searchIds(q)
+    for (const expected of ['warm-portrait', 'amber-glow', 'golden-candle', 'soft-zh']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    assert.equal(hits.includes('noise-chamber'), false, `${q} must not match Chamber via substring amber`)
+  }
+
+  for (const q of ['书房', '书桌', '居家办公']) {
+    const hits = searchIds(q)
+    for (const expected of ['study-ava', 'home-office', 'library']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    for (const blocked of ['noise-desktop', 'noise-studio', 'noise-studying', 'bathroom']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
+  }
+
+  for (const q of ['餐厅', '饭店', '西餐厅']) {
+    const hits = searchIds(q)
+    for (const expected of ['restaurant', 'dining-room']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    for (const blocked of ['cafe', 'bathroom']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
+  }
+
+  for (const q of ['咖啡馆', '咖啡厅']) {
+    const hits = searchIds(q)
+    for (const expected of ['cafe-latte', 'coffee-shop']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    for (const blocked of ['restaurant', 'noise-wine', 'noise-juice', 'noise-soda', 'noise-ice', 'noise-matcha']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
+  }
+
+  // Non-compositional compounds mask covered shorter cross-cluster terms while keeping distinct repeats
+  assert.deepEqual(tokenizeBilingualQuery('咖啡馆').primaryTerms, ['咖啡馆'])
+  assert.deepEqual(tokenizeBilingualQuery('咖啡厅').primaryTerms, ['咖啡厅'])
+  assert.ok(tokenizeBilingualQuery('咖啡馆咖啡').primaryTerms.includes('咖啡馆'))
+  assert.ok(tokenizeBilingualQuery('咖啡馆咖啡').primaryTerms.includes('咖啡'))
+  assert.deepEqual(tokenizeBilingualQuery('居家办公').primaryTerms, ['居家办公'])
+  assert.equal(tokenizeBilingualQuery('背景音乐').primaryTerms.includes('背景'), false)
+  assert.equal(tokenizeBilingualQuery('无火香薰').primaryTerms.includes('香薰'), false)
+  assert.equal(tokenizeBilingualQuery('咖啡机').primaryTerms.includes('咖啡'), false)
+  assert.equal(tokenizeBilingualQuery('运动鞋').primaryTerms.includes('运动'), false)
+
+  // Multi-intent compositional compounds retain their secondary lexicon terms
+  assert.ok(tokenizeBilingualQuery('痛点反转').primaryTerms.includes('痛点反转'))
+  assert.ok(tokenizeBilingualQuery('痛点反转').primaryTerms.includes('痛点'))
+  assert.ok(tokenizeBilingualQuery('种草图文').primaryTerms.includes('种草图文'))
+  assert.ok(tokenizeBilingualQuery('种草图文').primaryTerms.includes('种草'))
+  assert.ok(tokenizeBilingualQuery('产品特写').primaryTerms.includes('产品特写'))
+  assert.ok(tokenizeBilingualQuery('产品特写').primaryTerms.includes('特写'))
+
+  for (const [query, expectedFallback] of [
+    ['暖光', 'warm light'],
+    ['柔光', 'soft light'],
+    ['烛光', 'candlelight'],
+    ['书房', 'study'],
+    ['书桌', 'desk'],
+    ['居家办公', 'home office'],
+    ['餐厅', 'restaurant'],
+    ['饭店', 'restaurant'],
+    ['餐桌', 'dining room'],
+    ['咖啡馆', 'cafe'],
+    ['咖啡厅', 'cafe'],
+  ]) {
+    assert.equal(getBilingualFallbackQuery(query), expectedFallback, `unexpected fallback for ${query}`)
+  }
+})

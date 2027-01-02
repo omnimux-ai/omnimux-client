@@ -427,15 +427,32 @@ test('searchUnifiedCatalog exposes sanitized visual previews that resolve cleanl
 
 test('real bundled catalog recall for narrow Chinese e-commerce terms and false-positive boundary guards', async () => {
   const emptyCtx = { get: () => undefined }
-  for (const term of ['玻尿酸', '跑鞋', '蜡烛', '香薰蜡烛', '茶室', '静物', '大促海报', '降噪耳机', '榨汁杯']) {
+  for (const term of ['玻尿酸', '跑鞋', '蜡烛', '香薰蜡烛', '茶室', '静物', '大促海报', '降噪耳机', '榨汁杯', '暖光', '书房', '居家办公', '餐厅', '咖啡馆', '咖啡厅']) {
     const res = await searchUnifiedCatalog(emptyCtx, { query: term, scopes: ['templates', 'presets'], limit: 15 })
     assert.equal(res.ok, true, `${term} should succeed`)
     assert.ok(res.total_hits > 0, `expected ${term} to match bundled templates or presets, got 0`)
   }
 
-  // Focused cluster check: 茶室 must NOT pull 170 unrelated bathroom/street/fashion templates
+  // Focused cluster checks: 茶室/暖光/书房/居家办公/餐厅/咖啡馆/咖啡厅 must stay tightly scoped
   const teaRoomRes = await searchUnifiedCatalog(emptyCtx, { query: '茶室', scopes: ['templates'], limit: 15 })
   assert.ok(teaRoomRes.buckets.templates.total > 0 && teaRoomRes.buckets.templates.total < 40, `expected focused 茶室 templates, got ${teaRoomRes.buckets.templates.total}`)
+  const warmLightRes = await searchUnifiedCatalog(emptyCtx, { query: '暖光', scopes: ['templates'], limit: 15 })
+  assert.ok(warmLightRes.buckets.templates.total > 0 && warmLightRes.buckets.templates.total < 40, `expected focused 暖光 templates, got ${warmLightRes.buckets.templates.total}`)
+  const studyRes = await searchUnifiedCatalog(emptyCtx, { query: '书房', scopes: ['templates'], limit: 15 })
+  assert.ok(studyRes.buckets.templates.total > 0 && studyRes.buckets.templates.total < 20, `expected focused 书房 templates, got ${studyRes.buckets.templates.total}`)
+  const homeOfficeRes = await searchUnifiedCatalog(emptyCtx, { query: '居家办公', scopes: ['templates'], limit: 15 })
+  assert.ok(homeOfficeRes.buckets.templates.total > 0 && homeOfficeRes.buckets.templates.total < 20, `expected focused 居家办公 templates, got ${homeOfficeRes.buckets.templates.total}`)
+  const restaurantRes = await searchUnifiedCatalog(emptyCtx, { query: '餐厅', scopes: ['templates'], limit: 15 })
+  assert.ok(restaurantRes.buckets.templates.total > 0 && restaurantRes.buckets.templates.total < 20, `expected focused 餐厅 templates, got ${restaurantRes.buckets.templates.total}`)
+  const cafeRes = await searchUnifiedCatalog(emptyCtx, { query: '咖啡馆', scopes: ['templates'], limit: 15 })
+  assert.ok(cafeRes.buckets.templates.total > 0 && cafeRes.buckets.templates.total < 15, `expected focused 咖啡馆 templates, got ${cafeRes.buckets.templates.total}`)
+  const cafeHallRes = await searchUnifiedCatalog(emptyCtx, { query: '咖啡厅', scopes: ['templates'], limit: 15 })
+  assert.ok(cafeHallRes.buckets.templates.total > 0 && cafeHallRes.buckets.templates.total < 15, `expected focused 咖啡厅 templates, got ${cafeHallRes.buckets.templates.total}`)
+
+  const restaurantIds = new Set(restaurantRes.buckets.templates.items.map((it) => it.id))
+  for (const cafeItem of cafeRes.buckets.templates.items) {
+    assert.equal(restaurantIds.has(cafeItem.id), false, `咖啡馆 must not overlap 餐厅 template ${cafeItem.id}`)
+  }
 
   // Non-vacuous negative boundary guard against real bundled template prompts/descriptions
   const jewelryRe = /\b(?:ring|jewelry|jewellery|necklace|bracelet|earring|bag|sunglasses|glasses|eyewear|accessory|accessories)(?:s|es)?\b|首饰|饰品|项链|耳环|手链|戒指|配饰|包包|手提包|背包|墨镜|太阳镜|眼镜/i
