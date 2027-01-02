@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import { Badge, Button, PageHeader, Tabs } from 'dsh-ui-kit'
 import { resolveInitialTabId } from 'dsh-ui-kit/tab-order'
@@ -63,8 +63,28 @@ function resolveInstallerStage(overview, t, bootstrapping) {
   return { active: false, canCancel: false, label: null, percent: null }
 }
 
-function resolveHeaderBadge(overview, t, bootstrapping) {
+function resolveHeaderBadge(overview, t, bootstrapping, { localMatrixEnabled = true } = {}) {
   if (!overview) return <Badge variant="neutral">{t('statusWaitingInit')}</Badge>
+  if (!localMatrixEnabled) {
+    const ready = Boolean(overview.workspace?.officialApiAvailable && overview.workspace?.officialSignedIn)
+    if (ready) {
+      const label = t('statusOfficialReady')
+      return (
+        <Tooltip label={label} side="right" delayMs={240} portal>
+          <span
+            className="omnimux-social-status-dot"
+            data-tone="success"
+            data-icon-only="true"
+            role="status"
+            aria-label={label}
+          >
+            <span className="omnimux-social-dot" aria-hidden="true" />
+          </span>
+        </Tooltip>
+      )
+    }
+    return <Badge variant="neutral">{t('statusOfficialSignIn')}</Badge>
+  }
   const inst = resolveInstallerStage(overview, t, bootstrapping)
   if (inst.active) {
     return <Badge variant="info">{t('statusPreparing')}</Badge>
@@ -113,6 +133,8 @@ export function SocialStage({ t, visible = true, tab, scope }) {
   )
   const [accountsSubTab, setAccountsSubTab] = useState('all')
   const [envDrawerOpen, setEnvDrawerOpen] = useState(false)
+  const [wsSettingsOpen, setWsSettingsOpen] = useState(false)
+  const wsSettingsAnchorRef = useRef(null)
   const [publishSubTabRequest, setPublishSubTabRequest] = useState(null)
   const [surgingCount, setSurgingCount] = useState(0)
   const [everOpened, setEverOpened] = useState(visible)
@@ -155,11 +177,13 @@ export function SocialStage({ t, visible = true, tab, scope }) {
     else {
       setDeviceScreenState(null)
       setEnvDrawerOpen(false)
+      setWsSettingsOpen(false)
     }
   }, [visible])
 
   const {
     overview,
+    updateWorkspaceSettings,
     accounts,
     groups,
     publishRecords,
@@ -190,12 +214,53 @@ export function SocialStage({ t, visible = true, tab, scope }) {
     cancelSetup,
   } = useSocialData({ visible, t })
 
-  const riskAlertCount = Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
+  useEffect(() => {
+    if (!wsSettingsOpen || !visible || typeof document === 'undefined') return undefined
+    const handlePointerDown = (event) => {
+      if (wsSettingsAnchorRef.current && !wsSettingsAnchorRef.current.contains(event.target)) {
+        setWsSettingsOpen(false)
+      }
+    }
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setWsSettingsOpen(false)
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [wsSettingsOpen, visible])
+
+  const localMatrixEnabled = overview?.workspace ? overview.workspace.localMatrixEnabled === true : true
+  const visibleAccounts = useMemo(
+    () => (localMatrixEnabled ? accounts : (accounts || []).filter((a) => a?.runtimeKind === 'official_api')),
+    [accounts, localMatrixEnabled],
+  )
+  const visiblePublishRecords = useMemo(
+    () => (localMatrixEnabled
+      ? publishRecords
+      : (publishRecords || []).filter((r) => r?.runtimeKind === 'official_api' || (r?.tasks || []).some((tk) => tk?.runtimeKind === 'official_api'))),
+    [publishRecords, localMatrixEnabled],
+  )
+
+  useEffect(() => {
+    if (!localMatrixEnabled && activeTab === 'automation') {
+      setActiveTab('publish')
+    }
+    if (!localMatrixEnabled && accountsSubTab !== 'all') {
+      setAccountsSubTab('all')
+    }
+  }, [localMatrixEnabled, activeTab, accountsSubTab])
+
+  const riskAlertCount = localMatrixEnabled
+    ? Number(riskOverview?.summary?.restricted || 0) + Number(riskOverview?.summary?.openBreakers || 0)
+    : 0
 
   const todayScheduledCount = useMemo(() => {
     const todayKey = toLocalDateKey(new Date())
     let count = 0
-    for (const rec of publishRecords || []) {
+    for (const rec of visiblePublishRecords || []) {
       for (const task of rec?.tasks || []) {
         if (task?.status !== 'scheduled') continue
         const raw = task.effectiveRunAt || task.scheduledAt
@@ -203,17 +268,17 @@ export function SocialStage({ t, visible = true, tab, scope }) {
       }
     }
     return count
-  }, [publishRecords])
+  }, [visiblePublishRecords])
 
   const attentionAccountCount = useMemo(() => {
     const flagged = new Set()
-    for (const acc of accounts || []) {
+    for (const acc of visibleAccounts || []) {
       if (acc?.status === 'archived') continue
       if (acc?.loginState === 'expired' || acc?.loginState === 'needs_login' || acc?.loginState === 'suspended') {
         flagged.add(acc.id)
       }
     }
-    for (const rec of publishRecords || []) {
+    for (const rec of visiblePublishRecords || []) {
       for (const task of rec?.tasks || []) {
         if (task?.status === 'needs_human_auth' || task?.status === 'uncertain') {
           flagged.add(task.accountId || task.id)
@@ -221,28 +286,38 @@ export function SocialStage({ t, visible = true, tab, scope }) {
       }
     }
     return flagged.size
-  }, [accounts, publishRecords])
+  }, [visibleAccounts, visiblePublishRecords])
 
-  const tabItems = [
-    { id: 'publish', label: t('tabPublish') },
-    { id: 'analytics', label: t('tabAnalytics') },
-    { id: 'accounts', label: t('tabAccounts'), badge: riskAlertCount || undefined },
-    { id: 'automation', label: t('tabAutomation') },
-  ]
+  const tabItems = localMatrixEnabled
+    ? [
+        { id: 'publish', label: t('tabPublish') },
+        { id: 'analytics', label: t('tabAnalytics') },
+        { id: 'accounts', label: t('tabAccounts'), badge: riskAlertCount || undefined },
+        { id: 'automation', label: t('tabAutomation') },
+      ]
+    : [
+        { id: 'publish', label: t('ttTitleNavPublish') },
+        { id: 'accounts', label: t('ttTitleNavAccounts') },
+        { id: 'analytics', label: t('ttTitleNavAnalytics') },
+      ]
 
-  const accountsSubItems = [
-    { id: 'all', label: t('accountsSubAll') },
-    { id: 'devices', label: t('accountsSubDevices') },
-    { id: 'risk', label: t('accountsSubRisk'), badge: riskAlertCount || undefined },
-  ]
+  const accountsSubItems = localMatrixEnabled
+    ? [
+        { id: 'all', label: t('accountsSubAll') },
+        { id: 'devices', label: t('accountsSubDevices') },
+        { id: 'risk', label: t('accountsSubRisk'), badge: riskAlertCount || undefined },
+      ]
+    : [{ id: 'all', label: t('accountsSubAll') }]
 
-  const missingAgent = Boolean(overview?.agent && !overview.agent.installed)
-  const missingCore = Boolean(overview?.core && overview.agent?.installed && !overview.core.installed)
-  const instStage = resolveInstallerStage(overview, t, bootstrapping)
-  const unsupportedMissing = Boolean(overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
+  const missingAgent = Boolean(localMatrixEnabled && overview?.agent && !overview.agent.installed)
+  const missingCore = Boolean(localMatrixEnabled && overview?.core && overview.agent?.installed && !overview.core.installed)
+  const instStage = localMatrixEnabled
+    ? resolveInstallerStage(overview, t, bootstrapping)
+    : { active: false, canCancel: false, label: null, percent: null }
+  const unsupportedMissing = Boolean(localMatrixEnabled && overview && !overview.platform?.prebuiltSupported && overview.agent && !overview.agent.installed)
   const isDeviceView = activeTab === 'accounts' && accountsSubTab === 'devices'
-  const isBrowserSetupSuppressed = envDrawerOpen || isDeviceView || activeTab === 'automation'
-  const setupBannerText = !overview || instStage.active || isDeviceView
+  const isBrowserSetupSuppressed = !localMatrixEnabled || envDrawerOpen || isDeviceView || activeTab === 'automation'
+  const setupBannerText = !localMatrixEnabled || !overview || instStage.active || isDeviceView
     ? null
     : unsupportedMissing
       ? overview.platform.unsupportedGuidance
@@ -254,11 +329,12 @@ export function SocialStage({ t, visible = true, tab, scope }) {
             ? t('setupNeedCoreHint')
             : null
   const runtimeErrorDetail =
-    (!overview?.sidecar?.running && typeof overview?.sidecar?.lastError === 'string' && overview.sidecar.lastError.trim()) ||
-    (typeof overview?.core?.problem === 'string' && overview.core.problem.trim()) ||
-    (typeof overview?.agent?.problem === 'string' && overview.agent.problem.trim()) ||
+    (localMatrixEnabled && !overview?.sidecar?.running && typeof overview?.sidecar?.lastError === 'string' && overview.sidecar.lastError.trim()) ||
+    (localMatrixEnabled && typeof overview?.core?.problem === 'string' && overview.core.problem.trim()) ||
+    (localMatrixEnabled && typeof overview?.agent?.problem === 'string' && overview.agent.problem.trim()) ||
     null
   const showSidecarStoppedBanner = Boolean(
+    localMatrixEnabled &&
     !isDeviceView &&
     !envDrawerOpen &&
     !overviewError &&
@@ -284,7 +360,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
         <PageHeader
           className="omnimux-social-header"
           title={t('title')}
-          badge={resolveHeaderBadge(overview, t, bootstrapping)}
+          badge={resolveHeaderBadge(overview, t, bootstrapping, { localMatrixEnabled })}
           actions={
             <div className="omnimux-social-header-actions">
               <ActivityCenterPopover
@@ -318,16 +394,58 @@ export function SocialStage({ t, visible = true, tab, scope }) {
                 visible={visible}
                 t={t}
               />
-              <Button
-                variant="tonal"
-                size="sm"
-                leadingIcon={<SettingsGearGlyph />}
-                data-open-env-settings="true"
-                aria-expanded={envDrawerOpen}
-                onClick={() => setEnvDrawerOpen(true)}
-              >
-                {t('envSettingsBtn')}
-              </Button>
+              {localMatrixEnabled && (
+                <Button
+                  variant="tonal"
+                  size="sm"
+                  data-open-env-settings="true"
+                  aria-expanded={envDrawerOpen}
+                  onClick={() => setEnvDrawerOpen(true)}
+                >
+                  {t('envSettingsBtn')}
+                </Button>
+              )}
+              <div className="omnimux-social-ws-anchor" ref={wsSettingsAnchorRef}>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  leadingIcon={<SettingsGearGlyph />}
+                  data-workspace-settings-trigger="true"
+                  aria-label={t('wsSettingsTitle')}
+                  aria-expanded={Boolean(visible && wsSettingsOpen)}
+                  aria-haspopup="dialog"
+                  onClick={() => setWsSettingsOpen((prev) => !prev)}
+                />
+                {Boolean(visible && wsSettingsOpen) && (
+                  <div
+                    className="omnimux-social-ws-popover"
+                    role="dialog"
+                    aria-label={t('wsSettingsTitle')}
+                    data-workspace-settings-popover="true"
+                  >
+                    <span className="omnimux-social-ws-popover-title">{t('wsSettingsTitle')}</span>
+                    <div className="omnimux-social-ws-row">
+                      <div className="omnimux-social-ws-copy">
+                        <span className="omnimux-social-field-label">{t('wsLocalMatrixLabel')}</span>
+                        <span className="omnimux-social-subline">{t('wsLocalMatrixDesc')}</span>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={localMatrixEnabled}
+                        aria-label={t('wsLocalMatrixLabel')}
+                        data-toggle-local-matrix="true"
+                        className="omnimux-social-switch"
+                        onClick={() => {
+                          void updateWorkspaceSettings({ localMatrixEnabled: !localMatrixEnabled })
+                        }}
+                      >
+                        <span className="omnimux-social-switch-thumb" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           }
         />
@@ -343,28 +461,30 @@ export function SocialStage({ t, visible = true, tab, scope }) {
         </div>
 
         <div className="omnimux-social-content" data-active-tab={activeTab}>
-          <OpsPulseBar
-            todayScheduledCount={todayScheduledCount}
-            attentionAccountCount={attentionAccountCount}
-            riskAlertCount={riskAlertCount}
-            surgingCount={surgingCount}
-            onClickSchedule={() => {
-              setActiveTab('publish')
-              setPublishSubTabRequest({ tab: 'calendar', nonce: Date.now() })
-            }}
-            onClickAttention={() => {
-              setActiveTab('accounts')
-              setAccountsSubTab('all')
-            }}
-            onClickRisk={() => {
-              setActiveTab('accounts')
-              setAccountsSubTab('risk')
-            }}
-            onClickSurging={() => {
-              setActiveTab('analytics')
-            }}
-            t={t}
-          />
+          {localMatrixEnabled && (
+            <OpsPulseBar
+              todayScheduledCount={todayScheduledCount}
+              attentionAccountCount={attentionAccountCount}
+              riskAlertCount={riskAlertCount}
+              surgingCount={surgingCount}
+              onClickSchedule={() => {
+                setActiveTab('publish')
+                setPublishSubTabRequest({ tab: 'calendar', nonce: Date.now() })
+              }}
+              onClickAttention={() => {
+                setActiveTab('accounts')
+                setAccountsSubTab('all')
+              }}
+              onClickRisk={() => {
+                setActiveTab('accounts')
+                setAccountsSubTab('risk')
+              }}
+              onClickSurging={() => {
+                setActiveTab('analytics')
+              }}
+              t={t}
+            />
+          )}
 
           {overviewError && (
             <div className="omnimux-social-banner" data-tone="error" role="alert">
@@ -479,9 +599,11 @@ export function SocialStage({ t, visible = true, tab, scope }) {
           {publishMounted && (
             <div className="omnimux-social-tab-panel" data-active={activeTab === 'publish' ? 'true' : 'false'}>
               <PublishHubTab
-                accounts={accounts}
-                publishRecords={publishRecords}
+                accounts={visibleAccounts}
+                publishRecords={visiblePublishRecords}
                 devices={devices}
+                localMatrixEnabled={localMatrixEnabled}
+                officialSignedIn={Boolean(overview?.workspace?.officialSignedIn)}
                 onOpenDeviceScreen={setDeviceScreenState}
                 active={activeTab === 'publish' && visible}
                 stageVisible={visible}
@@ -503,7 +625,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
 
           {activeTab === 'analytics' && (
             <AnalyticsTab
-              accounts={accounts}
+              accounts={visibleAccounts}
               progressTasks={progressTasks}
               t={t}
               notify={notify}
@@ -517,25 +639,29 @@ export function SocialStage({ t, visible = true, tab, scope }) {
 
           {activeTab === 'accounts' && (
             <div className="omnimux-social-accounts-space" data-accounts-space="true" data-accounts-subtab={accountsSubTab}>
-              <div className="omnimux-social-accounts-subnav">
-                <Tabs
-                  variant="pill"
-                  size="sm"
-                  aria-label={t('tabAccounts')}
-                  items={accountsSubItems}
-                  activeId={accountsSubTab}
-                  onChange={setAccountsSubTab}
-                />
-              </div>
+              {localMatrixEnabled && (
+                <div className="omnimux-social-accounts-subnav">
+                  <Tabs
+                    variant="pill"
+                    size="sm"
+                    aria-label={t('tabAccounts')}
+                    items={accountsSubItems}
+                    activeId={accountsSubTab}
+                    onChange={setAccountsSubTab}
+                  />
+                </div>
+              )}
 
               {accountsSubTab === 'all' && (
                 <AccountsMatrixTab
                   overview={overview}
-                  accounts={accounts}
+                  accounts={visibleAccounts}
                   groups={groups}
                   proxies={proxies}
                   devices={devices}
                   deviceToolchain={deviceToolchain}
+                  localMatrixEnabled={localMatrixEnabled}
+                  officialSignedIn={Boolean(overview?.workspace?.officialSignedIn)}
                   onOpenDeviceScreen={setDeviceScreenState}
                   focusedAccountId={focusedAccountId}
                   onClearFocusedAccount={() => setFocusedAccountId(null)}
@@ -599,7 +725,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
             </div>
           )}
 
-          {activeTab === 'automation' && (
+          {localMatrixEnabled && activeTab === 'automation' && (
             <AutoOpsTab
               accounts={accounts}
               devices={devices}

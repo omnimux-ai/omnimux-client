@@ -52,7 +52,8 @@ export const LOGIN_STATES = Object.freeze(['logged_in', 'expired', 'needs_login'
 export const CONSISTENCY_LEVELS = Object.freeze(['pass', 'warn', 'high'])
 export const PUBLISH_VISIBILITIES = Object.freeze(['public', 'friends', 'private', 'unlisted'])
 
-export const RUNTIME_KINDS = Object.freeze(['browser', 'device'])
+export const RUNTIME_KINDS = Object.freeze(['browser', 'device', 'official_api'])
+export const OFFICIAL_ACCOUNT_PREFIX = 'official:tiktok_direct:'
 export const DEVICE_PROVIDERS = Object.freeze(['local', 'cloud'])
 export const DEVICE_OS_LIST = Object.freeze(['ios'])
 export const DEVICE_TRANSPORTS = Object.freeze(['usb', 'wifi'])

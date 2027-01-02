@@ -154,6 +154,7 @@ export function getSummaryFromRecords(records = []) {
  */
 export function createPublishRuntime({
   accountsStore,
+  officialService = null,
   driver,
   devicesStore = null,
   deviceDriver = null,
@@ -388,7 +389,14 @@ export function createPublishRuntime({
   }
 
   async function loadRuntimeContext() {
-    const accounts = await accountsStore.list()
+    const localAccounts = await accountsStore.list()
+    const officialRes = officialService && typeof officialService.listAccounts === 'function'
+      ? await officialService.listAccounts().catch((err) => {
+          logger?.warn?.('omnimux-social: official accounts unavailable during publish context', { error: err?.message })
+          return { accounts: [] }
+        })
+      : { accounts: [] }
+    const accounts = [...localAccounts, ...(Array.isArray(officialRes?.accounts) ? officialRes.accounts : [])]
     let profiles = []
     let proxies = []
     let devices = []

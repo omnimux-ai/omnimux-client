@@ -689,6 +689,20 @@ export function PublishRecordList({
                 {(primaryTask?.runtimeKind === 'device' || primaryTask?.deviceId) && (
                   <span className="omnimux-social-muted-tag">{t('devicePublishMobileTag')}</span>
                 )}
+                {(rec.runtimeKind === 'official_api' || primaryTask?.runtimeKind === 'official_api') && (
+                  <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
+                )}
+                {primaryTask?.publishedUrl && (rec.runtimeKind === 'official_api' || primaryTask?.runtimeKind === 'official_api') && (
+                  <a
+                    href={primaryTask.publishedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="omnimux-social-tt-link"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {t('ttViewOnTikTok')}
+                  </a>
+                )}
                 {tasks.length > 1 && (
                   <span className="omnimux-social-muted-tag">{`+${tasks.length - 1}`}</span>
                 )}

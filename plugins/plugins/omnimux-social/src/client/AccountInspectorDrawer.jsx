@@ -124,6 +124,7 @@ export function AccountInspectorDrawer({
 
   if (!account) return null
 
+  const isOfficial = account.runtimeKind === 'official_api'
   const isDevice = account.runtimeKind === 'device'
   const plat = resolvePlatformInfo(account.platform)
   const cons = account.consistency || { level: 'warn', score: 0, checks: [], remediation: [] }
@@ -226,8 +227,36 @@ export function AccountInspectorDrawer({
               disabled={busy || loginActive}
               onClick={() => setConfirmDeleteOpen(true)}
             >
-              {t('deleteAccount')}
+              {isOfficial ? t('officialDisconnectBtn') : t('deleteAccount')}
             </Button>
+            {isOfficial ? (
+              <div className="omnimux-social-row">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => runAction(() => api.probeAccountLogin(account.id))}
+                >
+                  {t('refresh')}
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => {
+                    void runAction(async () => {
+                      const res = await api.startOfficialConnect({ platform: 'tiktok' })
+                      if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
+                        window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+                      }
+                      onNotify?.(t('officialConnectingHint'), false)
+                    })
+                  }}
+                >
+                  {t('officialReconnectBtn')}
+                </Button>
+              </div>
+            ) : (
             <div className="omnimux-social-row">
               <Button
                 variant="outline"
@@ -279,6 +308,7 @@ export function AccountInspectorDrawer({
                 {isDevice ? t('deviceOpenScreenBtn') : t('openBrowser')}
               </Button>
             </div>
+            )}
           </div>
         }
       >
@@ -303,13 +333,13 @@ export function AccountInspectorDrawer({
                 )
               )}
               {renderLoginStatus()}
-              {cons.level === 'pass' ? (
+              {!isOfficial && (cons.level === 'pass' ? (
                 <span className="omnimux-social-muted-tag">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
               ) : (
                 <Badge variant={consistencyBadgeVariant(cons.level)}>
                   {`${consistencyLabel(cons.level, t)} ${cons.score}`}
                 </Badge>
-              )}
+              ))}
             </div>
           </div>
           <div className="omnimux-social-kv">
@@ -318,6 +348,7 @@ export function AccountInspectorDrawer({
           </div>
         </div>
 
+        {!isOfficial && (
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <h3 className="omnimux-social-section-title">{t('inspectorSectionBasic')}</h3>
@@ -373,12 +404,27 @@ export function AccountInspectorDrawer({
             />
           </div>
         </div>
+        )}
 
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <h3 className="omnimux-social-section-title">{t('inspectorSectionEnv')}</h3>
           </div>
-          {isDevice ? (
+          {isOfficial ? (
+            <div className="omnimux-social-kv-list">
+              <div className="omnimux-social-official-cap-row">
+                <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
+                {account.capabilities?.publish_direct && (
+                  <Badge variant="neutral">{t('officialCapDirectPost')}</Badge>
+                )}
+                {account.capabilities?.upload_draft !== false && (
+                  <Badge variant="neutral">{t('officialCapInboxDraft')}</Badge>
+                )}
+                <Badge variant="neutral">{t('officialCapBasicProfile')}</Badge>
+              </div>
+              <span className="omnimux-social-official-attribution">{t('officialAttribution')}</span>
+            </div>
+          ) : isDevice ? (
             <>
               <div className="omnimux-social-field-group">
                 <label className="omnimux-social-field-label" htmlFor={`${baseId}-device`}>{t('deviceInspectTitle')}</label>
@@ -488,6 +534,7 @@ export function AccountInspectorDrawer({
               <span>{t('loginActiveCloseWarn')}</span>
             </div>
           )}
+          {!isOfficial && (
           <div className="omnimux-social-row">
             <Button
               variant="secondary"
@@ -528,6 +575,7 @@ export function AccountInspectorDrawer({
               </Button>
             )}
           </div>
+          )}
           {loginWatcher.session && (
             <>
               <div className="omnimux-social-list-row">
@@ -608,6 +656,7 @@ export function AccountInspectorDrawer({
           )}
         </div>
 
+        {!isOfficial && (
         <div className="omnimux-social-drawer-section">
           <div className="omnimux-social-card-head">
             <h3 className="omnimux-social-section-title">{t('inspectorSectionConsistency')}</h3>
@@ -633,6 +682,7 @@ export function AccountInspectorDrawer({
             ))}
           </div>
         </div>
+        )}
 
         <div className="omnimux-social-drawer-section">
           <h3 className="omnimux-social-section-title">{t('inspectorSectionSecurity')}</h3>
@@ -676,10 +726,10 @@ export function AccountInspectorDrawer({
         onClose={() => {
           if (!busy) setConfirmDeleteOpen(false)
         }}
-        title={t('confirmDeleteAccountTitle')}
-        message={t('confirmDeleteAccountDesc')}
+        title={isOfficial ? t('officialDisconnectTitle') : t('confirmDeleteAccountTitle')}
+        message={isOfficial ? t('officialDisconnectDesc') : t('confirmDeleteAccountDesc')}
         confirmVariant="danger"
-        confirmLabel={t('deleteAccount')}
+        confirmLabel={isOfficial ? t('officialDisconnectBtn') : t('deleteAccount')}
         cancelLabel={t('cancel')}
         confirmLoading={busy}
         onConfirm={() => {

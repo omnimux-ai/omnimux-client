@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import {
   Badge,
   Button,
@@ -15,6 +15,14 @@ import {
 import { hasDesktopFilePicker, requestFilePicker } from 'dsh-ui-kit/native-file-picker'
 import { api } from './api.js'
 import { deriveHeatmapModel } from './calendar-utils.js'
+import { OfficialTikTokOptions } from './OfficialTikTokOptions.jsx'
+import {
+  TIKTOK_CAPTION_MAX,
+  TIKTOK_PHOTO_DESC_MAX,
+  TIKTOK_PHOTO_TITLE_MAX,
+  normalizeOfficialTikTokOptions,
+  validateOfficialTikTokPublish,
+} from '../official/tiktok-options.js'
 import { resolvePlatformInfo } from './platforms.js'
 import { PublishLivePreview } from './PublishLivePreview.jsx'
 import { formatFileSize, filterMediaForMode, normalizeTagInput, resolvePlatformCapabilitiesForMode, withVideoThumbnailTimeHint } from './publish-capabilities.js'
@@ -270,6 +278,9 @@ export function PublishComposer({
   onSaveDraft,
   onPublishNow,
   onSchedulePublish,
+  onFilterChannelAccounts,
+  onPublishOfficial,
+  officialState = null,
   analyticsHeatmap = null,
   totalActiveAccounts = 0,
   allActiveAccounts = [],
@@ -290,21 +301,6 @@ export function PublishComposer({
   const [tagDraft, setTagDraft] = useState('')
   const [railQuery, setRailQuery] = useState('')
   const [selectedRailGroup, setSelectedRailGroup] = useState('all')
-
-  const isSingleAccountMode = totalActiveAccounts === 1 && selectedAccounts.length === 1
-  const railGroups = useMemo(() => {
-    const counts = new Map()
-    for (const acc of allActiveAccounts || []) {
-      const g = String(acc?.group ?? acc?.groupName ?? '').trim()
-      if (!g || g === 'default') continue
-      counts.set(g, (counts.get(g) || 0) + 1)
-    }
-    return [...counts.entries()].map(([name, count]) => ({ name, count }))
-  }, [allActiveAccounts])
-  const heatModel = useMemo(
-    () => deriveHeatmapModel(analyticsHeatmap, { english: t('calViewWeek') === 'Week' }),
-    [analyticsHeatmap, t],
-  )
 
   const activeAccount = useMemo(
     () => (activeEditorTarget && activeEditorTarget !== 'batch'
@@ -339,6 +335,54 @@ export function PublishComposer({
     activeAccount && visibleModes.length > 0 && !visibleModes.includes(activeDraft.mode),
   )
   const effectiveEditorMode = isActiveAccountModeIncompatible ? visibleModes[0] : activeDraft.mode
+
+  const isSingleAccountMode = totalActiveAccounts === 1 && selectedAccounts.length === 1
+  const hasOfficialAccount = selectedAccounts.some((a) => a?.runtimeKind === 'official_api')
+  const hasLocalAccount = selectedAccounts.some((a) => a?.runtimeKind !== 'official_api')
+  const hasMixedChannels = hasOfficialAccount && hasLocalAccount
+  const isOfficialTikTokMode = hasOfficialAccount && !hasLocalAccount
+  const primaryOfficialAccount = isOfficialTikTokMode ? (activeAccount || selectedAccounts[0] || null) : null
+  const officialDirectPost = primaryOfficialAccount?.capabilities?.publish_direct === true
+  const officialOpts = useMemo(
+    () => normalizeOfficialTikTokOptions(officialState?.tiktokOptions),
+    [officialState?.tiktokOptions],
+  )
+  const officialPhotoCoverIndex = Number.isInteger(officialState?.photoCoverIndex) ? officialState.photoCoverIndex : 0
+  const officialValidation = useMemo(() => {
+    if (!isOfficialTikTokMode) return { valid: true, issues: [] }
+    return validateOfficialTikTokPublish({
+      mode: activeDraft?.mode === 'image' ? 'image' : 'video',
+      capabilities: { publish_direct: officialDirectPost },
+      creatorInfo: officialState?.creatorInfo || null,
+      caption: activeDraft?.caption || '',
+      title: activeDraft?.title || '',
+      description: activeDraft?.caption || '',
+      mediaItems: activeDraft?.mediaItems || [],
+      videoDurationSec: officialState?.videoDurationSec ?? null,
+      tiktokOptions: { ...officialOpts, ...(officialDirectPost ? { music_usage_confirmed: true } : {}) },
+      photoCoverIndex: activeDraft?.mode === 'image' ? officialPhotoCoverIndex : null,
+    })
+  }, [isOfficialTikTokMode, activeDraft?.mode, activeDraft?.caption, activeDraft?.title, activeDraft?.mediaItems, officialDirectPost, officialState?.creatorInfo, officialState?.videoDurationSec, officialOpts, officialPhotoCoverIndex])
+  const officialCommercialIncomplete = officialDirectPost && officialOpts.commercial_content && !officialOpts.your_brand && !officialOpts.branded_content
+  const officialCanSubmit = Boolean(isOfficialTikTokMode && !hasMixedChannels && !uploadingMedia && officialValidation.valid && !officialState?.submitting)
+  const officialSuggestAigc = Boolean(
+    isOfficialTikTokMode &&
+    Array.isArray(activeDraft?.mediaItems) &&
+    activeDraft.mediaItems.some((m) => Boolean(m?.cloudAssetId) || /ai|gen|flux|sora|veo|kling|seedance/i.test(String(m?.fileName || ''))),
+  )
+  const railGroups = useMemo(() => {
+    const counts = new Map()
+    for (const acc of allActiveAccounts || []) {
+      const g = String(acc?.group ?? acc?.groupName ?? '').trim()
+      if (!g || g === 'default') continue
+      counts.set(g, (counts.get(g) || 0) + 1)
+    }
+    return [...counts.entries()].map(([name, count]) => ({ name, count }))
+  }, [allActiveAccounts])
+  const heatModel = useMemo(
+    () => deriveHeatmapModel(analyticsHeatmap, { english: t('calViewWeek') === 'Week' }),
+    [analyticsHeatmap, t],
+  )
   const compatibleEditorCaps = useMemo(
     () => (activeAccount && isActiveAccountModeIncompatible
       ? resolvePlatformCapabilitiesForMode(activeAccount.platform, effectiveEditorMode)
@@ -852,7 +896,23 @@ export function PublishComposer({
 
       {/* Middle Column: Conditional Auth Alert Banner + Publish Form */}
       <div className="omnimux-social-pub-form-col">
-        {authWarnAccounts.length > 0 && (
+        {hasMixedChannels && (
+          <div className="omnimux-social-notice" data-tone="error" role="alert" data-official-mix-banner="true">
+            <div className="omnimux-social-notice-col">
+              <span>{t('officialMixError')}</span>
+            </div>
+            <div className="omnimux-social-row">
+              <Button variant="secondary" size="xs" onClick={() => onFilterChannelAccounts?.('official_api')}>
+                {t('officialKeepOnlyBtn')}
+              </Button>
+              <Button variant="outline" size="xs" onClick={() => onFilterChannelAccounts?.('local')}>
+                {t('officialKeepLocalBtn')}
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {authWarnAccounts.length > 0 && !isOfficialTikTokMode && (
           <div className="omnimux-social-pub-auth-alert" role="alert">
             <div className="omnimux-social-pub-auth-copy">
               <span className="omnimux-social-pub-auth-icon" aria-hidden="true">
@@ -884,23 +944,36 @@ export function PublishComposer({
           </div>
         )}
 
-        <div className="omnimux-social-card omnimux-social-pub-form">
+        <div className="omnimux-social-card omnimux-social-pub-form" data-official-mode={isOfficialTikTokMode ? 'true' : undefined}>
           <div className="omnimux-social-pub-context-bar">
             <div className="omnimux-social-row">
-              <span className="omnimux-social-card-title">
-                {activeAccount
-                  ? t('pubContextAccountTitle').replace('{name}', resolveAccountDisplayName(activeAccount, t))
-                  : t('pubBatchSetup')}
-              </span>
-              {activeAccount ? (
-                <span className="omnimux-social-subline">
-                  {resolvePlatformInfo(activeAccount.platform).label}
-                </span>
-              ) : selectedAccounts.length > 0 ? (
-                <span className="omnimux-social-subline">
-                  {t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
-                </span>
-              ) : null}
+              {isOfficialTikTokMode && primaryOfficialAccount ? (
+                <>
+                  <PublishAccountAvatar account={primaryOfficialAccount} label={resolveAccountDisplayName(primaryOfficialAccount, t)} />
+                  <span className="omnimux-social-card-title">
+                    {resolveAccountDisplayName(primaryOfficialAccount, t)}
+                  </span>
+                  <span className="omnimux-social-subline">{primaryOfficialAccount.handle}</span>
+                  <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
+                </>
+              ) : (
+                <>
+                  <span className="omnimux-social-card-title">
+                    {activeAccount
+                      ? t('pubContextAccountTitle').replace('{name}', resolveAccountDisplayName(activeAccount, t))
+                      : t('pubBatchSetup')}
+                  </span>
+                  {activeAccount ? (
+                    <span className="omnimux-social-subline">
+                      {resolvePlatformInfo(activeAccount.platform).label}
+                    </span>
+                  ) : selectedAccounts.length > 0 ? (
+                    <span className="omnimux-social-subline">
+                      {t('pubContextBatchDesc').replace('{n}', String(selectedAccounts.length))}
+                    </span>
+                  ) : null}
+                </>
+              )}
             </div>
             <div className="omnimux-social-row">
               {!activeAccount && hasAnyOverrides && (
@@ -1131,6 +1204,12 @@ export function PublishComposer({
                                   playsInline
                                   preload="metadata"
                                   className="omnimux-social-media-thumb-el"
+                                  onLoadedMetadata={(e) => {
+                                    const dur = e.currentTarget?.duration
+                                    if (isOfficialTikTokMode && typeof dur === 'number' && Number.isFinite(dur) && dur > 0) {
+                                      officialState?.onVideoDuration?.(dur)
+                                    }
+                                  }}
                                 />
                                 <Button
                                   variant="ghost"
@@ -1174,6 +1253,18 @@ export function PublishComposer({
                               </span>
                               <div className="omnimux-social-media-thumb-sub">
                                 <span>{formatFileSize(item.bytes)}</span>
+                                {isOfficialTikTokMode && effectiveEditorMode === 'image' && (
+                                  <Button
+                                    variant={officialPhotoCoverIndex === idx ? 'primary' : 'ghost'}
+                                    size="xs"
+                                    staticScale
+                                    className="omnimux-social-cover-pick-btn"
+                                    data-tt-cover-pick={idx}
+                                    onClick={() => officialState?.onSelectPhotoCover?.(idx)}
+                                  >
+                                    {officialPhotoCoverIndex === idx ? t('officialCoverSelectedBadge') : t('officialCoverPickBtn')}
+                                  </Button>
+                                )}
                                 {displayedMediaList.length > 1 && (
                                   <span className="omnimux-social-media-arrows">
                                     <Button
@@ -1225,46 +1316,83 @@ export function PublishComposer({
             </div>
           )}
 
-          {/* Title with live counter */}
+          {/* Title with live counter (hidden in Official TikTok video mode) */}
+          {(!isOfficialTikTokMode || effectiveEditorMode === 'image') && (
           <div className="omnimux-social-field-group">
             <div className="omnimux-social-field-head">
-              <label className="omnimux-social-field-label" htmlFor="omx-pub-title">{t('pubFieldTitle')}</label>
+              <label className="omnimux-social-field-label" htmlFor="omx-pub-title">
+                {isOfficialTikTokMode ? t('officialPhotoTitleLabel') : t('pubFieldTitle')}
+              </label>
               <span
                 className="omnimux-social-char-count"
-                data-warn={titleNearLimit ? 'true' : 'false'}
-                data-over={titleOverLimit ? 'true' : 'false'}
+                data-warn={isOfficialTikTokMode ? (titleText.length >= TIKTOK_PHOTO_TITLE_MAX - 8 && titleText.length <= TIKTOK_PHOTO_TITLE_MAX ? 'true' : 'false') : (titleNearLimit ? 'true' : 'false')}
+                data-over={isOfficialTikTokMode ? (titleText.length > TIKTOK_PHOTO_TITLE_MAX ? 'true' : 'false') : (titleOverLimit ? 'true' : 'false')}
               >
-                {titleCountText}
+                {isOfficialTikTokMode ? `${titleText.length} / ${TIKTOK_PHOTO_TITLE_MAX}` : titleCountText}
               </span>
             </div>
             <InputField
               id="omx-pub-title"
               value={titleText}
               placeholder={t('pubTitlePlaceholder')}
-              data-error={titleOverLimit ? 'true' : undefined}
-              error={titleOverLimit ? t('pubTitleTooLongHint') : undefined}
+              data-error={(isOfficialTikTokMode ? titleText.length > TIKTOK_PHOTO_TITLE_MAX : titleOverLimit) ? 'true' : undefined}
+              error={(isOfficialTikTokMode ? titleText.length > TIKTOK_PHOTO_TITLE_MAX : titleOverLimit) ? t('pubTitleTooLongHint') : undefined}
               onChange={(e) => onUpdateActiveDraft({ title: e.target.value }, targetScope)}
-              aria-label={t('pubFieldTitle')}
+              aria-label={isOfficialTikTokMode ? t('officialPhotoTitleLabel') : t('pubFieldTitle')}
             />
           </div>
+          )}
 
-          {/* Caption with live counter */}
+          {/* Caption / Description with live counter */}
           <div className="omnimux-social-field-group">
             <div className="omnimux-social-field-head">
-              <label className="omnimux-social-field-label" htmlFor="omx-pub-caption">{t('pubFieldCaption')}</label>
-              <span className="omnimux-social-char-count">{`${captionText.length} ${t('pubCharsUnit')}`}</span>
+              <label className="omnimux-social-field-label" htmlFor="omx-pub-caption">
+                {isOfficialTikTokMode && effectiveEditorMode === 'image' ? t('officialPhotoDescLabel') : t('pubFieldCaption')}
+              </label>
+              <span
+                className="omnimux-social-char-count"
+                data-over={isOfficialTikTokMode && captionText.length > (effectiveEditorMode === 'image' ? TIKTOK_PHOTO_DESC_MAX : TIKTOK_CAPTION_MAX) ? 'true' : 'false'}
+              >
+                {isOfficialTikTokMode
+                  ? `${captionText.length} / ${effectiveEditorMode === 'image' ? TIKTOK_PHOTO_DESC_MAX : TIKTOK_CAPTION_MAX}`
+                  : `${captionText.length} ${t('pubCharsUnit')}`}
+              </span>
             </div>
             <textarea
               id="omx-pub-caption"
               className="omnimux-social-textarea"
-              rows={4}
+              rows={isOfficialTikTokMode ? 2 : 4}
               placeholder={t('pubCaptionPlaceholder')}
               value={captionText}
               onChange={(e) => onUpdateActiveDraft({ caption: e.target.value }, targetScope)}
             />
           </div>
 
-          {/* Interactive Tag Chips */}
+          {/* Official TikTok Compliance Controls */}
+          {isOfficialTikTokMode && primaryOfficialAccount && (
+            <OfficialTikTokOptions
+              account={primaryOfficialAccount}
+              mode={effectiveEditorMode === 'image' ? 'image' : 'video'}
+              creatorInfo={officialState?.creatorInfo || null}
+              creatorLoading={Boolean(officialState?.creatorLoading)}
+              creatorError={officialState?.creatorError || ''}
+              creatorRequiresReconnect={Boolean(officialState?.creatorRequiresReconnect)}
+              onRefreshCreatorInfo={officialState?.onRefreshCreatorInfo}
+              onReconnectAccount={officialState?.onReconnectAccount}
+              tiktokOptions={officialOpts}
+              onPatchOptions={officialState?.onPatchOptions}
+              isAigc={Boolean(officialState?.isAigc)}
+              onToggleAigc={officialState?.onToggleAigc}
+              suggestAigc={officialSuggestAigc}
+              videoDurationSec={officialState?.videoDurationSec ?? null}
+              activeOfficialTask={officialState?.activeTask || null}
+              onPublishAnother={officialState?.onPublishAnother}
+              t={t}
+            />
+          )}
+
+          {/* Interactive Tag Chips (hidden in Official TikTok mode) */}
+          {!isOfficialTikTokMode && (
           <div className="omnimux-social-field-group">
             <div className="omnimux-social-field-head">
               <label className="omnimux-social-field-label" htmlFor="omx-pub-tags-input">{t('pubFieldTags')}</label>
@@ -1323,8 +1451,10 @@ export function PublishComposer({
               />
             </div>
           </div>
+          )}
 
-          {/* Collapsible Advanced Publish Settings */}
+          {/* Collapsible Advanced Publish Settings (hidden in Official TikTok mode) */}
+          {!isOfficialTikTokMode && (
           <details
             className="omnimux-social-disclosure"
             data-publish-advanced="true"
@@ -1765,33 +1895,62 @@ export function PublishComposer({
           )}
             </div>
           </details>
+          )}
 
           {/* Sticky Bottom Footer */}
           <div className="omnimux-social-pub-footer">
-            <span className="omnimux-social-subline">{readinessHint}</span>
+            <span className="omnimux-social-subline">
+              {isOfficialTikTokMode
+                ? (officialValidation.valid
+                  ? t('pubSubmitReadyCount').replace('{n}', String(selectedAccounts.length))
+                  : (officialValidation.issues[0]?.message || ''))
+                : readinessHint}
+            </span>
             <div className="omnimux-social-row omnimux-social-row-end">
-              <Button variant="ghost" disabled={isSavingDraft || isPublishingNow} onClick={onCancel}>
-                {t('cancel')}
-              </Button>
-              <Button
-                variant="secondary"
-                loading={isSavingDraft}
-                disabled={!canSubmit || isPublishingNow}
-                onClick={onSaveDraft}
-              >
-                {t('pubSubmitCreate')}
-              </Button>
-              <Button
-                variant="primary"
-                loading={isPublishingNow}
-                disabled={!canSubmit || isSavingDraft || !isScheduleInputValid}
-                data-publish-primary-cta={scheduleEnabled ? 'schedule' : 'now'}
-                onClick={() => (scheduleEnabled && typeof onSchedulePublish === 'function' ? onSchedulePublish() : onPublishNow?.())}
-              >
-                {scheduleEnabled
-                  ? t('pubScheduleSubmitBtn')
-                  : (publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn'))}
-              </Button>
+              {isOfficialTikTokMode ? (
+                <Tooltip
+                  label={officialCommercialIncomplete ? t('ttCommercialRequiredHint') : ''}
+                  side="top"
+                  portal
+                >
+                  <span data-tt-submit-wrap="true">
+                    <Button
+                      variant="primary"
+                      loading={Boolean(officialState?.submitting)}
+                      disabled={!officialCanSubmit}
+                      data-tt-publish-btn="true"
+                      onClick={() => onPublishOfficial?.()}
+                    >
+                      {officialDirectPost ? t('officialPublishDirectBtn') : t('officialUploadDraftBtn')}
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : (
+                <>
+                  <Button variant="ghost" disabled={isSavingDraft || isPublishingNow} onClick={onCancel}>
+                    {t('cancel')}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    loading={isSavingDraft}
+                    disabled={!canSubmit || isPublishingNow || hasMixedChannels}
+                    onClick={onSaveDraft}
+                  >
+                    {t('pubSubmitCreate')}
+                  </Button>
+                  <Button
+                    variant="primary"
+                    loading={isPublishingNow}
+                    disabled={!canSubmit || isSavingDraft || !isScheduleInputValid || hasMixedChannels}
+                    data-publish-primary-cta={scheduleEnabled ? 'schedule' : 'now'}
+                    onClick={() => (scheduleEnabled && typeof onSchedulePublish === 'function' ? onSchedulePublish() : onPublishNow?.())}
+                  >
+                    {scheduleEnabled
+                      ? t('pubScheduleSubmitBtn')
+                      : (publishAction === 'platform_draft' ? t('pubActionPlatformDraft') : t('pubNowBtn'))}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -1802,6 +1961,7 @@ export function PublishComposer({
         draft={activeDraft}
         activeAccount={activeAccount}
         selectedAccounts={selectedAccounts}
+        officialOnly={isOfficialTikTokMode}
         t={t}
       />
 

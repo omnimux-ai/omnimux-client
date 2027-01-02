@@ -49,6 +49,7 @@ import { createPublishScheduler } from './publish/publish-scheduler.js'
 import { createPublishRecordsStore } from './publish/records-store.js'
 import { redactAny, redactLogLine, toLosslessJson } from './redact.js'
 import { createRiskController } from './risk/controller.js'
+import { createOfficialSocialService } from './official/service.js'
 import { JSON_TOOL_OUTPUT as jsonOut, createDomainGatedPromptText, createManagedMediaDirProvider, objectParams } from '../lib/host-kit.js'
 import { join } from 'node:path'
 
@@ -210,6 +211,10 @@ export function apply(ctx, config = {}) {
   }
 
   const accountsStore = createAccountsStore({ accountsFile: paths.accountsFile, logger: ctx.logger })
+  const officialService = config.officialService ?? createOfficialSocialService({
+    getOfficialSeam: () => ctx.get?.('omnimuxOfficialSocial') ?? null,
+    logger: ctx.logger,
+  })
   const probeStateStore = config.probeStateStore ?? createProbeStateStore({
     probeStateFile: paths.probeStateFile,
     logger: ctx.logger,
@@ -285,6 +290,7 @@ export function apply(ctx, config = {}) {
   let publishScheduler = null
   const publishOrchestrator = createPublishOrchestrator({
     accountsStore,
+    officialService,
     devicesStore,
     driver,
     deviceDriver,
@@ -339,6 +345,7 @@ export function apply(ctx, config = {}) {
     devicesStore,
     deviceDriver,
     accountsStore,
+    officialService,
     loginFlow,
     teamClient,
     configStore,
@@ -397,6 +404,7 @@ export function apply(ctx, config = {}) {
   const autoStartPromise = Promise.resolve().then(async () => {
     const cfg = await configStore.load()
     if (disposed) return { skipped: true, reason: 'disposed' }
+    if (cfg.localMatrixEnabled === false) return { skipped: true, reason: 'official-clean-mode' }
     if (cfg.autoStartSidecar !== true && config.autoStartSidecar !== true) return { skipped: true }
     const agent = await resolveAgentBinary({
       paths,

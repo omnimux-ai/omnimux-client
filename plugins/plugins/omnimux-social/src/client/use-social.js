@@ -332,6 +332,7 @@ export function useSocialData({ visible, t }) {
       if (!active || !ovRes) return
       if (
         !autoEnsureTriedRef.current &&
+        ovRes.workspace?.localMatrixEnabled !== false &&
         ovRes.agent?.installed &&
         !ovRes.sidecar?.running &&
         ovRes.sidecar?.state === 'stopped' &&
@@ -589,8 +590,20 @@ export function useSocialData({ visible, t }) {
 
   const overviewLoading = Boolean((loading && !overview) || (visible && !hasSettled && !loadError && !overview))
 
+  const updateWorkspaceSettings = useCallback(async (patch) => {
+    try {
+      const res = await api.updateWorkspaceSettings(patch)
+      await reloadAll({ silent: true })
+      return res
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      return null
+    }
+  }, [notify, reloadAll, t])
+
   return {
     overview,
+    updateWorkspaceSettings,
     accounts,
     groups,
     publishRecords,

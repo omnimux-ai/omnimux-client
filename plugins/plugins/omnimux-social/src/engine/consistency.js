@@ -182,6 +182,27 @@ export function evaluateAccountConsistency({
   devices = [],
   hostPlatform = process.platform,
 }) {
+  if (account?.runtimeKind === 'official_api') {
+    return {
+      accountId: account.id,
+      handle: account.handle,
+      platform: account.platform,
+      runtimeKind: 'official_api',
+      level: 'pass',
+      score: 100,
+      deviceId: null,
+      profileId: null,
+      proxyId: null,
+      exitIp: null,
+      exitCountry: null,
+      ipPurity: null,
+      alignable: false,
+      strictExitIpLock: false,
+      boundExitIp: null,
+      checks: [],
+      remediation: [],
+    }
+  }
   if (account?.runtimeKind === 'device') {
     const device = account.deviceId
       ? devices.find((d) => d?.id === account.deviceId) || null
@@ -476,7 +497,7 @@ export function evaluateAccountConsistency({
     const sharedPeers = accounts.filter((other) => {
       if (!other || other.id === account.id) return false
       if (other.status === 'archived') return false
-      if (other.runtimeKind === 'device') return false
+      if (other.runtimeKind === 'device' || other.runtimeKind === 'official_api') return false
       if (other.platform !== account.platform) return false
       const otherProfile = other.profileId ? profiles.find((p) => p?.id === other.profileId) : null
       const otherProxyId = other.proxyId || otherProfile?.proxy_id || otherProfile?.proxy?.id || null
@@ -537,7 +558,7 @@ export function evaluateMatrixConsistency({ accounts = [], profiles = [], proxie
   const clusterMap = new Map()
   for (const res of results) {
     const acc = accounts.find((a) => a && a.id === res.accountId)
-    if (!acc || acc.status === 'archived' || acc.runtimeKind === 'device') continue
+    if (!acc || acc.status === 'archived' || acc.runtimeKind === 'device' || acc.runtimeKind === 'official_api') continue
     const keys = new Set([res.exitIp, res.boundExitIp].filter(Boolean))
     if (keys.size === 0 && res.proxyId) keys.add(`proxy:${res.proxyId}`)
     for (const sharedKey of keys) {

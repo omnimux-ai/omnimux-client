@@ -121,28 +121,34 @@ export function createPublishRecordsStore(opts) {
     if (coverModeRaw !== 'default' && coverModeRaw !== 'custom') {
       throw new SocialError('invalid-input', `Unsupported coverMode "${input.coverMode}". Allowed: default, custom`)
     }
-    const title = String(input.title || '').trim()
-    const caption = String(input.caption || '').trim()
-    if (!title && !caption) {
-      throw new SocialError('invalid-input', 'Publish draft requires a title or caption')
-    }
     const accounts = Array.isArray(input.accounts) ? input.accounts : []
     if (accounts.length === 0) {
       throw new SocialError('invalid-input', 'Select at least one target social account')
+    }
+    const isOfficialRecord = accounts.every((acc) => acc.runtimeKind === 'official_api')
+    const hasMedia = Array.isArray(input.media) && input.media.length > 0
+    const title = String(input.title || '').trim()
+    const caption = String(input.caption || '').trim()
+    const description = String(input.description || '').trim()
+    if (!title && !caption && !description && !(isOfficialRecord && hasMedia)) {
+      throw new SocialError('invalid-input', 'Publish draft requires a title or caption')
     }
 
     const ts = now()
     const tasks = accounts.map((acc) => ({
       id: `pt_${randomUUID().slice(0, 12)}`,
       accountId: acc.id,
+      remoteAccountId: acc.remoteAccountId || null,
       handle: acc.handle,
       platform: acc.platform,
-      runtimeKind: acc.runtimeKind === 'device' ? 'device' : 'browser',
+      runtimeKind: acc.runtimeKind === 'device' ? 'device' : acc.runtimeKind === 'official_api' ? 'official_api' : 'browser',
       profileId: acc.profileId || null,
       deviceId: acc.deviceId || null,
       proxyId: acc.proxyId || null,
       exitKey: acc.exitKey || null,
       status: 'draft',
+      officialStage: null,
+      remotePostId: null,
       ambiguousAfterSubmit: false,
       humanResolution: null,
       studioUrl: acc.studioUrl || null,
@@ -165,8 +171,9 @@ export function createPublishRecordsStore(opts) {
 
     const record = {
       id: `pub_${randomUUID().slice(0, 12)}`,
-      title: title || caption.slice(0, 48),
+      title: title || caption.slice(0, 48) || description.slice(0, 48) || (isOfficialRecord ? 'TikTok Official Post' : ''),
       caption,
+      ...(description ? { description } : {}),
       tags: Array.isArray(input.tags) ? input.tags.map((tag) => String(tag).trim()).filter(Boolean) : [],
       platform,
       visibility,
@@ -179,6 +186,13 @@ export function createPublishRecordsStore(opts) {
       cover: effectiveMode === 'video' && input.cover ? input.cover : null,
       scheduleMeta: input.scheduleMeta && typeof input.scheduleMeta === 'object' ? { ...input.scheduleMeta } : null,
       overrideColdStartLock: input.overrideColdStartLock === true,
+      ...(isOfficialRecord ? {
+        runtimeKind: 'official_api',
+        tiktokOptions: input.tiktokOptions && typeof input.tiktokOptions === 'object' ? { ...input.tiktokOptions } : null,
+        isAigc: input.isAigc === true,
+        photoCoverIndex: Number.isInteger(input.photoCoverIndex) && input.photoCoverIndex >= 0 ? input.photoCoverIndex : null,
+        videoDurationSec: typeof input.videoDurationSec === 'number' && Number.isFinite(input.videoDurationSec) ? input.videoDurationSec : null,
+      } : {}),
       status: 'draft',
       tasks,
       createdAt: ts,

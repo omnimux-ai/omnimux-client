@@ -121,14 +121,14 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
       acc && typeof acc === 'object'
         ? {
             ...acc,
-            runtimeKind: acc.runtimeKind === 'device' ? 'device' : 'browser',
+            runtimeKind: acc.runtimeKind === 'device' ? 'device' : acc.runtimeKind === 'official_api' ? 'official_api' : 'browser',
             deviceId: typeof acc.deviceId === 'string' && acc.deviceId.trim() ? acc.deviceId.trim() : null,
             deviceProvider: acc.runtimeKind === 'device' ? (acc.deviceProvider || 'local') : (acc.deviceProvider ?? null),
             deviceOs: acc.runtimeKind === 'device' ? (acc.deviceOs || 'ios') : (acc.deviceOs ?? null),
             avatarUrl: cleanOptionalAvatarUrl(acc.avatarUrl),
-            strictExitIpLock: acc.runtimeKind === 'device' ? false : Boolean(acc.strictExitIpLock),
-            boundExitIp: acc.runtimeKind === 'device' ? null : cleanOptionalIp(acc.boundExitIp),
-            boundExitIpAt: acc.runtimeKind === 'device' ? null : cleanOptionalIso(acc.boundExitIpAt),
+            strictExitIpLock: acc.runtimeKind === 'browser' || !acc.runtimeKind ? Boolean(acc.strictExitIpLock) : false,
+            boundExitIp: acc.runtimeKind === 'browser' || !acc.runtimeKind ? cleanOptionalIp(acc.boundExitIp) : null,
+            boundExitIpAt: acc.runtimeKind === 'browser' || !acc.runtimeKind ? cleanOptionalIso(acc.boundExitIpAt) : null,
           }
         : acc
     ))
@@ -291,15 +291,25 @@ export function createAccountsStore({ accountsFile, now = () => new Date().toISO
         next.boundExitIp = null
         next.boundExitIpAt = null
       }
+      if ((next.runtimeKind || 'browser') === 'official_api') {
+        next.deviceId = null
+        next.deviceProvider = null
+        next.deviceOs = null
+        next.profileId = null
+        next.proxyId = null
+        next.strictExitIpLock = false
+        next.boundExitIp = null
+        next.boundExitIpAt = null
+      }
       if ((next.runtimeKind || 'browser') === 'browser') {
         if (patch.strictExitIpLock !== undefined) next.strictExitIpLock = Boolean(patch.strictExitIpLock)
         if (patch.boundExitIp !== undefined) next.boundExitIp = cleanOptionalIp(patch.boundExitIp)
         if (patch.boundExitIpAt !== undefined) next.boundExitIpAt = cleanOptionalIso(patch.boundExitIpAt)
       }
-      if (patch.profileId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+      if (patch.profileId !== undefined && (next.runtimeKind || 'browser') === 'browser') {
         next.profileId = patch.profileId ? String(patch.profileId).trim() : null
       }
-      if (patch.proxyId !== undefined && (next.runtimeKind || 'browser') !== 'device') {
+      if (patch.proxyId !== undefined && (next.runtimeKind || 'browser') === 'browser') {
         next.proxyId = patch.proxyId ? String(patch.proxyId).trim() : null
       }
       if (patch.platformUid !== undefined) next.platformUid = patch.platformUid ? String(patch.platformUid).trim() : null

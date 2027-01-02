@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Badge,
   Button,
   ConfirmModal,
   DropdownSelect,
@@ -13,9 +14,11 @@ import {
   Tabs,
 } from 'dsh-ui-kit'
 import { api } from './api.js'
+import { AddAccountModal } from './AddAccountModal.jsx'
 import { toLocalDatetimeInput } from './calendar-utils.js'
 import { ContentCalendar } from './ContentCalendar.jsx'
 import { CoverCropModal } from './CoverCropModal.jsx'
+import { DEFAULT_OFFICIAL_TIKTOK_OPTIONS } from '../official/tiktok-options.js'
 import { buildPlatformSelectOptions, resolvePlatformInfo } from './platforms.js'
 import { PublishAssetLibraryModal } from './PublishAssetLibraryModal.jsx'
 import { stagePickedLibraryItems } from './publish-asset-library.js'
@@ -75,6 +78,8 @@ export function PublishHubTab({
   accounts,
   publishRecords,
   devices = [],
+  localMatrixEnabled = true,
+  officialSignedIn = true,
   onOpenDeviceScreen,
   onOpenAccounts,
   t,
@@ -89,7 +94,18 @@ export function PublishHubTab({
   extractVideoFirstFrame = extractFirstFrameFromVideoUrl,
 }) {
   const effectiveActive = Boolean(active && stageVisible)
-  const [subTab, setSubTab] = useState('calendar')
+  const [subTab, setSubTab] = useState(() => (localMatrixEnabled ? 'calendar' : 'compose'))
+  const [onboardingModalOpen, setOnboardingModalOpen] = useState(false)
+  const [officialOptions, setOfficialOptions] = useState(() => ({ ...DEFAULT_OFFICIAL_TIKTOK_OPTIONS }))
+  const [officialIsAigc, setOfficialIsAigc] = useState(false)
+  const [officialPhotoCoverIndex, setOfficialPhotoCoverIndex] = useState(0)
+  const [officialVideoDurationSec, setOfficialVideoDurationSec] = useState(null)
+  const [officialCreatorInfo, setOfficialCreatorInfo] = useState(null)
+  const [officialCreatorLoading, setOfficialCreatorLoading] = useState(false)
+  const [officialCreatorError, setOfficialCreatorError] = useState('')
+  const [officialCreatorNeedsReconnect, setOfficialCreatorNeedsReconnect] = useState(false)
+  const [officialSubmitting, setOfficialSubmitting] = useState(false)
+  const [activeOfficialRecordId, setActiveOfficialRecordId] = useState(null)
   const [analyticsHeatmap, setAnalyticsHeatmap] = useState(null)
   const [rescheduleTarget, setRescheduleTarget] = useState(null)
   const [rescheduleInput, setRescheduleInput] = useState('')
@@ -256,7 +272,11 @@ export function PublishHubTab({
     setSyncAllConfirmOpen(false)
   }, [effectiveActive])
 
+  const hasSeenAccountsRef = useRef(activeAccounts.length > 0)
+
   useEffect(() => {
+    if (activeAccounts.length === 0 && !hasSeenAccountsRef.current) return
+    if (activeAccounts.length > 0) hasSeenAccountsRef.current = true
     const validIds = new Set(activeAccounts.map((a) => a.id))
     const nextIds = selectedAccountIds.filter((id) => validIds.has(id))
     const hasStaleSelection = nextIds.length !== selectedAccountIds.length
@@ -330,7 +350,7 @@ export function PublishHubTab({
     if (!effectiveActive) return
     if (subTab === 'compose' && selectedAccountIds.length === 0 && activeAccounts.length > 0 && !hasAutoPromptedRef.current) {
       hasAutoPromptedRef.current = true
-      if (activeAccounts.length === 1 && !isComposeDirty && !editingRecordId) {
+      if (activeAccounts.length === 1 && (!isComposeDirty || !localMatrixEnabled) && !editingRecordId) {
         applyAccountSelection([activeAccounts[0].id], { notifyAdjustment: false })
       } else {
         setAccountDrawerOpen(true)
@@ -1573,6 +1593,118 @@ export function PublishHubTab({
     (inflightKeys.has(`delete:${deleteTargetId}`) || busyKey === `delete:${deleteTargetId}`),
   )
 
+  useEffect(() => {
+    if (!localMatrixEnabled && subTab === 'calendar') {
+      setSubTab('compose')
+    }
+  }, [localMatrixEnabled, subTab])
+
+  const selectedOfficialAccount = useMemo(() => {
+    const officials = selectedAccounts.filter((a) => a?.runtimeKind === 'official_api')
+    const locals = selectedAccounts.filter((a) => a?.runtimeKind !== 'official_api')
+    if (officials.length === 0 || locals.length > 0) return null
+    if (activeEditorTarget && activeEditorTarget !== 'batch') {
+      return officials.find((a) => a.id === activeEditorTarget) || officials[0]
+    }
+    return officials[0]
+  }, [selectedAccounts, activeEditorTarget])
+
+  const fetchOfficialCreatorInfo = async (accountId) => {
+    if (!accountId) return
+    setOfficialCreatorLoading(true)
+    setOfficialCreatorError('')
+    setOfficialCreatorNeedsReconnect(false)
+    try {
+      const res = await api.getOfficialCreatorInfo(accountId)
+      setOfficialCreatorInfo(res?.creatorInfo || null)
+    } catch (err) {
+      setOfficialCreatorInfo(null)
+      setOfficialCreatorError(err instanceof Error ? err.message : t('errorOperation'))
+      setOfficialCreatorNeedsReconnect(err?.code === 'needs-human-auth' || err?.details?.requiresReconnect === true)
+    } finally {
+      setOfficialCreatorLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!effectiveActive || !selectedOfficialAccount?.id) {
+      setOfficialCreatorInfo(null)
+      setOfficialCreatorError('')
+      setOfficialCreatorNeedsReconnect(false)
+      return
+    }
+    void fetchOfficialCreatorInfo(selectedOfficialAccount.id)
+  }, [effectiveActive, selectedOfficialAccount?.id])
+
+  const activeOfficialTask = useMemo(() => {
+    if (!activeOfficialRecordId) return null
+    const rec = (publishRecords || []).find((r) => r?.id === activeOfficialRecordId)
+    return rec?.tasks?.[0] || null
+  }, [activeOfficialRecordId, publishRecords])
+
+  const handleReconnectOfficial = async () => {
+    try {
+      const res = await api.startOfficialConnect({ platform: 'tiktok' })
+      if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+      }
+      notify(t('officialConnectingHint'), false)
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    }
+  }
+
+  const handlePublishOfficial = async () => {
+    const officials = selectedAccounts.filter((a) => a?.runtimeKind === 'official_api')
+    if (officials.length === 0 || officialSubmitting) return
+    const primary = activeEditorTarget !== 'batch'
+      ? (officials.find((a) => a.id === activeEditorTarget) || officials[0])
+      : officials[0]
+    const eff = resolveAccountEffectiveDraft(primary, batchDraft, accountOverrides)
+    const isDirect = primary?.capabilities?.publish_direct === true
+    const mode = eff.mode === 'image' ? 'image' : 'video'
+    const compatibleMedia = filterMediaForMode(eff.mediaItems, mode)
+    setOfficialSubmitting(true)
+    try {
+      const res = await api.publishNow({
+        platform: 'tiktok',
+        accountIds: officials.map((a) => a.id),
+        mode,
+        publishAction: isDirect ? 'publish' : 'platform_draft',
+        title: mode === 'image' ? String(eff.title || '').trim() : '',
+        caption: String(eff.caption || '').trim(),
+        ...(mode === 'image' ? { description: String(eff.caption || '').trim(), photoCoverIndex: officialPhotoCoverIndex } : {}),
+        mediaHashes: compatibleMedia.map((m) => m.sha256).filter(Boolean),
+        tiktokOptions: {
+          ...officialOptions,
+          ...(isDirect ? { music_usage_confirmed: true } : {}),
+        },
+        isAigc: officialIsAigc,
+        ...(mode === 'video' && officialVideoDurationSec ? { videoDurationSec: officialVideoDurationSec } : {}),
+        confirm: true,
+        async: true,
+      })
+      if (res?.record?.id) {
+        setActiveOfficialRecordId(res.record.id)
+      }
+      await reloadAllAfterMutation()
+    } catch (err) {
+      notify(err instanceof Error ? err.message : t('errorOperation'), true)
+    } finally {
+      setOfficialSubmitting(false)
+    }
+  }
+
+  const handleFilterChannelAccounts = (channel) => {
+    const nextIds = selectedAccounts
+      .filter((a) => (channel === 'official_api' ? a?.runtimeKind === 'official_api' : a?.runtimeKind !== 'official_api'))
+      .map((a) => a.id)
+    if (nextIds.length > 0) {
+      setSelectedAccountIds(nextIds)
+      setActiveEditorTarget('batch')
+    }
+  }
+
   return (
     <>
       <div className="omnimux-social-pub-subbar">
@@ -1580,8 +1712,11 @@ export function PublishHubTab({
           variant="pill"
           size="default"
           aria-label={t('tabPublish')}
-          items={[
+          items={localMatrixEnabled ? [
             { id: 'calendar', label: t('pubSubTabCalendar') },
+            { id: 'compose', label: t('pubSubTabCompose') },
+            { id: 'records', label: t('pubSubTabRecords') },
+          ] : [
             { id: 'compose', label: t('pubSubTabCompose') },
             { id: 'records', label: t('pubSubTabRecords') },
           ]}
@@ -1590,7 +1725,26 @@ export function PublishHubTab({
         />
       </div>
 
-      {subTab === 'calendar' ? (
+      {!localMatrixEnabled && subTab === 'compose' && activeAccounts.length === 0 ? (
+        <div className="omnimux-social-official-onboarding" data-official-onboarding="true">
+          <h2 className="omnimux-social-official-onboarding-title">{t('officialOnboardingTitle')}</h2>
+          <p className="omnimux-social-subline">{t('officialOnboardingDesc')}</p>
+          <div className="omnimux-social-official-cap-row">
+            <Badge variant="neutral">{t('officialCapDirectPost')}</Badge>
+            <Badge variant="neutral">{t('officialCapInboxDraft')}</Badge>
+            <Badge variant="neutral">{t('officialCapBasicProfile')}</Badge>
+          </div>
+          <Button
+            variant="primary"
+            size="sm"
+            data-onboarding-connect-btn="true"
+            onClick={() => setOnboardingModalOpen(true)}
+          >
+            {t('officialConnectBtn')}
+          </Button>
+          <span className="omnimux-social-official-attribution">{t('officialAttribution')}</span>
+        </div>
+      ) : subTab === 'calendar' && localMatrixEnabled ? (
         <ContentCalendar
           publishRecords={publishRecords}
           analyticsHeatmap={analyticsHeatmap}
@@ -1674,6 +1828,34 @@ export function PublishHubTab({
           onLaunchAccount={(accountId) => void handleOpenPublishTarget(accountId, `launch-acc:${accountId}`)}
           onCancel={() => requestGuardedAction({ type: 'cancel' })}
           onSaveDraft={handleCreateDraft}
+          onFilterChannelAccounts={handleFilterChannelAccounts}
+          onPublishOfficial={() => void handlePublishOfficial()}
+          officialState={{
+            creatorInfo: officialCreatorInfo,
+            creatorLoading: officialCreatorLoading,
+            creatorError: officialCreatorError,
+            creatorRequiresReconnect: officialCreatorNeedsReconnect,
+            onRefreshCreatorInfo: () => void fetchOfficialCreatorInfo(selectedOfficialAccount?.id),
+            onReconnectAccount: () => void handleReconnectOfficial(),
+            tiktokOptions: officialOptions,
+            onPatchOptions: (patch) => setOfficialOptions((prev) => ({ ...prev, ...patch })),
+            isAigc: officialIsAigc,
+            onToggleAigc: setOfficialIsAigc,
+            photoCoverIndex: officialPhotoCoverIndex,
+            onSelectPhotoCover: setOfficialPhotoCoverIndex,
+            videoDurationSec: officialVideoDurationSec,
+            onVideoDuration: setOfficialVideoDurationSec,
+            submitting: officialSubmitting,
+            activeTask: activeOfficialTask,
+            onPublishAnother: () => {
+              setActiveOfficialRecordId(null)
+              setOfficialOptions({ ...DEFAULT_OFFICIAL_TIKTOK_OPTIONS })
+              setOfficialIsAigc(false)
+              setOfficialPhotoCoverIndex(0)
+              setOfficialVideoDurationSec(null)
+              handleUpdateActiveDraft({ title: '', caption: '', mediaItems: [] }, 'batch')
+            },
+          }}
           onSchedulePublish={() => {
             const groups = buildSubmissionGroups(selectedAccounts, batchDraft, accountOverrides)
             if (groups.length === 0) return
@@ -2594,6 +2776,27 @@ export function PublishHubTab({
           setAccountOverrides({})
           setSyncAllConfirmOpen(false)
         }}
+      />
+
+      <AddAccountModal
+        open={onboardingModalOpen}
+        onClose={() => setOnboardingModalOpen(false)}
+        onSubmit={() => {}}
+        onLoggedIn={async () => {
+          setOnboardingModalOpen(false)
+          await reloadAll({ silent: true })
+        }}
+        onOfficialConnected={async () => {
+          setOnboardingModalOpen(false)
+          await reloadAll({ silent: true })
+        }}
+        onNotify={notify}
+        accounts={accounts}
+        localMatrixEnabled={false}
+        officialSignedIn={officialSignedIn}
+        initialRuntimeKind="official_api"
+        t={t}
+        submitting={false}
       />
     </>
   )

@@ -38,6 +38,7 @@ export { isRetryableTask }
 export function createPublishOrchestrator(deps) {
   const {
     accountsStore,
+    officialService = null,
     driver,
     devicesStore = null,
     deviceDriver = null,
@@ -61,6 +62,7 @@ export function createPublishOrchestrator(deps) {
   })
   const runtime = createPublishRuntime({
     accountsStore,
+    officialService,
     driver,
     devicesStore,
     deviceDriver,
@@ -131,15 +133,25 @@ export function createPublishOrchestrator(deps) {
       const { device, exitKey } = resolveProxyForAccount(acc, ctxData)
       return {
         ...acc,
-        runtimeKind: acc.runtimeKind === 'device' ? 'device' : 'browser',
+        runtimeKind: acc.runtimeKind === 'device' ? 'device' : acc.runtimeKind === 'official_api' ? 'official_api' : 'browser',
+        remoteAccountId: acc.remoteAccountId || null,
         deviceId: acc.deviceId || null,
         deviceName: device?.name || null,
         handoffMode: acc.runtimeKind === 'device' ? 'device_assisted' : null,
         exitKey,
         publishedUrl: null,
-        studioUrl: adapter.studioUrl,
+        studioUrl: acc.runtimeKind === 'official_api' ? null : adapter.studioUrl,
       }
     })
+
+    const hasOfficial = selectedAccounts.some((acc) => acc.runtimeKind === 'official_api')
+    const hasLocal = selectedAccounts.some((acc) => acc.runtimeKind !== 'official_api')
+    if (hasOfficial && hasLocal) {
+      throw new SocialError(
+        'invalid-input',
+        'Official API accounts cannot be mixed with local browser or device accounts in one publish request',
+      )
+    }
 
     const media = await mediaStore.resolveMediaItems({
       mediaHashes: input.mediaHashes,
@@ -163,6 +175,7 @@ export function createPublishOrchestrator(deps) {
       platform,
       title: input.title,
       caption: input.caption,
+      ...(typeof input.description === 'string' ? { description: input.description } : {}),
       tags: input.tags,
       visibility: input.visibility,
       publishAction,
@@ -173,6 +186,12 @@ export function createPublishOrchestrator(deps) {
       coverMode: input.coverMode,
       cover,
       overrideColdStartLock: caller === 'ui' && input.overrideColdStartLock === true,
+      ...(hasOfficial ? {
+        tiktokOptions: input.tiktokOptions || null,
+        isAigc: input.isAigc === true,
+        photoCoverIndex: Number.isInteger(input.photoCoverIndex) ? input.photoCoverIndex : null,
+        videoDurationSec: typeof input.videoDurationSec === 'number' ? input.videoDurationSec : null,
+      } : {}),
       accounts: selectedAccounts,
     })
   }
@@ -181,12 +200,14 @@ export function createPublishOrchestrator(deps) {
     runtime,
     adapters,
     accountsStore,
+    officialService,
     devicesStore,
     deviceDriver,
     mediaStore,
     driver,
     recordsStore,
     riskController,
+    progressHub,
     createDraft,
     executeTaskPreflight: preflightStage.executeTaskPreflight,
     notifier,

@@ -865,10 +865,11 @@ export function createRiskController(opts) {
     const proxyById = new Map(proxies.map((p) => [p.id, p]))
     const profileById = new Map(profiles.map((pr) => [pr.id, pr]))
     const deviceById = new Map(devices.map((d) => [d.id, d]))
-    const matrix = evaluateMatrixConsistency({ accounts, profiles, proxies, devices, hostPlatform })
+    const localAccounts = (Array.isArray(accounts) ? accounts : []).filter((acc) => acc && acc.runtimeKind !== 'official_api')
+    const matrix = evaluateMatrixConsistency({ accounts: localAccounts, profiles, proxies, devices, hostPlatform })
     const consistencyById = new Map(matrix.results.map((r) => [r.accountId, r]))
 
-    const accountRisks = accounts.map((acc) => {
+    const accountRisks = localAccounts.map((acc) => {
       const profile = acc.profileId ? profileById.get(acc.profileId) || null : null
       const device = acc.deviceId ? deviceById.get(acc.deviceId) || null : null
       const effectiveProxyId = acc.proxyId || profile?.proxy_id || profile?.proxy?.id || null

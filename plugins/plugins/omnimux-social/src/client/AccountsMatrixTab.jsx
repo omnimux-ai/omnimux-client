@@ -39,6 +39,8 @@ export function AccountsMatrixTab({
   proxies,
   devices = [],
   deviceToolchain = null,
+  localMatrixEnabled = true,
+  officialSignedIn = true,
   onOpenDeviceScreen,
   focusedAccountId = null,
   onClearFocusedAccount,
@@ -135,8 +137,9 @@ export function AccountsMatrixTab({
       if (platformFilter !== 'all' && acc.platform !== platformFilter) return false
       if (groupFilter !== 'all' && rawGroup !== groupFilter) return false
       if (statusFilter !== 'all' && acc.status !== statusFilter) return false
+      if (runtimeFilter === 'official_api' && acc.runtimeKind !== 'official_api') return false
       if (runtimeFilter === 'device' && acc.runtimeKind !== 'device') return false
-      if (runtimeFilter === 'browser' && acc.runtimeKind === 'device') return false
+      if (runtimeFilter === 'browser' && acc.runtimeKind !== 'browser') return false
       if (q) {
         const platInfo = resolvePlatformInfo(acc.platform)
         const aliasText = PLATFORM_SEARCH_ALIASES[platInfo.id] || PLATFORM_SEARCH_ALIASES[acc.platform] || ''
@@ -164,9 +167,10 @@ export function AccountsMatrixTab({
     { value: 'paused', label: t('statusPaused') },
     { value: 'archived', label: t('statusArchived') },
   ]
-  const hasDeviceRuntime = devices.length > 0 || accounts.some((a) => a.runtimeKind === 'device')
+  const hasDeviceRuntime = localMatrixEnabled && (devices.length > 0 || accounts.some((a) => a.runtimeKind === 'device' || a.runtimeKind === 'official_api'))
   const runtimeOptions = [
     { value: 'all', label: t('deviceAccountFilterAll') },
+    { value: 'official_api', label: t('officialDeviceFilter') },
     { value: 'browser', label: t('deviceAccountFilterBrowser') },
     { value: 'device', label: t('deviceAccountFilterDevice') },
   ]
@@ -337,7 +341,22 @@ export function AccountsMatrixTab({
   }
   const handleStopBrowser = (account) => runAccountAction(account, () => api.stopAccountBrowser(account.id))
   const handleProbeLogin = (account) => runAccountAction(account, () => api.probeAccountLogin(account.id))
-  const handleRelogin = (account) => {
+  const handleRelogin = async (account) => {
+    if (account?.runtimeKind === 'official_api') {
+      addBusyId(account.id)
+      try {
+        const res = await api.startOfficialConnect({ platform: 'tiktok' })
+        if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
+          window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+        }
+        notify(t('officialConnectingHint'), false)
+      } catch (err) {
+        notify(err instanceof Error ? err.message : t('errorOperation'), true)
+      } finally {
+        removeBusyId(account.id)
+      }
+      return
+    }
     setSelectedId(account.id)
     setReloginRequest({ accountId: account.id, nonce: Date.now() })
   }
@@ -630,8 +649,9 @@ export function AccountsMatrixTab({
               </Button>
             </div>
             <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
-              {t('addAccount')}
+              {localMatrixEnabled ? t('addAccount') : t('officialConnectBtn')}
             </Button>
+            {localMatrixEnabled && (
             <Menu
               open={Boolean(stageVisible && headerMoreOpen)}
               portal
@@ -668,6 +688,7 @@ export function AccountsMatrixTab({
                 </IconButton>
               )}
             />
+            )}
           </div>
         }
       />
@@ -684,11 +705,11 @@ export function AccountsMatrixTab({
         </div>
       ) : accounts.length === 0 && (overviewError || pollError) ? null : accounts.length === 0 ? (
         <EmptyState
-          title={t('emptyAccountsTitle')}
-          description={t('emptyAccountsDesc')}
+          title={localMatrixEnabled ? t('emptyAccountsTitle') : t('officialCleanEmptyAccountsTitle')}
+          description={localMatrixEnabled ? t('emptyAccountsDesc') : t('officialCleanEmptyAccountsDesc')}
           action={
             <Button variant="primary" size="sm" onClick={() => setAddOpen(true)}>
-              {t('addAccount')}
+              {localMatrixEnabled ? t('addAccount') : t('officialConnectBtn')}
             </Button>
           }
         />
@@ -747,6 +768,8 @@ export function AccountsMatrixTab({
             onToggleSelectAll={handleToggleSelectAll}
             onToggleAgent={handleToggleAgent}
             onLaunchBrowser={handleLaunchBrowser}
+            onProbeLogin={handleProbeLogin}
+            onRelogin={handleRelogin}
           />
         </div>
       )}
@@ -768,10 +791,16 @@ export function AccountsMatrixTab({
         devices={devices}
         accounts={accounts}
         deviceToolchain={deviceToolchain}
+        localMatrixEnabled={localMatrixEnabled}
+        officialSignedIn={officialSignedIn}
         initialRuntimeKind={addDefaults.runtimeKind}
         initialDeviceId={addDefaults.deviceId}
         onReloadDevices={() => reloadAll({ silent: true })}
         onOpenDeviceScreen={onOpenDeviceScreen}
+        onOfficialConnected={async () => {
+          setAddOpen(false)
+          await reloadAll({ silent: true })
+        }}
         t={t}
         submitting={submittingAdd}
       />

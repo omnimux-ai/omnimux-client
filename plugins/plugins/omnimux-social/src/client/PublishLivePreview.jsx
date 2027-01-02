@@ -45,6 +45,7 @@ export function PublishLivePreview({
   draft,
   activeAccount = null,
   selectedAccounts = [],
+  officialOnly = false,
   t,
 }) {
   const [manualPlatform, setManualPlatform] = useState(null)
@@ -85,18 +86,22 @@ export function PublishLivePreview({
     if (firstMedia?.kind === 'image' && mediaSrc) {
       return <img src={mediaSrc} alt={firstMedia.fileName || t('pubModeImage')} className="omnimux-social-preview-phone-media" />
     }
-    if (firstMedia?.kind === 'video' && (posterSrc || mediaSrc)) {
-      return posterSrc ? (
-        <img src={posterSrc} alt={firstMedia.fileName || t('pubModeVideo')} className="omnimux-social-preview-phone-media" />
-      ) : (
+    if (firstMedia?.kind === 'video' && mediaSrc) {
+      return (
         <video
-          src={withVideoThumbnailTimeHint(mediaSrc)}
-          muted
+          key={firstMedia.sha256 || mediaSrc}
+          src={mediaSrc}
+          poster={posterSrc || undefined}
+          controls
           playsInline
           preload="metadata"
-          className="omnimux-social-preview-phone-media"
+          data-live-preview-video="true"
+          className="omnimux-social-preview-phone-media omnimux-social-preview-playable-video"
         />
       )
+    }
+    if (firstMedia?.kind === 'video' && posterSrc) {
+      return <img src={posterSrc} alt={firstMedia.fileName || t('pubModeVideo')} className="omnimux-social-preview-phone-media" />
     }
     return (
       <div className="omnimux-social-preview-phone-empty">
@@ -104,6 +109,8 @@ export function PublishLivePreview({
       </div>
     )
   }
+
+  const isPlayableVideo = Boolean(firstMedia?.kind === 'video' && mediaSrc)
 
   return (
     <aside className="omnimux-social-card omnimux-social-pub-preview-panel" aria-label={t('pubPreviewTitle')} data-live-preview-panel="true">
@@ -123,32 +130,35 @@ export function PublishLivePreview({
         )}
       </div>
 
-      <div className="omnimux-social-preview-plat-strip" role="group" aria-label={t('colPlatform')}>
-        {PREVIEW_PLATFORM_IDS.map((pid) => {
-          const info = resolvePlatformInfo(pid)
-          return (
-            <Button
-              key={pid}
-              variant="ghost"
-              size="xs"
-              staticScale
-              className="omnimux-social-preview-plat-btn"
-              data-preview-platform={pid}
-              data-active={platformId === pid ? 'true' : 'false'}
-              aria-pressed={platformId === pid}
-              onClick={() => setManualPlatform(pid)}
-            >
-              {info.label}
-            </Button>
-          )
-        })}
-      </div>
+      {!officialOnly && (
+        <div className="omnimux-social-preview-plat-strip" role="group" aria-label={t('colPlatform')}>
+          {PREVIEW_PLATFORM_IDS.map((pid) => {
+            const info = resolvePlatformInfo(pid)
+            return (
+              <Button
+                key={pid}
+                variant="ghost"
+                size="xs"
+                staticScale
+                className="omnimux-social-preview-plat-btn"
+                data-preview-platform={pid}
+                data-active={platformId === pid ? 'true' : 'false'}
+                aria-pressed={platformId === pid}
+                onClick={() => setManualPlatform(pid)}
+              >
+                {info.label}
+              </Button>
+            )
+          })}
+        </div>
+      )}
 
       <div
         className="omnimux-social-phone-frame"
         data-layout={spec.layout}
         data-platform={platformId}
         data-safe-zone={safeZoneOn ? 'true' : 'false'}
+        data-playable-video={isPlayableVideo ? 'true' : undefined}
       >
         {spec.layout === 'xhs' ? (
           <>

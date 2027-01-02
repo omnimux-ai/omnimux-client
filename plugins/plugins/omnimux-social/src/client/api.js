@@ -41,6 +41,11 @@ function buildQuery(params = {}) {
 
 export const api = {
   getOverview: () => request('/overview'),
+  updateWorkspaceSettings: (body) => request('/workspace/settings', { method: 'POST', body }),
+  startOfficialConnect: (body = { platform: 'tiktok' }) => request('/official/connect', { method: 'POST', body }),
+  refreshOfficialAccounts: () => request('/official/accounts/refresh', { method: 'POST', body: {} }),
+  getOfficialCreatorInfo: (accountId) =>
+    request(`/official/accounts/${encodeURIComponent(String(accountId || ''))}/creator-info`),
   runtime: (body) => request('/runtime', { method: 'POST', body }),
   configurePaths: (body) => request('/runtime/paths', { method: 'POST', body }),
   getResidentSessions: () => request('/runtime/sessions'),

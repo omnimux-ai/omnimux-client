@@ -25,6 +25,8 @@ export function AccountTable({
   onToggleSelectAll,
   onToggleAgent,
   onLaunchBrowser,
+  onProbeLogin,
+  onRelogin,
 }) {
   const isRowBusy = (id) => Boolean(busyIds?.has?.(id) || busyId === id)
 
@@ -91,6 +93,9 @@ export function AccountTable({
       id: 'profile',
       header: t('colProfile'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'official_api') {
+          return <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
+        }
         if (row.runtimeKind === 'device') {
           const deviceLabel = row.deviceName || row.deviceId || t('deviceUnboundLabel')
           return (
@@ -119,6 +124,9 @@ export function AccountTable({
       id: 'proxy',
       header: t('colProxy'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'official_api') {
+          return <span className="omnimux-social-muted-tag">—</span>
+        }
         if (row.runtimeKind === 'device') {
           const deviceNet = row.deviceNetworkNote || row.deviceExitTag || '—'
           return (
@@ -170,6 +178,9 @@ export function AccountTable({
       id: 'consistency',
       header: t('colConsistency'),
       cell: ({ row }) => {
+        if (row.runtimeKind === 'official_api') {
+          return <span className="omnimux-social-muted-tag">—</span>
+        }
         const cons = row.consistency || { level: 'warn', score: 0 }
         return cons.level === 'pass' ? (
           <span className="omnimux-social-muted-tag omnimux-social-table-nowrap">{`${consistencyLabel(cons.level, t)} ${cons.score}`}</span>
@@ -214,14 +225,36 @@ export function AccountTable({
           <Button variant="ghost" size="xs" onClick={() => onSelect(row)}>
             {t('inspectAction')}
           </Button>
-          <Button
-            variant="secondary"
-            size="xs"
-            disabled={isRowBusy(row.id) || (row.runtimeKind === 'device' ? !row.deviceId : !row.profileId)}
-            onClick={() => onLaunchBrowser(row)}
-          >
-            {row.runtimeKind === 'device' ? t('deviceOpenScreenBtn') : t('openBrowser')}
-          </Button>
+          {row.runtimeKind === 'official_api' ? (
+            row.loginState === 'expired' ? (
+              <Button
+                variant="primary"
+                size="xs"
+                disabled={isRowBusy(row.id)}
+                onClick={() => onRelogin?.(row)}
+              >
+                {t('officialReconnectBtn')}
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="xs"
+                disabled={isRowBusy(row.id)}
+                onClick={() => onProbeLogin?.(row)}
+              >
+                {t('refresh')}
+              </Button>
+            )
+          ) : (
+            <Button
+              variant="secondary"
+              size="xs"
+              disabled={isRowBusy(row.id) || (row.runtimeKind === 'device' ? !row.deviceId : !row.profileId)}
+              onClick={() => onLaunchBrowser(row)}
+            >
+              {row.runtimeKind === 'device' ? t('deviceOpenScreenBtn') : t('openBrowser')}
+            </Button>
+          )}
         </div>
       ),
     },

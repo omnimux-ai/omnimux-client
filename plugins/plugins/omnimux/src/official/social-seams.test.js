@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import { parseGateConfig } from '../gate/config.js'
 import { mountOfficial } from './mount.js'
 import { resolveSocialTarget } from './social-seams.js'
+import { presignMedia, putPresignedMedia } from './publish.js'
 
 function createHarness(gate) {
   const names = []
@@ -72,6 +73,7 @@ describe('official social-seams & mount modularization', () => {
         'instagram',
         'x',
         'omnimuxAccounts',
+        'omnimuxOfficialSocial',
         'omnimuxAnalytics',
       ],
     )
@@ -94,5 +96,92 @@ describe('official social-seams & mount modularization', () => {
     await assert.rejects(() => disabled.provided.get('youtube').getVideo('abc'))
     await assert.rejects(() => disabled.provided.get('tiktok').getUser('creator'))
     assert.equal(disabled.getNetworkCalls(), 0)
+  })
+
+  it('omnimuxOfficialSocial forwards signed headers, enforces capability gates, and isolates UI vs agent permission checks', async () => {
+    const requests = []
+    const metaStoreData = new Map([['101', { agent_usable: false, group: 'brand' }]])
+    const fakeMetaStore = {
+      read: () => Object.fromEntries(metaStoreData),
+      readForAuthorization: () => Object.fromEntries(metaStoreData),
+      update: (id, patch) => {
+        const next = { ...(metaStoreData.get(id) || {}), ...patch }
+        metaStoreData.set(id, next)
+        return next
+      },
+    }
+    const provided = new Map()
+    mountOfficial(
+      {
+        tools: { register() {} },
+        provide(name, api) { provided.set(name, api) },
+      },
+      {
+        hub: { official: { mount: true }, gate: parseGateConfig({}) },
+        accountMetaStore: fakeMetaStore,
+        identity: { require: async () => ({ id: 'u-1', role: 10, is_admin: true }) },
+        store: { resolve: async () => 'tok' },
+        siteBaseUrl: 'https://omnimux.ai',
+        fetcher: async (url, init = {}) => {
+          requests.push({ url: String(url), method: init.method || 'GET', headers: init.headers || {}, body: init.body })
+          if (String(url).includes('/api/social/v1/accounts?')) {
+            return new Response(JSON.stringify({
+              success: true,
+              data: { accounts: [{ id: 101, provider: 'tiktok_direct', platform: 'tiktok', username: 'creator', capabilities: { upload_draft: true, publish_direct: true } }] },
+            }), { status: 200, headers: { 'content-type': 'application/json' } })
+          }
+          if (String(url).includes('/api/social/v1/posts')) {
+            return new Response(JSON.stringify({ success: true, data: { id: 9001, status: 'processing' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+          }
+          if (String(url).includes('/api/social/v1/media/presign')) {
+            return new Response(JSON.stringify({ success: true, data: { upload_url: 'https://r2.example/obj' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+          }
+          return new Response('', { status: 200 })
+        },
+        objectParams: (fields) => ({ type: 'object', properties: fields }),
+        jsonOut: { type: 'object' },
+        rethrow: (error) => { throw error },
+      },
+    )
+
+    const seam = provided.get('omnimuxOfficialSocial')
+    assert.ok(seam)
+    const listed = await seam.listAccounts({ provider: 'tiktok_direct' })
+    assert.equal(listed.accounts.length, 1)
+    assert.equal(listed.accounts[0].agent_usable, false)
+    assert.equal(listed.accounts[0].group, 'brand')
+    assert.equal(listed.accounts[0].capabilities.publish_direct, true)
+
+    await assert.rejects(() => seam.createPost({ provider: 'tiktok_direct', account_ids: ['101'], content: 'hi' }, { caller: 'agent' }))
+    const uiCreated = await seam.createPost({ provider: 'tiktok_direct', account_ids: ['101'], content: 'hi' }, { caller: 'ui' })
+    assert.equal(uiCreated.data.id, 9001)
+
+    await seam.presignMedia({ filename: 'demo.mp4', content_type: 'video/mp4', size_bytes: 2048 })
+    const presignReq = requests.find((r) => r.url.includes('/media/presign'))
+    assert.equal(JSON.parse(presignReq.body).size_bytes, 2048)
+
+    await putPresignedMedia({
+      uploadUrl: 'https://r2.example/upload-target',
+      bytes: Buffer.from('video-bytes'),
+      contentType: 'video/mp4',
+      headers: { 'If-None-Match': '*', 'X-Custom-Signed': 'sig-1', Authorization: 'should-drop', 'New-Api-User': '99' },
+      uploadMethod: 'PUT',
+      fetcher: async (url, init = {}) => {
+        requests.push({ url: String(url), method: init.method, headers: init.headers })
+        return new Response('', { status: 200 })
+      },
+    })
+    const uploadReq = requests.at(-1)
+    assert.equal(uploadReq.url, 'https://r2.example/upload-target')
+    assert.equal(uploadReq.headers['If-None-Match'], '*')
+    assert.equal(uploadReq.headers['X-Custom-Signed'], 'sig-1')
+    assert.equal(uploadReq.headers['Content-Type'], 'video/mp4')
+    assert.equal(uploadReq.headers.Authorization, undefined)
+    assert.equal(uploadReq.headers['New-Api-User'], undefined)
+
+    assert.throws(() => seam.setAccountMeta('101', { agent_usable: true }, { caller: 'agent' }))
+    seam.setAccountMeta('101', { agent_usable: true }, { caller: 'ui' })
+    assert.equal(metaStoreData.get('101').agent_usable, true)
+    assert.throws(() => presignMedia({ withPat: async () => ({}) }, { filename: '' }))
   })
 })

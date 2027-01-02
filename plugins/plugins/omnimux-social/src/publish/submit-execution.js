@@ -30,12 +30,14 @@ export function createSubmitExecutionStage({
   runtime,
   adapters,
   accountsStore,
+  officialService = null,
   devicesStore = null,
   deviceDriver = null,
   mediaStore = null,
   driver,
   recordsStore,
   riskController,
+  progressHub = null,
   createDraft,
   executeTaskPreflight,
   notifier = null,
@@ -595,6 +597,61 @@ export function createSubmitExecutionStage({
 
     const runtimeCtx = ctxData || (await runtime.loadRuntimeContext())
     const prelimAccount = runtimeCtx.accountsById.get(task.accountId)
+
+    if (prelimAccount?.runtimeKind === 'official_api' || task.runtimeKind === 'official_api') {
+      if (!officialService) {
+        const failed = await recordsStore.updateTask(baseRecord.id, task.id, {
+          status: 'failed',
+          officialStage: 'failed',
+          reasonCode: 'runtime-unavailable',
+          message: 'Official TikTok integration service is unavailable.',
+          progress: null,
+        })
+        return failed.record
+      }
+      if (!prelimAccount) {
+        const failed = await recordsStore.updateTask(baseRecord.id, task.id, {
+          status: 'failed',
+          officialStage: 'failed',
+          reasonCode: 'not-found',
+          message: `Official account "${task.accountId}" not found.`,
+          progress: null,
+        })
+        return failed.record
+      }
+      const controller = new AbortController()
+      runtime.registerTaskController(task.id, controller)
+      try {
+        const res = await officialService.executePublish({
+          record: effectiveRecord,
+          task,
+          account: prelimAccount,
+          mediaStore,
+          recordsStore,
+          progressHub,
+          signal: controller.signal,
+          caller,
+        })
+        if (EVIDENCE_TERMINAL_STATUSES.has(res.nextStatus)) {
+          await recordTerminalHooks({
+            record: res.record,
+            recordId: baseRecord.id,
+            task,
+            accountId: prelimAccount.id,
+            platform: 'tiktok',
+            status: res.nextStatus,
+            reasonCode: res.reasonCode || '',
+            message: res.message || '',
+            trigger: resolveFunnelTrigger({ caller, task, isScheduled }),
+          })
+        }
+        return res.record
+      } finally {
+        runtime.unregisterTaskController(task.id)
+        runtime.clearTaskCancellation(task.id)
+      }
+    }
+
     const lockProfileId = prelimAccount?.profileId || task.profileId || null
 
     return runtime.withOptionalProfileLock(lockProfileId, async () => {
@@ -1003,14 +1060,20 @@ export function createSubmitExecutionStage({
 
     if (eligibleTargets.length === 0) return baseRecord
 
-    const accountsList = await accountsStore.list()
+    const localAccounts = await accountsStore.list()
+    const officialRes = officialService && typeof officialService.listAccounts === 'function'
+      ? await officialService.listAccounts().catch(() => ({ accounts: [] }))
+      : { accounts: [] }
+    const accountsList = [...localAccounts, ...(Array.isArray(officialRes?.accounts) ? officialRes.accounts : [])]
     const accountsById = new Map(accountsList.map((a) => [a.id, a]))
     for (const task of eligibleTargets) {
       const account = accountsById.get(task.accountId)
       if (!account) {
         throw new SocialError('not-found', `Account "${task.accountId}" not found`)
       }
-      assertAccountAgentUsable(account, caller)
+      if (account.runtimeKind !== 'official_api' || caller === 'agent') {
+        assertAccountAgentUsable(account, caller)
+      }
       if (caller === 'agent' && account.deviceId) {
         assertDevicesAgentUsable(accountsList, [account.deviceId], caller)
       }
