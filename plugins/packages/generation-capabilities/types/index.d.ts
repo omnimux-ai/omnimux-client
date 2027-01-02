@@ -265,6 +265,9 @@ export interface ProjectedDurationDomain {
   readonly options: readonly number[] | null;
 }
 export interface ProjectedImageDomains {
+  readonly isGrouped?: boolean;
+  readonly operations?: readonly string[];
+  readonly operationId?: string;
   readonly aspectRatio: ProjectedEnumDomain;
   readonly resolution: ProjectedEnumDomain;
   readonly quality: ProjectedEnumDomain;

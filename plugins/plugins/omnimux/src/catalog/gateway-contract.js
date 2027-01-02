@@ -30,6 +30,7 @@ import {
   resolutionFromOutputSizes,
 } from './gateway-parameters.js'
 import { effectiveVideoOperations } from './gateway-effective-video.js'
+import { effectiveImageOperations } from './gateway-effective-image.js'
 
 export { localParameterDefinitions, modelParameterSchema, localInputSlot }
 
@@ -213,6 +214,17 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
       parameters.resolution = resolution
       resolutionDerivedFromOutputSizes = true
     }
+  } else if (options.effective && family === 'image' && !parameters.resolution) {
+    // Only derive semantic K-tiers (1K/1.5K/2K/4K/8K) on effective image variants;
+    // never synthesize a fake 1K parameter from pixel size lists.
+    const sizes = stringList(output.sizes).map((value) => value.trim())
+    if (sizes.length > 0 && sizes.every((value) => /^\d+(?:\.\d+)?k$/i.test(value))) {
+      const resolution = resolutionFromOutputSizes(sizes, parameters.size?.defaultValue)
+      if (resolution) {
+        parameters.resolution = resolution
+        resolutionDerivedFromOutputSizes = true
+      }
+    }
   }
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'
     ? structuredClone(localModel.parameters)
@@ -367,6 +379,8 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
   const gatewayProtocol = gatewayFamily === 'video' ? text(contract.gateway_protocol) : ''
   const effectiveVideo = gatewayFamily === 'video' && Object.hasOwn(snapshotModel, 'effectiveVideo')
     ? object(snapshotModel.effectiveVideo) : undefined
+  const effectiveImage = gatewayFamily === 'image' && Object.hasOwn(snapshotModel, 'effectiveImage')
+    ? object(snapshotModel.effectiveImage) : undefined
 
   const operations = []
   let anyAdapterSupported = false
@@ -431,6 +445,10 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
     ...(effectiveVideo ? {
       effectiveVideoVersion: text(effectiveVideo.version) || 'invalid',
       effectiveVideoOperations: effectiveVideoOperations(object(effectiveVideo.groups), profiles, contract, toLocalOperation),
+    } : {}),
+    ...(effectiveImage ? {
+      effectiveImageVersion: text(effectiveImage.version) || 'invalid',
+      effectiveImageOperations: effectiveImageOperations(object(effectiveImage.groups), localModel, profiles, contract, toLocalOperation),
     } : {}),
     gatewaySchemaVersion: GATEWAY_CONTRACT_SCHEMA_VERSION,
     gatewayContractVersion: text(contract.contractVersion),

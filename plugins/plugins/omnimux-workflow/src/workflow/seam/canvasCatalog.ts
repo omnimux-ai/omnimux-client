@@ -76,6 +76,7 @@ function rows(value: unknown): CapabilityModelItem[] {
     return {
       id: String(row.id ?? ''),
       ...(typeof row.effectiveVideoVersion === 'string' ? { effectiveVideoVersion: row.effectiveVideoVersion } : {}),
+      ...(typeof row.effectiveImageVersion === 'string' ? { effectiveImageVersion: row.effectiveImageVersion } : {}),
       label: typeof row.label === 'string' && row.label.trim() ? row.label : String(row.id ?? ''),
       ...(row.source === 'gateway' || row.source === 'custom' ? { source: row.source } : {}),
       ...(row.executionStatus === 'ready' || row.executionStatus === 'unsupported' || row.executionStatus === 'unverified'

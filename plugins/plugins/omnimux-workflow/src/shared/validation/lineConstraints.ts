@@ -84,6 +84,61 @@ export function effectiveVideoOperations(group: CatalogChannelGroupDto | undefin
   return (group?.effectiveOperations ?? []).filter(operation => operation.listed !== false && operation.output?.type === 'video');
 }
 
+export interface EffectiveImageGroupSelection {
+  model: CatalogModelDto;
+  group?: CatalogChannelGroupDto;
+}
+
+export function hasEffectiveImageOperations(group: CatalogChannelGroupDto): boolean {
+  return group.enabled !== false && (group.effectiveOperations ?? []).some(operation =>
+    operation.output?.type === 'image' && operation.listed !== false);
+}
+
+export function groupMatchesEffectiveImageVersion(group: CatalogChannelGroupDto, version: string): boolean {
+  return hasEffectiveImageOperations(group) && (group.effectiveVersion === undefined || group.effectiveVersion === version);
+}
+
+export function effectiveImageOperations(group: CatalogChannelGroupDto | undefined): OperationContractDto[] {
+  return (group?.effectiveOperations ?? []).filter(operation => operation.listed !== false && operation.output?.type === 'image');
+}
+
+/**
+ * Resolve the active official image group when it declares `effectiveOperations`.
+ * Unlike video, omitting `routing` falls back to the gateway default line, and an
+ * undeclared compat group returns null so callers keep the un-narrowed model contract.
+ * Invalid versions, conflicting selectors, or excluded defaults fail closed (`{ model }`).
+ */
+export function resolveEffectiveImageGroup(
+  catalog: CapabilityCatalog | null | undefined,
+  modelId: unknown,
+  routing: unknown,
+): EffectiveImageGroupSelection | null {
+  const { modelId: id, group: inlineGroup } = parseModelAndGroup(modelId);
+  if (!id) return null;
+  const model = Array.isArray(catalog?.models)
+    ? catalog.models.find(row => row.id === id || row.aliases?.includes(id)) : undefined;
+  const { requestedGroups, pinnedGroup, allowedGroups, sourceType } = readChannelRouting(routing, inlineGroup);
+  if (!model || sourceType === 'byok'
+    || (requestedGroups.length > 0 && requestedGroups.every(group => isByokGroup(group)))) return null;
+  if (model.effectiveImageVersion === undefined) return null;
+  if (model.visible === false || model.selectable === false) return { model };
+  if (model.effectiveImageVersion === 'invalid') return { model };
+  if (
+    requestedGroups.length > 1
+    || (pinnedGroup && allowedGroups.length > 0 && !allowedGroups.some(g => g.toLowerCase() === pinnedGroup.toLowerCase()))
+  ) {
+    return { model };
+  }
+  const available = (model.channelGroups ?? []).filter(candidate => isChannelGroupAvailable(candidate) && !isByokGroup(candidate));
+  const selected = requestedGroups.length > 0
+    ? findSelectedChannelGroup(available, routing, inlineGroup, true)
+    : findDefaultChannelGroup(available);
+  if (!selected) return available.length > 0 || requestedGroups.length > 0 ? { model } : null;
+  if (selected.effectiveOperations === undefined) return null;
+  if (!groupMatchesEffectiveImageVersion(selected, model.effectiveImageVersion)) return { model };
+  return { model, group: selected };
+}
+
 function hasValue(value: unknown): boolean {
   return value !== undefined && value !== null && value !== '';
 }
@@ -514,6 +569,17 @@ export function narrowCatalogByRouting<C>(
       models: (models ?? []).map(model => (asRecord(model)?.id === managed.model.id ? projectedModel : model)),
       ...(Array.isArray(catalogRecord.video) ? { video: catalogRecord.video.map(model =>
         asRecord(model)?.id === managed.model.id ? { ...model, parameters: {} } : model) } : {}),
+    } as unknown as C;
+  }
+  const managedImage = resolveEffectiveImageGroup(catalog as unknown as CapabilityCatalog, modelId, routing);
+  if (managedImage) {
+    const operations = managedImage.group ? effectiveImageOperations(managedImage.group) : [];
+    const projectedModel = { ...managedImage.model, parameters: {}, operations, effectiveImageProjection: true };
+    return {
+      ...catalogRecord,
+      models: (models ?? []).map(model => (asRecord(model)?.id === managedImage.model.id ? projectedModel : model)),
+      ...(Array.isArray(catalogRecord.image) ? { image: catalogRecord.image.map(model =>
+        asRecord(model)?.id === managedImage.model.id ? { ...model, parameters: {} } : model) } : {}),
     } as unknown as C;
   }
   if (!models || !row) return catalog;

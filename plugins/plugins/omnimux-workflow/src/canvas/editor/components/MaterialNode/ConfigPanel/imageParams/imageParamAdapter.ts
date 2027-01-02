@@ -130,7 +130,8 @@ export function resolveEffectiveImageParams(
     catalogModelDef && Array.isArray(catalogModelDef.operations)
       && catalogModelDef.operations.some((op) => op?.parameters && typeof op.parameters === 'object'),
   );
-  const baseSchema: ModelParameterSchema = operation === 'image_upscale'
+  const isEffectiveImageModel = Boolean(catalogModelDef?.effectiveImageProjection);
+  const baseSchema: ModelParameterSchema = operation === 'image_upscale' || (isEffectiveImageModel && operationOption)
     ? (mergeOperationParameters(undefined, opParams, { operationId: operation }) as ModelParameterSchema)
     : (operationOption
         ? (mergeOperationParameters(rawBaseSchema, opParams, { operationId: operation, modelDeclaresAnyOpParams }) as ModelParameterSchema)

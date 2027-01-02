@@ -513,6 +513,10 @@ export interface CatalogModelDto {
   effectiveVideoVersion?: string;
   /** Transient row constrained to a selected gateway video group. */
   effectiveVideoProjection?: true;
+  /** Presence identifies a gateway image model publishing per-group effective_image rules. */
+  effectiveImageVersion?: string;
+  /** Transient row constrained to a selected gateway image group. */
+  effectiveImageProjection?: true;
   label: string;
   /** Where this row came from: gateway publication or a user-configured provider. */
   source?: ModelCatalogSource;
@@ -561,6 +565,7 @@ export interface CatalogModelDto {
 export interface CapabilityModelItem {
   id: string;
   effectiveVideoVersion?: string;
+  effectiveImageVersion?: string;
   label: string;
   source?: ModelCatalogSource;
   executionStatus?: ModelExecutionStatus;

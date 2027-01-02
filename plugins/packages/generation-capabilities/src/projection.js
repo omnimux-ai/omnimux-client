@@ -980,6 +980,26 @@ export function projectMediaParameterDomains(input) {
   const constraints = isRecord(channel.constraints?.parameters) ? channel.constraints.parameters : {}
 
   if (kind === 'image') {
+    const effectiveOps = Array.isArray(channel.effectiveOperations) && channel.effectiveOperations.length > 0
+      ? channel.effectiveOperations.filter((op) => isRecord(op) && op.listed !== false && (!op.output?.type || op.output.type === 'image'))
+      : []
+    if (effectiveOps.length > 0) {
+      const requestedOp = input?.operationId
+        ? effectiveOps.find((op) => op.id === input.operationId || canonicalizeOpId(op.id) === canonicalizeOpId(input.operationId))
+        : undefined
+      const activeOp = requestedOp ?? effectiveOps[0]
+      const opParams = isRecord(activeOp?.parameters) ? activeOp.parameters : {}
+      /** @type {Record<string, any>} */
+      const out = {
+        isGrouped: true,
+        operations: [...new Set(effectiveOps.map((op) => op.id).filter((id) => typeof id === 'string' && id))],
+        operationId: activeOp?.id,
+      }
+      for (const field of IMAGE_CORE_FIELDS) {
+        out[field] = projectEnumDomain(field, opParams[field], constraints[field])
+      }
+      return out
+    }
     const modelOps = Array.isArray(rawModel.operations) ? rawModel.operations : []
     const modelDeclaresAnyOpParams = modelOps.some((op) => isRecord(op?.parameters))
     const activeOp = input?.operationId

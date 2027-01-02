@@ -29,7 +29,7 @@ import { mapValidatedPlanToVendor, resolveProfilePayloadContract } from './map.j
 import { validateVendorResult } from './output.js'
 import { resolveCurrentSnapshot } from '../../cloud/current.js'
 import { findSnapshotModel, hasUsableGatewayGroups } from '../../cloud/view.js'
-import { effectiveVideoRequestedGroup, getModelChannelGroups } from '../../serving/channel-groups.js'
+import { effectiveVideoRequestedGroup, getModelChannelGroups, parseModelAndGroup } from '../../serving/channel-groups.js'
 
 /**
  * @typedef {object} GuardRejection
@@ -310,6 +310,196 @@ export function guardSubmit(request, opts = {}) {
       modelId: modelAdmit.modelId,
       operationId,
     })
+  }
+
+  const effectiveImage = snapshotModel?.effectiveImage
+  if (request.effectiveImageVersion !== undefined && request.effectiveImageVersion !== effectiveImage?.version) {
+    return reject({
+      code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+      message: '图像线路规则已更新，请核对当前选择',
+      modelId: modelAdmit.modelId,
+      extra: { reason: 'effective_image_version_changed' },
+    })
+  }
+  if (effectiveImage || modelAdmit.model.effectiveImageVersion !== undefined) {
+    if (
+      effectiveImage?.version === 'invalid'
+      || modelAdmit.model.effectiveImageVersion === 'invalid'
+      || modelAdmit.model.effectiveImageVersion !== effectiveImage?.version
+    ) {
+      return reject({
+        code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+        message: '图像线路规则已更新，请核对当前选择',
+        modelId: modelAdmit.modelId,
+        extra: { reason: 'effective_image_group_unavailable' },
+      })
+    }
+    const effectiveMap = modelAdmit.model.effectiveImageOperations ?? {}
+    const allEnabled = getModelChannelGroups(modelAdmit.modelId, snapshot).filter((line) => line.enabled)
+    const projectedEnabled = allEnabled.filter((line) =>
+      !(Object.hasOwn(effectiveMap, line.wireGroup) && Array.isArray(effectiveMap[line.wireGroup]) && effectiveMap[line.wireGroup].length === 0))
+
+    const inlineGroup = parseModelAndGroup(request?.model).group
+    const fieldGroup = typeof request?.group === 'string' ? request.group.trim() : ''
+    const hasAllowed = request?.allowedGroups !== undefined && request?.allowedGroups !== null
+    const allowedHasInvalidEntry = hasAllowed && (!Array.isArray(request.allowedGroups)
+      || request.allowedGroups.length === 0
+      || request.allowedGroups.some((g) => typeof g !== 'string' || !g.trim()))
+    const allowedList = hasAllowed && !allowedHasInvalidEntry
+      ? request.allowedGroups.map((g) => g.trim())
+      : null
+    if (
+      (inlineGroup && fieldGroup && inlineGroup.toLowerCase() !== fieldGroup.toLowerCase())
+      || allowedHasInvalidEntry
+    ) {
+      return reject({
+        code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+        message: '所选图像线路参数冲突，请重新选择',
+        modelId: modelAdmit.modelId,
+        extra: { reason: 'effective_image_group_unavailable' },
+      })
+    }
+    const explicitGroup = inlineGroup || fieldGroup
+    if (explicitGroup && allowedList && !allowedList.some((g) => g.toLowerCase() === explicitGroup.toLowerCase())) {
+      return reject({
+        code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+        message: '所选图像线路参数冲突，请重新选择',
+        modelId: modelAdmit.modelId,
+        extra: { reason: 'effective_image_group_unavailable' },
+      })
+    }
+
+    /** @type {string[]} */
+    let candidateGroups = []
+    if (explicitGroup) {
+      if (explicitGroup.toLowerCase() === 'auto') {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
+      candidateGroups = [explicitGroup]
+    } else if (allowedList) {
+      candidateGroups = allowedList.filter((g) => g.toLowerCase() !== 'auto')
+      if (candidateGroups.length === 0) {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
+    } else {
+      const explicitDefault = projectedEnabled.find((line) => line.default === true)
+      if (explicitDefault) {
+        candidateGroups = [explicitDefault.wireGroup]
+      } else if (Object.hasOwn(snapshotModel ?? {}, 'defaultGroup')) {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      } else if (projectedEnabled.length > 0) {
+        candidateGroups = [projectedEnabled[0].wireGroup]
+      }
+    }
+
+    const matchedDeclared = []
+    const seenWires = new Set()
+    for (const rawGroup of candidateGroups) {
+      const matched = allEnabled.find((line) => line.wireGroup.toLowerCase() === rawGroup.toLowerCase())
+      if (!matched) {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
+      if (seenWires.has(matched.wireGroup)) continue
+      seenWires.add(matched.wireGroup)
+      if (Object.hasOwn(effectiveMap, matched.wireGroup)) {
+        const variants = Array.isArray(effectiveMap[matched.wireGroup]) ? effectiveMap[matched.wireGroup] : []
+        if (variants.length === 0) {
+          return reject({
+            code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+            message: '所选图像线路已不可用，请重新选择',
+            modelId: modelAdmit.modelId,
+            extra: { reason: 'effective_image_group_unavailable' },
+          })
+        }
+        matchedDeclared.push({ wireGroup: matched.wireGroup, variants })
+      }
+    }
+
+    if (matchedDeclared.length > 0) {
+      let acceptedResult = null
+      for (const { variants } of matchedDeclared) {
+        // Clear flat model-level parameters so narrowed per-group rules (e.g.
+        // dropped "auto" aspect_ratio) are never widened by the top-level schema.
+        const narrowedModel = { ...modelAdmit.model, operations: variants, parameters: undefined }
+        const narrowedModelAdmit = { ...modelAdmit, model: narrowedModel }
+        const narrowedSuggestionCtx = { ...suggestionCtx, model: narrowedModel }
+        let operationId = normalized.operation
+        let operationInferred = false
+        if (!operationId) {
+          const inferred = inferUniqueOperation(narrowedModel, normalized.assets, {
+            prompt: normalized.prompt,
+            seam: opts.seam || normalized.seam || normalized.capability,
+            profiles,
+            outputType: opts.outputType,
+          })
+          if (!inferred.ok) {
+            const rejection = reject({ ...inferred, modelId: modelAdmit.modelId })
+            return (!inferred.candidates || inferred.candidates.length === 0)
+              ? withSameFamilySuggestions(rejection, narrowedSuggestionCtx)
+              : rejection
+          }
+          operationId = inferred.operationId
+          operationInferred = true
+          if (!acceptedResult) {
+            diagnostics.push({
+              code: 'legacy_operation_inferred',
+              level: 'warning',
+              message: `legacy request missing operation; inferred "${operationId}" (deprecated — pass operation explicitly)`,
+              operationId,
+              modelId: modelAdmit.modelId,
+            })
+          }
+        } else {
+          operationId = mapLegacyOperation(operationId)
+        }
+        const opAdmit = admitOperation(narrowedModel, operationId, profiles, {
+          requireListed: opts.requireListed !== false,
+          gateAllows: opts.gateAllows,
+          seam: opts.seam || normalized.seam || normalized.capability,
+        })
+        if (!opAdmit.ok) {
+          const rejection = reject({ ...opAdmit, modelId: modelAdmit.modelId })
+          return OP_SUGGESTION_CODES.has(opAdmit.code)
+            ? withSameFamilySuggestions(rejection, { ...narrowedSuggestionCtx, operationId })
+            : rejection
+        }
+        const result = validateAndMapSubmission({
+          request,
+          opts,
+          normalized,
+          modelAdmit: narrowedModelAdmit,
+          opAdmit,
+          disp,
+          operationInferred,
+          diagnostics,
+          managed: false,
+          suggestionCtx: { ...narrowedSuggestionCtx, operationId },
+        })
+        if (!result.ok) return result
+        acceptedResult ??= result
+      }
+      return acceptedResult
+    }
   }
 
   let operationId = normalized.operation

@@ -33,7 +33,7 @@ import {
   buildExecutionReadinessErrorDetail,
   findExecutionReadinessFailure,
 } from '../../shared/validation/executionReadiness.ts';
-import { narrowCatalogByRouting, resolveEffectiveVideoGroup } from '../../shared/validation/lineConstraints.ts';
+import { narrowCatalogByRouting, resolveEffectiveImageGroup, resolveEffectiveVideoGroup } from '../../shared/validation/lineConstraints.ts';
 import { readExplicitTargetSlot } from '../../shared/validation/compatKernel.ts';
 import { deriveImageGenerationLayout, deriveSlotLayout, type SlotBindings, type SlotConflict } from '../../shared/graph/feedSlot/index.ts';
 import { effectiveInputDisplay } from '../../shared/graph/feedSlot/effectiveInputDisplay.ts';
@@ -233,7 +233,8 @@ export function resolveUpstreamBindings(
     const params = (node.data?.params ?? {}) as Record<string, unknown>;
     const kind = (node.data?.materialType ?? 'text') as keyof NonNullable<CapabilityCatalog['defaults']>;
     const modelId = (params.model ?? catalog.defaults?.[kind]) as string | undefined;
-    const effectiveCatalog = kind === 'video' && resolveEffectiveVideoGroup(catalog, modelId, params.routing)
+    const effectiveCatalog = (kind === 'video' && resolveEffectiveVideoGroup(catalog, modelId, params.routing))
+      || (kind === 'image' && resolveEffectiveImageGroup(catalog, modelId, params.routing))
       ? narrowCatalogByRouting(catalog, modelId, params.routing, params)
       : catalog;
     const layout = kind === 'image'

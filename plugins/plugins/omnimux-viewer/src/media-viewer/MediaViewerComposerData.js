@@ -79,8 +79,10 @@ export function sanitizeCascadeCopy(text) {
 
 function inferCatalogItemKind(item, channels, explicitKind) {
   if (explicitKind === 'image' || explicitKind === 'video') return explicitKind;
+  if (item?.effectiveImageVersion !== undefined) return 'image';
   if (item?.effectiveVideoVersion !== undefined) return 'video';
-  if ((channels || []).some((ch) => Array.isArray(ch?.effectiveOperations) && ch.effectiveOperations.length > 0)) {
+  if ((channels || []).some((ch) => Array.isArray(ch?.effectiveOperations)
+    && ch.effectiveOperations.some((op) => op?.output?.type === 'video'))) {
     return 'video';
   }
   const ops = Array.isArray(item?.operations) ? item.operations : [];
@@ -252,6 +254,7 @@ export function parseCatalogToCascade(rawList = [], kind) {
       name: item.label || item.id,
       desc: '',
       ...(item.effectiveVideoVersion !== undefined ? { effectiveVideoVersion: item.effectiveVideoVersion } : {}),
+      ...(item.effectiveImageVersion !== undefined ? { effectiveImageVersion: item.effectiveImageVersion } : {}),
       raw: item,
       channels,
     };
