@@ -1701,17 +1701,27 @@ const drawLaidOutFrame = (
 
   let sourceWidth: number;
   let sourceHeight: number;
-  if (frame instanceof HTMLVideoElement) {
+  const isVideoElement = typeof HTMLVideoElement !== "undefined" && frame instanceof HTMLVideoElement;
+  if (isVideoElement) {
     sourceWidth = frame.videoWidth || canvasWidth;
     sourceHeight = frame.videoHeight || canvasHeight;
   } else {
     sourceWidth = "width" in frame ? frame.width : canvasWidth;
     sourceHeight = "height" in frame ? frame.height : canvasHeight;
+    // Closed ImageBitmaps and empty canvases report 0x0 and throw InvalidStateError in drawImage.
+    if (!(sourceWidth > 0) || !(sourceHeight > 0)) {
+      ctx.restore();
+      return;
+    }
   }
 
   const crop = t.crop;
   const visibleSourceWidth = crop ? crop.width * sourceWidth : sourceWidth;
   const visibleSourceHeight = crop ? crop.height * sourceHeight : sourceHeight;
+  if (!(visibleSourceWidth > 0) || !(visibleSourceHeight > 0)) {
+    ctx.restore();
+    return;
+  }
   const { width: drawWidth, height: drawHeight } =
     resolveCanvasFitDimensions(
       t.fitMode,
