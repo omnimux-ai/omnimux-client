@@ -151,6 +151,7 @@ function resolveValidatedLineageOrigin(
   rawOrigin: unknown,
   materialType: MaterialType | undefined,
   nodeKind: 'generate' | 'import',
+  mode: 'add' | 'update' = 'add',
 ): { origin: string } | { error: string; message: string } {
   if (!materialType) {
     return errorBody('invalid-args', 'origin requires a material node with material_type');
@@ -172,10 +173,10 @@ function resolveValidatedLineageOrigin(
     );
   }
   if (nodeKind !== 'import') {
-    return errorBody(
-      'invalid-args',
-      `origin "${origin}" requires an import node (use tool="import" or source for media nodes, or non-empty content for text nodes)`,
-    );
+    const remediation = mode === 'update'
+      ? 'create an import node via workflow_node_add, or run patch.set_media before patch.origin'
+      : 'use tool="import" or source for media nodes, or non-empty content for text nodes';
+    return errorBody('invalid-args', `origin "${origin}" requires an import node (${remediation})`);
   }
   return { origin };
 }
@@ -340,7 +341,7 @@ async function resolveWithConcurrency<T, R>(
 /** Validate and parse patch payload for workflow_node_update. */
 function parseNodePatch(
   nodeId: string,
-  node: { data?: Record<string, unknown> },
+  node: { type?: string; data?: Record<string, unknown> },
   spec: Record<string, unknown>,
 ): { data: Record<string, unknown>; position?: { x: number; y: number } } | { error: string; message: string } {
   const posResult = parseValidPosition(spec.position);
@@ -393,6 +394,7 @@ function parseNodePatch(
       data.status = 'empty';
       data.nodeKind = 'generate';
       data.generatedContent = undefined;
+      data.origin = undefined;
     }
   }
 
@@ -407,14 +409,44 @@ function parseNodePatch(
       data.content = undefined; // 激活模型生成，关闭手动编辑
       data.generatedContent = undefined;
       data.status = 'empty';
+      data.origin = undefined;
     }
   }
 
+  const effectiveTool = (data.selectedTool ?? node.data?.selectedTool) as string | undefined;
+  const existingOrigin = typeof node.data?.origin === 'string' ? node.data.origin.trim() : '';
+  const activeOriginsForType = materialType && materialType !== 'document'
+    ? listActiveVideoLineageOrigins(materialType)
+    : [];
+  const existingIsActiveLineage = Boolean(
+    existingOrigin && activeOriginsForType.includes(existingOrigin as (typeof activeOriginsForType)[number]),
+  );
+
   if (spec.origin !== undefined) {
+    if (node.type !== 'material') {
+      return errorBody('invalid-args', 'patch.origin is only supported on material nodes');
+    }
     const effectiveKind = resolveNodeKind({ ...(node.data ?? {}), ...data });
-    const originResolved = resolveValidatedLineageOrigin(spec.origin, materialType, effectiveKind);
+    const originResolved = resolveValidatedLineageOrigin(spec.origin, materialType, effectiveKind, 'update');
     if ('error' in originResolved) return originResolved;
+    if (materialType && MEDIA_IMPORT_TYPES.has(materialType) && effectiveTool !== 'import') {
+      return errorBody(
+        'invalid-args',
+        `origin "${originResolved.origin}" requires tool="import" on ${materialType} nodes`,
+      );
+    }
     data.origin = originResolved.origin;
+  } else if (
+    selectedTool !== undefined
+    && materialType
+    && MEDIA_IMPORT_TYPES.has(materialType)
+    && selectedTool !== 'import'
+    && existingIsActiveLineage
+  ) {
+    return errorBody(
+      'invalid-args',
+      `cannot switch tool to "${selectedTool}" on a video lineage import node (origin="${existingOrigin}")`,
+    );
   }
 
   if (Object.keys(data).length === 0 && !posResult) {
@@ -429,7 +461,7 @@ function parseNodePatch(
 
 function parseNodeMutation(
   nodeId: string,
-  node: { data?: Record<string, unknown> },
+  node: { type?: string; data?: Record<string, unknown> },
   spec: Record<string, unknown>,
 ): CanvasInputMutation | { error: string; message: string } {
   if ('swap_reference_images' in spec) {

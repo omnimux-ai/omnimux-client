@@ -156,7 +156,7 @@ test('workflow_node_add and workflow_graph_mutate support active video lineage o
     });
     assert.equal(introLinked.error, undefined, JSON.stringify(introLinked));
 
-    // Active non-image lineage origins on import nodes also succeed.
+    // Active non-image lineage origins on import nodes also wire as non-executing lineage edges.
     const trimmed = await h.tool('workflow_node_add').execute({
       workspace_id: wsId,
       material_type: 'video',
@@ -165,6 +165,7 @@ test('workflow_node_add and workflow_graph_mutate support active video lineage o
     });
     assert.equal(trimmed.error, undefined, JSON.stringify(trimmed));
     assert.equal(trimmed.node.data.origin, 'video_trim');
+    assert.equal((await h.tool('workflow_connect').execute({ workspace_id: wsId, source: video.node.id, target: trimmed.node.id })).error, undefined);
 
     const sepAudio = await h.tool('workflow_node_add').execute({
       workspace_id: wsId,
@@ -173,6 +174,7 @@ test('workflow_node_add and workflow_graph_mutate support active video lineage o
       origin: 'video_separate_audio',
     });
     assert.equal(sepAudio.error, undefined, JSON.stringify(sepAudio));
+    assert.equal((await h.tool('workflow_connect').execute({ workspace_id: wsId, source: video.node.id, target: sepAudio.node.id })).error, undefined);
 
     const transcript = await h.tool('workflow_node_add').execute({
       workspace_id: wsId,
@@ -183,6 +185,7 @@ test('workflow_node_add and workflow_graph_mutate support active video lineage o
     assert.equal(transcript.error, undefined, JSON.stringify(transcript));
     assert.equal(transcript.node.data.nodeKind, 'import');
     assert.equal(transcript.node.data.origin, 'video_transcribe');
+    assert.equal((await h.tool('workflow_connect').execute({ workspace_id: wsId, source: video.node.id, target: transcript.node.id })).error, undefined);
 
     // Atomic batch creation and lineage wiring via workflow_graph_mutate.
     const batch = await h.tool('workflow_graph_mutate').execute({
@@ -202,16 +205,18 @@ test('workflow_node_add and workflow_graph_mutate support active video lineage o
     assert.equal(batch.error, undefined, JSON.stringify(batch));
     assert.equal(batch.addedEdges, 1);
 
-    // Non-executing lineage edge stays excluded from execution subgraph.
+    // Non-executing lineage edges stay excluded from execution subgraph.
     const snap = h.store.get(wsId);
-    const subset = resolveExecutionSubgraph({
-      nodes: snap.nodes,
-      edges: snap.edges,
-      executionMode: 'subset',
-      nodeIds: [frame.node.id],
-    });
-    assert.deepEqual(subset.nodes.map((n) => n.id), [frame.node.id]);
-    assert.deepEqual(subset.edges, []);
+    for (const derivedId of [frame.node.id, introFrame.node.id, trimmed.node.id, sepAudio.node.id, transcript.node.id]) {
+      const subset = resolveExecutionSubgraph({
+        nodes: snap.nodes,
+        edges: snap.edges,
+        executionMode: 'subset',
+        nodeIds: [derivedId],
+      });
+      assert.deepEqual(subset.nodes.map((n) => n.id), [derivedId]);
+      assert.deepEqual(subset.edges, []);
+    }
   } finally {
     h.cleanup();
   }
@@ -267,7 +272,7 @@ test('workflow_node_update tags an existing import image node with video_frame_c
     assertLosslessJson(after);
     assert.equal(after.error, undefined, JSON.stringify(after));
 
-    // Replacing media via set_media must keep clearing derived provenance.
+    // Replacing media via set_media must keep clearing derived provenance and incoming edges.
     const replaced = await h.tool('workflow_node_update').execute({
       workspace_id: wsId,
       node_id: plainImg.node.id,
@@ -275,6 +280,45 @@ test('workflow_node_update tags an existing import image node with video_frame_c
     });
     assert.equal(replaced.error, undefined, JSON.stringify(replaced));
     assert.equal(replaced.node.data.origin, undefined);
+    assert.equal(h.store.get(wsId).edges.length, 0);
+
+    // Atomic batch update_nodes tagging origin + add_edges in one commit.
+    const batchUpdate = await h.tool('workflow_graph_mutate').execute({
+      workspace_id: wsId,
+      update_nodes: [{ node_id: plainImg.node.id, patch: { origin: 'video_frame_capture' } }],
+      add_edges: [{ source: video.node.id, target: plainImg.node.id }],
+    });
+    assert.equal(batchUpdate.error, undefined, JSON.stringify(batchUpdate));
+    assert.equal(batchUpdate.addedEdges, 1);
+
+    // Text lineage node clears origin when transitioning back to generate mode.
+    const textEmpty = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'text',
+      content: '字幕内容',
+      origin: 'video_transcribe',
+    });
+    const clearedByEmpty = await h.tool('workflow_node_update').execute({
+      workspace_id: wsId,
+      node_id: textEmpty.node.id,
+      patch: { content: '' },
+    });
+    assert.equal(clearedByEmpty.error, undefined, JSON.stringify(clearedByEmpty));
+    assert.equal(clearedByEmpty.node.data.origin, undefined);
+
+    const textPrompt = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'text',
+      content: '字幕内容',
+      origin: 'video_transcribe',
+    });
+    const clearedByPrompt = await h.tool('workflow_node_update').execute({
+      workspace_id: wsId,
+      node_id: textPrompt.node.id,
+      patch: { prompt: '重新生成文案' },
+    });
+    assert.equal(clearedByPrompt.error, undefined, JSON.stringify(clearedByPrompt));
+    assert.equal(clearedByPrompt.node.data.origin, undefined);
   } finally {
     h.cleanup();
   }
@@ -384,10 +428,32 @@ test('origin validation rejects unknown, protected, inactive, mismatched, non-im
       material_type: 'image',
       tool: 'import',
     });
+    const imgLineage = await h.tool('workflow_node_add').execute({
+      workspace_id: wsId,
+      material_type: 'image',
+      tool: 'import',
+      origin: 'video_frame_capture',
+    });
     const imgGen = await h.tool('workflow_node_add').execute({
       workspace_id: wsId,
       material_type: 'image',
       tool: 'text-to-image',
+    });
+
+    // Non-material node carrying materialType/nodeKind must still reject patch.origin.
+    const curSnap = h.store.get(wsId);
+    h.store.save(wsId, {
+      expectedVersion: curSnap.version,
+      nodes: [
+        ...curSnap.nodes,
+        {
+          id: 'comp-non-mat',
+          type: 'video_composition',
+          position: { x: 400, y: 0 },
+          data: { materialType: 'image', nodeKind: 'import', selectedTool: 'import' },
+        },
+      ],
+      edges: curSnap.edges,
     });
 
     const invalidPatches = [
@@ -396,14 +462,33 @@ test('origin validation rejects unknown, protected, inactive, mismatched, non-im
       { node_id: imgImport.node.id, patch: { origin: 'video_depth' } },
       { node_id: imgImport.node.id, patch: { origin: '' } },
       { node_id: imgGen.node.id, patch: { origin: 'video_frame_capture' } },
+      { node_id: imgLineage.node.id, patch: { tool: 'text-to-image' } },
+      { node_id: imgLineage.node.id, patch: { tool: 'text-to-image', origin: 'video_frame_capture' } },
       { node_id: imgImport.node.id, patch: { set_media: h.pngPath, origin: 'video_frame_capture' } },
       { node_id: imgImport.node.id, patch: { relink: h.pngPath, origin: 'video_frame_capture' } },
+      {
+        node_id: imgImport.node.id,
+        patch: {
+          origin: 'video_frame_capture',
+          swap_reference_images: { slot: 'refs', first_edge_id: 'e1', second_edge_id: 'e2' },
+        },
+      },
+      { node_id: 'comp-non-mat', patch: { origin: 'video_frame_capture' } },
     ];
     for (const payload of invalidPatches) {
       const res = await h.tool('workflow_node_update').execute({ workspace_id: wsId, ...payload });
       assertLosslessJson(res);
       assert.equal(res.error, 'invalid-args', `expected invalid-args for ${JSON.stringify(payload)}, got ${JSON.stringify(res)}`);
     }
+
+    // Hint on an existing generate media node points to creating an import node or running set_media first.
+    const genWithImportHint = await h.tool('workflow_node_update').execute({
+      workspace_id: wsId,
+      node_id: imgGen.node.id,
+      patch: { tool: 'import', origin: 'video_frame_capture' },
+    });
+    assert.equal(genWithImportHint.error, 'invalid-args');
+    assert.match(genWithImportHint.message, /set_media/);
   } finally {
     h.cleanup();
   }
