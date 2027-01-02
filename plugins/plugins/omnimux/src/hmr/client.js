@@ -1,12 +1,27 @@
 const REBUILT_EVENT = 'omnimux:hmr:rebuilt'
 const STATE_KEY = Symbol.for('omnimux.hmr.state')
 const LEGACY_HMR_ID = '@deepseek-ai/dsh-client-hmr'
+const SHUTDOWN_PROBE_TIMEOUT_MS = 1500
+const BUNDLE_LOAD_ERROR_RE = /bundle script .+ failed to load/i
+const REALM_DISPOSED_ERROR_RE = /Main Realm is disposed/i
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isBundleLoadError(error) {
+  return BUNDLE_LOAD_ERROR_RE.test(errorMessage(error))
+}
+
+function isRealmDisposedError(error) {
+  return REALM_DISPOSED_ERROR_RE.test(errorMessage(error))
+}
 
 /**
  * Serial plugin replacement using the installed Loader and module services.
  * The unload order follows dsh-client-hmr at the repository's Harness pin.
  * @param {import('@deepseek-ai/cordis').Context} ctx
- * @param {{subscribe: Function}} events
+ * @param {{subscribe: Function, isHealthy?: Function}} events
  * @param {Document} document
  */
 export function installWebSocketHmr(ctx, events, document, options = {}) {
@@ -25,19 +40,37 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
   // State outlives the hub fiber so its own rebuild cannot restart from boot revisions.
   const state = target[STATE_KEY]
   let disposed = false
+  let connectionLost = false
+  // Bumped on connect/disconnect so queued reloads from a prior socket generation cannot run after reconnect.
+  let connectionEpoch = 0
   let snapshotRequest = null
   const notifications = new Map()
 
-  async function reload(id, rev) {
-    if (disposed || state.revisions.get(id) === rev) return
+  const isReloadCancelled = queuedEpoch => disposed || connectionLost || queuedEpoch !== connectionEpoch
+
+  async function isHostUnavailable() {
+    const probe = new AbortController()
+    const timer = setTimeout(() => probe.abort(), SHUTDOWN_PROBE_TIMEOUT_MS)
+    try {
+      const response = await fetchSnapshot('/omnimux/hmr/revisions', { signal: probe.signal })
+      return response.status === 503 || response.status === 404
+    } catch (error) {
+      return error?.name !== 'AbortError'
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  async function reload(id, rev, queuedEpoch) {
+    if (isReloadCancelled(queuedEpoch) || state.revisions.get(id) === rev) return
     const entry = [...ctx.loader.entries()].find(row => row.options.name === id)
     if (!entry) throw new Error(`HMR entry is not loaded: ${id}`)
 
     ctx.modules.invalidate(id, rev)
     state.revisions.delete(id)
     await ctx.modules.prefetch(id)
-    // Unmount during prefetch must not tear down another plugin afterwards.
-    if (disposed) return
+    // Unmount or Host disconnect during prefetch must not tear down a plugin afterwards.
+    if (isReloadCancelled(queuedEpoch)) return
     const oldFiber = entry.fiber
     if (oldFiber) {
       if (oldFiber.runtime !== null) ctx.registry.delete(oldFiber.runtime.callback)
@@ -62,7 +95,12 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
       ctx.logger.warn('omnimux: invalid HMR notification')
       return
     }
-    state.queue = state.queue.then(() => reload(payload.id, payload.rev)).catch(error => {
+    const queuedEpoch = connectionEpoch
+    state.queue = state.queue.then(() => reload(payload.id, payload.rev, queuedEpoch)).catch(async error => {
+      if (isReloadCancelled(queuedEpoch) || isRealmDisposedError(error)) return
+      // During shutdown the bundle route can fail a few milliseconds before WebSocket close reaches the renderer.
+      if (isBundleLoadError(error) && await isHostUnavailable()) return
+      if (isReloadCancelled(queuedEpoch)) return
       ctx.logger.error(`omnimux: HMR reload failed for ${payload.id}`)
       ctx.logger.error(error)
     })
@@ -78,7 +116,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
       if (response.status === 503) return
       if (!response.ok) throw new Error(`HMR snapshot HTTP ${response.status}`)
       const snapshot = await response.json()
-      if (disposed || snapshotRequest !== request) return
+      if (disposed || connectionLost || snapshotRequest !== request) return
       if (typeof snapshot.epoch !== 'string' || !Array.isArray(snapshot.entries)
         || snapshot.entries.some(row => typeof row?.id !== 'string' || typeof row?.rev !== 'string')) {
         throw new Error('Invalid HMR revision snapshot')
@@ -98,7 +136,7 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
         if (notifications.get(row.id) === observed.get(row.id)) enqueue(row)
       }
     } catch (error) {
-      if (!disposed && snapshotRequest === request) ctx.logger.error(error)
+      if (!disposed && !connectionLost && snapshotRequest === request) ctx.logger.error(error)
     } finally {
       clearTimeout(timer)
       if (snapshotRequest === request) snapshotRequest = null
@@ -108,12 +146,22 @@ export function installWebSocketHmr(ctx, events, document, options = {}) {
     if (typeof payload?.id === 'string') notifications.set(payload.id, (notifications.get(payload.id) ?? 0) + 1)
     enqueue(payload)
   })
-  const unsubscribeConnected = events.subscribe('omnimux:connected', () => { void reconcile() })
+  const unsubscribeConnected = events.subscribe('omnimux:connected', () => {
+    connectionEpoch += 1
+    connectionLost = false
+    void reconcile()
+  })
+  const unsubscribeDisconnected = events.subscribe('omnimux:disconnected', () => {
+    connectionEpoch += 1
+    connectionLost = true
+    snapshotRequest?.abort()
+  })
   if (events.isHealthy()) void reconcile()
   return () => {
     disposed = true
     unsubscribe()
     unsubscribeConnected()
+    unsubscribeDisconnected()
     snapshotRequest?.abort()
   }
 }
