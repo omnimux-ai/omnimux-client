@@ -583,4 +583,174 @@ describe('official TikTok API channel & dual view isolation', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('keeps generic listAccounts and Matrix overview lazy, short-circuits excluded filters, and deduplicates/caches official fetches', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-official-lazy-'))
+    try {
+      let seamCalls = 0
+      let shouldThrowTransient = false
+      let remoteAccounts = [{
+        id: '301',
+        username: 'lazy_demo',
+        display_name: 'Lazy Demo',
+        status: 'active',
+        capabilities: { upload_draft: true, publish_direct: true },
+        agent_usable: true,
+      }]
+      let releaseFirst = null
+      const seam = {
+        listAccounts: async () => {
+          seamCalls += 1
+          if (shouldThrowTransient) {
+            throw new Error('temporary gateway outage')
+          }
+          if (releaseFirst) {
+            await releaseFirst
+          }
+          return { accounts: remoteAccounts.map((row) => ({ ...row })) }
+        },
+        disconnectAccount: async () => ({ success: true }),
+        setAccountMeta: (_id, patch) => {
+          remoteAccounts = remoteAccounts.map((row) => ({ ...row, ...patch }))
+        },
+      }
+      const officialService = createOfficialSocialService({
+        getOfficialSeam: () => seam,
+        cacheTtlMs: 5_000,
+      })
+
+      // Filters excluding official TikTok accounts short-circuit with zero remote calls.
+      assert.deepEqual((await officialService.listAccounts({ platform: 'x' })).accounts, [])
+      assert.deepEqual((await officialService.listAccounts({ runtimeKind: 'browser' })).accounts, [])
+      assert.deepEqual((await officialService.listAccounts({ runtimeKind: 'device' })).accounts, [])
+      assert.equal(seamCalls, 0)
+
+      // Concurrent calls share a single in-flight seam request.
+      let resolveGate
+      releaseFirst = new Promise((resolve) => { resolveGate = resolve })
+      const p1 = officialService.listAccounts({ allowCache: true })
+      const p2 = officialService.listAccounts({ allowCache: true })
+      resolveGate()
+      const [r1, r2] = await Promise.all([p1, p2])
+      releaseFirst = null
+      assert.equal(seamCalls, 1)
+      assert.equal(r1.accounts.length, 1)
+      assert.equal(r2.accounts.length, 1)
+
+      // Sequential allowCache read hits TTL cache; forceRefresh bypasses cache.
+      assert.equal((await officialService.listAccounts({ allowCache: true })).accounts.length, 1)
+      assert.equal(seamCalls, 1)
+      assert.equal((await officialService.listAccounts({ forceRefresh: true })).accounts.length, 1)
+      assert.equal(seamCalls, 2)
+
+      // Mutations invalidate cache so subsequent reads reflect updated state.
+      await officialService.setAgentUsable({
+        accountId: 'official:tiktok_direct:301',
+        agentUsable: false,
+        caller: 'ui',
+      })
+      assert.equal(seamCalls, 3)
+      const cachedAfterMeta = await officialService.listAccounts({ allowCache: true })
+      assert.equal(cachedAfterMeta.accounts.at(0)?.agent_usable, false)
+      assert.equal(seamCalls, 3)
+
+      await officialService.disconnectAccount({ accountId: 'official:tiktok_direct:301' })
+      remoteAccounts = []
+      const afterDisconnect = await officialService.listAccounts({ allowCache: true })
+      assert.equal(seamCalls, 4)
+      assert.equal(afterDisconnect.accounts.length, 0)
+
+      // Transient errors are not cached so subsequent attempts retry immediately.
+      officialService.invalidateAccountsCache()
+      shouldThrowTransient = true
+      const failed = await officialService.listAccounts({ allowCache: true })
+      assert.equal(failed.error, 'temporary gateway outage')
+      assert.equal(seamCalls, 5)
+      shouldThrowTransient = false
+      remoteAccounts = [{
+        id: '302',
+        username: 'recovered_demo',
+        display_name: 'Recovered Demo',
+        status: 'active',
+        capabilities: { upload_draft: true, publish_direct: true },
+        agent_usable: true,
+      }]
+      const recovered = await officialService.listAccounts({ allowCache: true })
+      assert.equal(seamCalls, 6)
+      assert.equal(recovered.accounts.length, 1)
+
+      // Dispatcher-level contract: Clean Mode shares 1 call across overview + listAccounts;
+      // default listAccounts and Matrix Mode overview trigger 0 remote calls.
+      const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+      const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+      const fakeDriver = {
+        getRuntimeStatus: async () => ({ agent: { installed: false }, core: { installed: false }, sidecar: { running: false, state: 'stopped' }, platform: {} }),
+        listProfiles: async () => ({ profiles: [] }),
+        listProxies: async () => ({ proxies: [] }),
+      }
+      const freshOfficial = createOfficialSocialService({
+        getOfficialSeam: () => seam,
+        cacheTtlMs: 5_000,
+      })
+      seamCalls = 0
+      const dispatcher = createSocialDispatcher({
+        driver: fakeDriver,
+        accountsStore,
+        officialService: freshOfficial,
+        teamClient: { getStatus: async () => ({ connected: false }) },
+        configStore,
+        riskController: createRiskController({ paths: { riskStateFile: join(dir, 'risk.json') } }),
+      })
+
+      assert.equal((await dispatcher.listAccounts()).accounts.length, 0)
+      assert.equal(seamCalls, 0)
+      assert.equal((await dispatcher.listAccounts({ includeOfficial: true, platform: 'x' })).accounts.length, 0)
+      assert.equal(seamCalls, 0)
+
+      const cleanOverview = await dispatcher.getOverview()
+      assert.equal(cleanOverview.workspace.localMatrixEnabled, false)
+      assert.equal(cleanOverview.accountStats.officialAccounts, 1)
+      assert.equal(seamCalls, 1)
+
+      const cleanList = await dispatcher.listAccounts({ includeOfficial: true })
+      assert.equal(cleanList.accounts.length, 1)
+      assert.equal(seamCalls, 1)
+
+      const officialOnly = await dispatcher.listAccounts({ runtimeKind: 'official_api' })
+      assert.equal(officialOnly.accounts.length, 1)
+      assert.equal(seamCalls, 1)
+
+      await dispatcher.refreshOfficialAccounts()
+      assert.equal(seamCalls, 2)
+
+      await configStore.update({ localMatrixEnabled: true })
+      const matrixOverview = await dispatcher.getOverview()
+      assert.equal(matrixOverview.workspace.localMatrixEnabled, true)
+      assert.equal(matrixOverview.workspace.officialSignedIn, true)
+      assert.equal(seamCalls, 2)
+
+      // Publish orchestrator skips official lookups for non-TikTok / purely local drafts and records.
+      const localX = await accountsStore.create({ platform: 'x', handle: '@local_x', runtimeKind: 'browser' })
+      const recordsStore = createPublishRecordsStore({ paths: { publishRecordsFile: join(dir, 'records-lazy.json') } })
+      const lazyOrchestrator = createPublishOrchestrator({
+        accountsStore,
+        officialService: freshOfficial,
+        driver: fakeDriver,
+        mediaStore: { resolveMediaItems: async () => [] },
+        recordsStore,
+        riskController: createRiskController({ paths: { riskStateFile: join(dir, 'risk-lazy.json') } }),
+      })
+      const localDraft = await lazyOrchestrator.createDraft({
+        platform: 'x',
+        accountIds: [localX.id],
+        caption: 'Local X draft',
+        mode: 'text',
+      }, { caller: 'ui' })
+      assert.equal(seamCalls, 2)
+      await lazyOrchestrator.deleteRecord({ recordId: localDraft.id, confirm: true, caller: 'agent' })
+      assert.equal(seamCalls, 2)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

@@ -1488,7 +1488,7 @@ export const zh = {
   ttSignInFirstHint: '请先登录 OmniMux 客户端后再连接官方 TikTok 账号',
   ttTitleNavPublish: '内容发布',
   ttTitleNavAccounts: '账号管理',
-  ttTitleNavAnalytics: '数据分析',
+  ttTitleNavAnalytics: '增长复盘',
 }
 
 export const en = {

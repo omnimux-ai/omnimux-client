@@ -1,4 +1,5 @@
 import { SocialError } from '../errors.js'
+import { isOfficialAccountId } from '../official/service.js'
 import { resolveExitKey } from '../risk/controller.js'
 
 export const ACTIVE_PUBLISH_STATUSES = new Set(['queued', 'inject', 'submitting'])
@@ -388,12 +389,16 @@ export function createPublishRuntime({
       })
   }
 
-  async function loadRuntimeContext() {
+  async function loadRuntimeContext({ platform = null, accountIds = null, includeOfficial = true } = {}) {
     const localAccounts = await accountsStore.list()
     const hasOfficialService = Boolean(officialService && typeof officialService.listAccounts === 'function')
+    const platformAllowsOfficial = !platform || platform === 'tiktok'
+    const targetsIncludeOfficial = !Array.isArray(accountIds)
+      || accountIds.length === 0
+      || accountIds.some((id) => isOfficialAccountId(id) || Boolean(officialService?.isOfficialAccountId?.(id)))
     let officialAccounts = []
     let officialStatus = { available: false, signedIn: false, error: null }
-    if (hasOfficialService) {
+    if (hasOfficialService && includeOfficial !== false && platformAllowsOfficial && targetsIncludeOfficial) {
       try {
         const officialRes = await officialService.listAccounts()
         officialAccounts = Array.isArray(officialRes?.accounts) ? officialRes.accounts : []

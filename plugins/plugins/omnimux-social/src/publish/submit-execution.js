@@ -1,4 +1,5 @@
 import { assertAccountAgentUsable, assertDevicesAgentUsable } from '../accounts/permission.js'
+import { isOfficialAccountId } from '../official/service.js'
 import { SocialError } from '../errors.js'
 import { captureEvidenceBytes } from './adapters/common.js'
 import { confirmDevicePublish, prepareDevicePublish } from './device-runner.js'
@@ -469,8 +470,11 @@ export function createSubmitExecutionStage({
     }
     const shouldAutoClose = (autoClose ?? record.autoClose) !== false
     const adapter = adapters.get(record.platform)
-    const ctxData = await runtime.loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
+    const ctxData = await runtime.loadRuntimeContext({
+      platform: record.platform,
+      accountIds: targets.map((t) => t.accountId),
+    })
 
     const prepared = []
     for (const task of targets) {
@@ -595,7 +599,10 @@ export function createSubmitExecutionStage({
       return currentRec || baseRecord
     }
 
-    const runtimeCtx = ctxData || (await runtime.loadRuntimeContext())
+    const runtimeCtx = ctxData || (await runtime.loadRuntimeContext({
+      platform: baseRecord.platform,
+      accountIds: [task.accountId],
+    }))
     const prelimAccount = runtimeCtx.accountsById.get(task.accountId)
 
     if (prelimAccount?.runtimeKind === 'official_api' || task.runtimeKind === 'official_api') {
@@ -1061,7 +1068,12 @@ export function createSubmitExecutionStage({
     if (eligibleTargets.length === 0) return baseRecord
 
     const localAccounts = await accountsStore.list()
-    const officialRes = officialService && typeof officialService.listAccounts === 'function'
+    const needsOfficial = eligibleTargets.some(
+      (task) => task?.runtimeKind === 'official_api'
+        || isOfficialAccountId(task?.accountId)
+        || Boolean(officialService?.isOfficialAccountId?.(task?.accountId)),
+    )
+    const officialRes = needsOfficial && officialService && typeof officialService.listAccounts === 'function'
       ? await officialService.listAccounts().catch((err) => {
           logger?.warn?.('omnimux-social: failed loading official accounts in publishNow', {
             error: err instanceof Error ? err.message : String(err),

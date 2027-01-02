@@ -117,7 +117,7 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('invalid-input', 'At least one accountId is required')
     }
 
-    const ctxData = await runtime.loadRuntimeContext()
+    const ctxData = await runtime.loadRuntimeContext({ platform, accountIds: ids })
     const selectedAccounts = ids.map((id) => {
       const acc = ctxData.accountsById.get(id)
       if (!acc) throw new SocialError('not-found', `Account "${id}" not found`)
@@ -253,12 +253,13 @@ export function createPublishOrchestrator(deps) {
     if (account) assertAccountAgentUsable(account, caller)
   }
 
-  async function loadCombinedAccounts() {
+  async function loadCombinedAccounts(tasks = null) {
     const localList = await accountsStore.list()
     const hasOfficialService = Boolean(officialService && typeof officialService.listAccounts === 'function')
+    const needsOfficial = !Array.isArray(tasks) || tasks.some(isOfficialTask)
     let officialList = []
     let officialStatus = normalizeOfficialStatus(null, hasOfficialService)
-    if (hasOfficialService) {
+    if (hasOfficialService && needsOfficial) {
       try {
         const res = await officialService.listAccounts()
         officialList = Array.isArray(res?.accounts) ? res.accounts : []
@@ -292,7 +293,7 @@ export function createPublishOrchestrator(deps) {
           : `Task "${taskId}" in state "${task.status}" is not retryable`,
       )
     }
-    const ctxData = await runtime.loadRuntimeContext()
+    const ctxData = await runtime.loadRuntimeContext({ platform: record.platform, accountIds: [task.accountId] })
     const account = ctxData.accountsById.get(task.accountId)
     assertTaskAccountAgentUsable({ task, account, officialStatus: ctxData.officialStatus, caller })
     const devId = task.deviceId || account?.deviceId
@@ -420,7 +421,7 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('conflict', 'Cannot delete publish record while tasks are queued or active')
     }
     if (caller === 'agent') {
-      const { byId: accountsById, officialStatus } = await loadCombinedAccounts()
+      const { byId: accountsById, officialStatus } = await loadCombinedAccounts(existing.tasks || [])
       for (const task of existing.tasks || []) {
         const account = accountsById.get(task.accountId)
         assertTaskAccountAgentUsable({ task, account, officialStatus, caller })
@@ -443,7 +444,7 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('not-found', `Publish task "${taskId || accountId || ''}" not found`)
     }
     const explicitSingle = Boolean(taskId || accountId)
-    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts()
+    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts(targets)
     let latestRecord = record
     for (const task of targets) {
       const acc = accountsById.get(task.accountId)
@@ -526,7 +527,7 @@ export function createPublishOrchestrator(deps) {
 
   async function assertAccountsUsableForTasks(tasks = [], caller = 'agent') {
     if (caller !== 'agent') return
-    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts()
+    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts(tasks)
     for (const task of tasks) {
       const acc = accountsById.get(task.accountId)
       assertTaskAccountAgentUsable({ task, account: acc, officialStatus, caller })

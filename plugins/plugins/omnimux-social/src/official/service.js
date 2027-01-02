@@ -176,11 +176,59 @@ function isNeedsSignInError(err) {
   return err?.code === 'needs-omnimux' || err?.status === 401 || err?.status === 403
 }
 
+const DEFAULT_ACCOUNTS_CACHE_TTL_MS = 5_000
+
+function isFilterExcludingOfficial(filter = {}) {
+  if (filter.platform && filter.platform !== 'all' && filter.platform !== 'tiktok') return true
+  if (filter.runtimeKind && filter.runtimeKind !== 'all' && filter.runtimeKind !== 'official_api') return true
+  return false
+}
+
+function filterOfficialAccounts(rows, filter = {}) {
+  let accounts = Array.isArray(rows) ? rows : []
+  if (isFilterExcludingOfficial(filter)) return []
+  if (filter.group && filter.group !== 'all') {
+    accounts = accounts.filter((acc) => acc.group === filter.group)
+  }
+  if (filter.status && filter.status !== 'all') {
+    accounts = accounts.filter((acc) => acc.status === filter.status)
+  }
+  if (filter.loginState && filter.loginState !== 'all') {
+    accounts = accounts.filter((acc) => acc.loginState === filter.loginState)
+  }
+  if (typeof filter.agentUsable === 'boolean') {
+    accounts = accounts.filter((acc) => Boolean(acc.agent_usable) === filter.agentUsable)
+  }
+  if (filter.search) {
+    const q = String(filter.search).trim().toLowerCase()
+    accounts = accounts.filter((acc) =>
+      `${acc.handle} ${acc.displayName} ${acc.group} tiktok official api`.toLowerCase().includes(q),
+    )
+  }
+  return accounts
+}
+
 /**
  * Facade over the Hub-provided `omnimuxOfficialSocial` Cordis seam.
  * Holds zero tokens, zero keys, and performs zero direct gateway HTTP calls.
  */
-export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
+export function createOfficialSocialService({
+  getOfficialSeam,
+  logger,
+  cacheTtlMs = DEFAULT_ACCOUNTS_CACHE_TTL_MS,
+} = {}) {
+  const effectiveCacheTtlMs = Number.isFinite(cacheTtlMs) && cacheTtlMs >= 0 ? cacheTtlMs : DEFAULT_ACCOUNTS_CACHE_TTL_MS
+  let inFlightList = null
+  let cachedList = null
+  let cacheSeq = 0
+  let lastKnownSignedIn = false
+
+  function invalidateAccountsCache() {
+    cachedList = null
+    inFlightList = null
+    cacheSeq += 1
+  }
+
   function requireSeam() {
     const seam = typeof getOfficialSeam === 'function' ? getOfficialSeam() : null
     if (!seam) {
@@ -193,56 +241,97 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
     return Boolean(typeof getOfficialSeam === 'function' && getOfficialSeam())
   }
 
+  function getCachedAccounts(filter = {}) {
+    const available = isAvailable()
+    if (!available) {
+      return { available: false, signedIn: false, accounts: [], cached: false }
+    }
+    const fresh = Boolean(cachedList && Date.now() < cachedList.expiresAt)
+    return {
+      available: true,
+      signedIn: cachedList ? cachedList.signedIn : lastKnownSignedIn,
+      accounts: fresh ? filterOfficialAccounts(cachedList.accounts, filter) : [],
+      cached: fresh,
+    }
+  }
+
   async function listAccounts(filter = {}) {
     const seam = typeof getOfficialSeam === 'function' ? getOfficialSeam() : null
     if (!seam) {
+      invalidateAccountsCache()
+      lastKnownSignedIn = false
       return { available: false, signedIn: false, accounts: [] }
     }
-    try {
-      const res = await seam.listAccounts({ provider: PROVIDER })
-      const rawRows = Array.isArray(res?.accounts) ? res.accounts : []
-      let accounts = rawRows
-        .filter((row) => row && row.id != null)
-        .map(mapRemoteAccount)
-      if (filter.platform && filter.platform !== 'all' && filter.platform !== 'tiktok') {
-        accounts = []
-      }
-      if (filter.runtimeKind && filter.runtimeKind !== 'all' && filter.runtimeKind !== 'official_api') {
-        accounts = []
-      }
-      if (filter.group && filter.group !== 'all') {
-        accounts = accounts.filter((acc) => acc.group === filter.group)
-      }
-      if (filter.status && filter.status !== 'all') {
-        accounts = accounts.filter((acc) => acc.status === filter.status)
-      }
-      if (filter.loginState && filter.loginState !== 'all') {
-        accounts = accounts.filter((acc) => acc.loginState === filter.loginState)
-      }
-      if (typeof filter.agentUsable === 'boolean') {
-        accounts = accounts.filter((acc) => Boolean(acc.agent_usable) === filter.agentUsable)
-      }
-      if (filter.search) {
-        const q = String(filter.search).trim().toLowerCase()
-        accounts = accounts.filter((acc) =>
-          `${acc.handle} ${acc.displayName} ${acc.group} tiktok official api`.toLowerCase().includes(q),
-        )
-      }
-      return { available: true, signedIn: true, accounts }
-    } catch (err) {
-      if (isNeedsSignInError(err)) {
-        logger?.debug?.('omnimux-social: official accounts skipped (not signed in)')
-        return { available: true, signedIn: false, accounts: [] }
-      }
-      logger?.warn?.('omnimux-social: failed loading official accounts', {
-        error: err instanceof Error ? err.message : String(err),
-      })
+    if (isFilterExcludingOfficial(filter)) {
+      return { available: true, signedIn: lastKnownSignedIn, accounts: [] }
+    }
+    const forceRefresh = filter.forceRefresh === true
+    const allowCache = filter.allowCache === true && !forceRefresh
+    if (allowCache && cachedList && Date.now() < cachedList.expiresAt) {
       return {
         available: true,
-        signedIn: true,
-        accounts: [],
-        error: err instanceof Error ? err.message : String(err),
+        signedIn: cachedList.signedIn,
+        accounts: filterOfficialAccounts(cachedList.accounts, filter),
       }
+    }
+    if (!forceRefresh && inFlightList) {
+      const shared = await inFlightList
+      if (!shared.available) return { available: false, signedIn: false, accounts: [] }
+      return {
+        available: true,
+        signedIn: shared.signedIn,
+        accounts: filterOfficialAccounts(shared.accounts, filter),
+        ...(shared.error ? { error: shared.error } : {}),
+      }
+    }
+    const seq = ++cacheSeq
+    const run = (async () => {
+      try {
+        const res = await seam.listAccounts({ provider: PROVIDER })
+        const rawRows = Array.isArray(res?.accounts) ? res.accounts : []
+        const accounts = rawRows
+          .filter((row) => row && row.id != null)
+          .map(mapRemoteAccount)
+        if (seq === cacheSeq) {
+          lastKnownSignedIn = true
+          if (effectiveCacheTtlMs > 0) {
+            cachedList = { signedIn: true, accounts, expiresAt: Date.now() + effectiveCacheTtlMs }
+          }
+        }
+        return { available: true, signedIn: true, accounts }
+      } catch (err) {
+        if (isNeedsSignInError(err)) {
+          logger?.debug?.('omnimux-social: official accounts skipped (not signed in)')
+          if (seq === cacheSeq) {
+            lastKnownSignedIn = false
+            if (effectiveCacheTtlMs > 0) {
+              cachedList = { signedIn: false, accounts: [], expiresAt: Date.now() + effectiveCacheTtlMs }
+            }
+          }
+          return { available: true, signedIn: false, accounts: [] }
+        }
+        logger?.warn?.('omnimux-social: failed loading official accounts', {
+          error: err instanceof Error ? err.message : String(err),
+        })
+        return {
+          available: true,
+          signedIn: lastKnownSignedIn,
+          accounts: [],
+          error: err instanceof Error ? err.message : String(err),
+        }
+      }
+    })()
+    inFlightList = run
+    try {
+      const result = await run
+      return {
+        available: result.available,
+        signedIn: result.signedIn,
+        accounts: filterOfficialAccounts(result.accounts, filter),
+        ...(result.error ? { error: result.error } : {}),
+      }
+    } finally {
+      if (inFlightList === run) inFlightList = null
     }
   }
 
@@ -261,6 +350,7 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
       if (!authUrl || !/^https:\/\//i.test(authUrl)) {
         throw new SocialError('runtime-unavailable', 'Failed to obtain TikTok OAuth URL')
       }
+      invalidateAccountsCache()
       return {
         ok: true,
         authUrl,
@@ -284,6 +374,7 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
     const seam = requireSeam()
     try {
       await seam.disconnectAccount({ id: remoteId, provider: PROVIDER })
+      invalidateAccountsCache()
       return { ok: true, accountId, remoteAccountId: remoteId }
     } catch (err) {
       if (err instanceof SocialError) throw err
@@ -325,7 +416,8 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
     if (!remoteId) throw new SocialError('invalid-input', `Invalid official account id "${accountId}"`)
     const seam = requireSeam()
     seam.setAccountMeta(remoteId, { agent_usable: Boolean(agentUsable) }, { caller: 'ui' })
-    const listed = await listAccounts()
+    invalidateAccountsCache()
+    const listed = await listAccounts({ forceRefresh: true })
     const updated = listed.accounts.find((acc) => acc.id === accountId) || null
     return { ok: true, account: updated }
   }
@@ -614,6 +706,8 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
     isOfficialAccountId,
     formatOfficialAccountId,
     parseOfficialAccountId,
+    getCachedAccounts,
+    invalidateAccountsCache,
     listAccounts,
     startConnect,
     disconnectAccount,
