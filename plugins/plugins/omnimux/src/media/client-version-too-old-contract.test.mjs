@@ -3,13 +3,21 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, it } from 'node:test'
+import { Readable } from 'node:stream'
 import { executeJevDecision } from '../decisions/execute.js'
+import { createOfficialClient } from '../official/client.js'
+import { mapOfficialError } from '../official/http-routes.js'
+import { fetchResearchVideo } from '../official/research-video.js'
+import { pickSocialPayload } from '../official/social-data.js'
 import { postReader } from '../reader/client.js'
 import { createSessionFailureTracker } from '../session/failure-context.js'
-import { OmnimuxError } from './errors.js'
+import { dispatchMediaCandidates } from './candidate-dispatch.js'
+import { registerDirectMediaRoutes } from './direct-http.js'
+import { OmnimuxError, clientVersionTooOldError } from './errors.js'
 import { executeOmnimuxMedia } from './execute.js'
 import { downloadMediaFile, getJson } from './job.js'
 import { pollOpenAiMediaTask } from './protocols/openai-media.js'
+import { generateSpeech } from './speech.js'
 import { transcribeSpeechToTextRequest } from './stt.js'
 import { isRetryablePollError, isUnknownTaskError } from './task-deadline.js'
 import { flushMediaTaskLog, resetMediaLogState } from './task-log.js'
@@ -330,5 +338,197 @@ describe('client-version-too-old classification across hub HTTP clients', () => 
       message: 'Please upgrade OmniMux client',
     })
     assert.equal(coded404.code, 'client-version-too-old')
+  })
+
+  it('generateSpeech emits top-level retryable=false and details.minVersion on HTTP 426', async () => {
+    await withIsolatedHome(async (home) => {
+      await assert.rejects(
+        () => generateSpeech({
+          route: { baseUrl: 'https://api.omnimux.ai/v1', modelId: 'tts-1' },
+          guardPlan: { byok: true, modelId: 'tts-1' },
+          payload: { input: 'hello' },
+          apiKey: 'sk-fixture',
+          dest: join(home, 'out.mp3'),
+          fetcher: async () => jsonResponse(versionTooOldBody('0.3.5'), 426),
+        }),
+        (err) => assertVersionTooOld(err, { status: 426, minVersion: '0.3.5' }),
+      )
+    })
+  })
+
+  it('pickSocialPayload maps enveloped and bare CLIENT_VERSION_TOO_OLD variants to client-version-too-old with minVersion', () => {
+    for (const payload of [
+      { ok: false, error: { code: 'CLIENT_VERSION_TOO_OLD', message: 'Please upgrade', details: { min_version: '0.3.5' } } },
+      { code: 'CLIENT_VERSION_TOO_OLD', message: 'Please upgrade', details: { min_version: '0.3.5' } },
+      { code: 'cli_version_too_old', message: 'Please upgrade', details: { min_version: '0.3.5' } },
+      { code: 'CLIENT-VERSION-TOO-OLD', message: 'Please upgrade', details: { min_version: '0.3.5' } },
+      { status: 'CLIENT_VERSION_TOO_OLD', message: 'Please upgrade', details: { min_version: '0.3.5' } },
+      { status_code: 'CLIENT_VERSION_TOO_OLD', message: 'Please upgrade', details: { min_version: '0.3.5' } },
+    ]) {
+      assert.throws(
+        () => pickSocialPayload(payload),
+        (err) => assertVersionTooOld(err, { status: 426, minVersion: '0.3.5' }),
+      )
+    }
+  })
+
+  it('mapOfficialError preserves status, code, retryable=false, and details on client-version-too-old', () => {
+    const err = clientVersionTooOldError(
+      { message: 'Please upgrade', minVersion: '0.3.5' },
+      { status: 426 },
+    )
+    assert.deepEqual(mapOfficialError(err), {
+      status: 426,
+      body: {
+        error: 'client-version-too-old',
+        code: 'client-version-too-old',
+        message: 'Please upgrade',
+        retryable: false,
+        details: { minVersion: '0.3.5' },
+      },
+    })
+  })
+
+  it('fetchResearchVideo emits retryable=false and details.minVersion for CLIENT_VERSION_TOO_OLD envelopes', async () => {
+    await assert.rejects(
+      () => fetchResearchVideo(
+        {
+          siteBaseUrl: 'https://omnimux.ai',
+          withPat: async () => ({
+            ok: false,
+            error: {
+              code: 'CLIENT_VERSION_TOO_OLD',
+              message: 'Please upgrade OmniMux client',
+              details: { min_version: '0.3.5' },
+            },
+          }),
+        },
+        { platform: 'tiktok', url: 'https://example.test/video/1' },
+      ),
+      (err) => assertVersionTooOld(err, { minVersion: '0.3.5' }),
+    )
+  })
+
+  it('createOfficialClient.withPatRaw sends client version headers and classifies HTTP 426', async () => {
+    const seenHeaders = []
+    const cases = [
+      [() => jsonResponse(versionTooOldBody('0.3.5'), 426), '0.3.5'],
+      [() => new Response('Upgrade Required', { status: 426 }), undefined],
+    ]
+    for (const [makeResponse, minVersion] of cases) {
+      const client = createOfficialClient({
+        siteBaseUrl: 'https://omnimux.ai',
+        resolveApiKey: () => 'sk-fixture',
+        resolveAccess: async () => ({ token: 'pat-fixture' }),
+        fetcher: async (_url, init) => {
+          seenHeaders.push(new Headers(init?.headers))
+          return makeResponse()
+        },
+      })
+      await assert.rejects(
+        () => client.withPatRaw('/api/media/item'),
+        (err) => assertVersionTooOld(err, { status: 426, minVersion }),
+      )
+    }
+    for (const headers of seenHeaders) {
+      assert.equal(headers.get('x-omnimux-client'), 'omnimux-hub')
+      assert.ok(headers.get('x-omnimux-client-version'))
+    }
+  })
+
+  it('dispatchMediaCandidates preserves existing details alongside minVersion on client-version-too-old', async () => {
+    await withIsolatedHome(async () => {
+      const pendingTaskRecord = createMediaTaskRecord({
+        capability: 'image',
+        model: 'test-image',
+        providerId: 'byok',
+        protocol: 'openai-media',
+        baseUrl: 'https://example.invalid/v1',
+        wireModel: 'test-image',
+        taskPath: '/v1/images/generations',
+        requestKey: '',
+      })
+      saveMediaTaskRecord(pendingTaskRecord)
+      await assert.rejects(
+        () => dispatchMediaCandidates({
+          capability: 'image',
+          route: {
+            capability: 'image',
+            providerId: 'byok',
+            protocol: 'openai-media',
+            baseUrl: 'https://example.invalid/v1',
+            modelId: 'test-image',
+            group: 'primary',
+            apiKeyEnv: 'TEST_KEY',
+            candidates: ['test-image@primary'],
+          },
+          input: {
+            runtime: {
+              async execute() {
+                throw new OmnimuxError('client-version-too-old', 'Please upgrade OmniMux client', {
+                  status: 426,
+                  retryable: false,
+                  details: { minVersion: '0.3.5', reason: 'min-client' },
+                })
+              },
+            },
+          },
+          auth: { apiKey: 'sk-fixture' },
+          pendingTaskRecord,
+          requestKey: '',
+          guardPlan: { byok: true, modelId: 'test-image' },
+          guardRequest: null,
+          finalInput: { prompt: 'draw' },
+          taskPath: '/v1/images/generations',
+          gatewayProtocol: undefined,
+          managedVideo: false,
+          isByok: true,
+          runtimeContractIndex: { index: new Map() },
+          seam: 'imageGenerate',
+          deferVisualPrompt: false,
+          wait: true,
+          promptRequired: false,
+          enrichFailure: (err) => err,
+        }),
+        (err) => {
+          assertVersionTooOld(err, { status: 426, minVersion: '0.3.5' })
+          assert.equal(err.details?.reason, 'min-client')
+          return true
+        },
+      )
+    })
+  })
+
+  it('registerDirectMediaRoutes forwards retryable=false and details.minVersion for client-version-too-old', async () => {
+    await withIsolatedHome(async (home) => {
+      let definition
+      registerDirectMediaRoutes(
+        { register(value) { definition = value } },
+        {
+          outputDir: home,
+          getConnection: () => ({ requestRejection: () => undefined }),
+          executeImage: async () => {
+            throw clientVersionTooOldError(
+              { message: '当前 OmniMux 客户端版本过旧（最低要求 0.3.5），请升级后再试。', minVersion: '0.3.5' },
+              { status: 426 },
+            )
+          },
+        },
+      )
+      const req = Readable.from([Buffer.from(JSON.stringify({ kind: 'image', prompt: 'draw', dest: join(home, 'out.png') }))])
+      req.method = 'POST'
+      const res = {
+        status: 0,
+        body: null,
+        writeHead(status) { this.status = status },
+        end(raw) { this.body = JSON.parse(raw) },
+      }
+      await definition.handler(req, res)
+      assert.equal(res.body.ok, false)
+      assert.equal(res.body.code, 'client-version-too-old')
+      assert.equal(res.body.status, 426)
+      assert.equal(res.body.retryable, false)
+      assert.equal(res.body.details?.minVersion, '0.3.5')
+    })
   })
 })

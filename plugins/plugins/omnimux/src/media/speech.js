@@ -2,7 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
-import { OmnimuxError } from './errors.js'
+import { OmnimuxError, clientVersionTooOldError } from './errors.js'
 import { assertDownloadedMediaType } from './job.js'
 import { withRoutingGroup } from './protocols/openai-media.js'
 import { splitRoutingCandidate } from './collect.js'
@@ -48,6 +48,9 @@ export async function generateSpeech(input) {
       let body
       try { body = await response.text() } catch { body = null }
       const classified = classifyQuotaFailure({ status: response.status, body })
+      if (classified.kind === 'client-version-too-old') {
+        throw clientVersionTooOldError(classified, { status: response.status })
+      }
       throw new OmnimuxError(
         classified.kind === 'other' ? 'omnimux-request-failed' : classified.code,
         classified.kind === 'other' ? `speech request failed (HTTP ${response.status})` : classified.message,

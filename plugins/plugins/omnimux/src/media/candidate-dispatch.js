@@ -1,4 +1,4 @@
-import { OmnimuxError, unwrapAdapterError } from './errors.js'
+import { OmnimuxError, clientVersionTooOldError, unwrapAdapterError } from './errors.js'
 import { hasChannelEvidence, hasGroupFailoverEvidence } from '../errors/channel-classifier.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import { createOpenAiMediaRuntime } from './protocols/openai-media.js'
@@ -246,12 +246,11 @@ export async function dispatchMediaCandidates({
       }
       const classified = classifyQuotaFailure({ error, cause: error, message: error?.message })
       if (classified.kind === 'client-version-too-old') {
+        const existingDetails = unwrapped?.details && typeof unwrapped.details === 'object' && !Array.isArray(unwrapped.details)
+          ? unwrapped.details
+          : undefined
         throw enrichFailure(
-          new OmnimuxError('client-version-too-old', classified.message, {
-            status: classified.status,
-            retryable: false,
-            ...(classified.minVersion ? { details: { minVersion: classified.minVersion } } : {}),
-          }),
+          clientVersionTooOldError(classified, { status: classified.status, details: existingDetails }),
           failOverrides,
         )
       }

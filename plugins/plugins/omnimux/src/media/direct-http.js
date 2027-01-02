@@ -860,7 +860,10 @@ export function registerDirectMediaRoutes(webServer, deps) {
           failure.recoverable = err?.ambiguous === true ? false : canRecoverMediaTask(latest)
         }
         if (typeof err?.code === 'string' && err.code.trim()) failure.code = err.code
-        if (err?.code === 'omnimux-model-unavailable' && err.details) failure.details = err.details
+        if ((err?.code === 'omnimux-model-unavailable' || err?.code === 'client-version-too-old') && err.details) {
+          failure.details = err.details
+        }
+        if (err?.code === 'client-version-too-old') failure.retryable = false
         if (typeof err?.status === 'number' && Number.isFinite(err.status)) failure.status = err.status
         const status = ['unknown-group', 'omnimux-invalid-request', 'omnimux-model-unavailable'].includes(err?.code) ? 400 : 500
         sendJson(res, status, failure)

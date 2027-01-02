@@ -150,6 +150,20 @@ export function mapOfficialError(error) {
   if (error instanceof OmnimuxError && error.code === 'needs-omnimux') {
     return { status: 401, body: { error: 'needs-omnimux', message: '请先登录 OmniMux。' } }
   }
+  if (error instanceof OmnimuxError && error.code === 'client-version-too-old') {
+    const status = typeof error.status === 'number' && Number.isFinite(error.status) ? error.status : 426
+    /** @type {Record<string, unknown>} */
+    const body = {
+      error: 'client-version-too-old',
+      code: 'client-version-too-old',
+      message: error.message,
+      retryable: false,
+    }
+    if (error.details && typeof error.details === 'object' && !Array.isArray(error.details)) {
+      body.details = error.details
+    }
+    return { status, body }
+  }
   return { status: 502, body: { error: error instanceof Error ? error.message : String(error) } }
 }
 

@@ -14,7 +14,7 @@ import {
 } from 'dsh-ui-kit/social-platforms'
 import { fetchPublicTweet } from './public-tweet.js'
 import { RESEARCH_PRIMARY_PLATFORMS, fetchResearchVideo } from './research-video.js'
-import { OmnimuxError } from '../errors/omnimux-error.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 
 export { extractShopRegion, extractTikTokShopProductId }
@@ -564,12 +564,15 @@ export function pickSocialPayload(raw) {
   const failedStatus = statuses.some((value) => {
     const numeric = Number(value)
     return numeric < 0 || numeric >= 400
-      || /^(?:error|failed|failure|denied|forbidden|unauthorized|needs-omnimux|quota-exceeded|omnimux-unconfigured)$/i.test(String(value || '').trim())
+      || /^(?:error|failed|failure|denied|forbidden|unauthorized|needs-omnimux|quota-exceeded|omnimux-unconfigured|client[-_]version[-_]too[-_]old|cli_version_too_old)$/i.test(String(value || '').trim())
   })
   const hasError = row.error && typeof row.error === 'object' ? Object.keys(row.error).length > 0 : Boolean(row.error)
   const failed = row.success === false || row.ok === false || failedStatus || hasError
   if (failed) {
     const failure = classifyQuotaFailure({ status: code, body: row })
+    if (failure.kind === 'client-version-too-old') {
+      throw clientVersionTooOldError(failure, { status: failure.status || 426 })
+    }
     if (failure.kind === 'channel-unavailable') {
       throw new OmnimuxError(failure.code, SOCIAL_DATA_CHANNEL_UNAVAILABLE_MESSAGE, {
         status: failure.status || 503,
