@@ -14,14 +14,19 @@
  *   4. `acp-cli.js` enforces `MAX_PROTOCOL_BYTES`, keeps process-group cleanup,
  *      cancels permission requests, and sends empty `clientCapabilities: {}` on
  *      `initialize` without enabling native `fs`/`terminal` capabilities.
- *   5. `acp-channel-contract.test.js` imports and iterates `KNOWN_AGENTS` and
+ *   5. Stateful runtime siblings (`acp-session-pool.js`, `acp-session-store.js`,
+ *      `acp-prompt-budget.js`, when present) perform zero sync `fs.*Sync` I/O,
+ *      and `acp-session-pool.js` preserves empty `clientCapabilities: {}`,
+ *      cancels permission requests, enforces protocol byte limits, and uses
+ *      `signalChildTree`.
+ *   6. `acp-channel-contract.test.js` imports and iterates `KNOWN_AGENTS` and
  *      contains no skipped, focused, or todo tests.
  *
  * Usage:
  *   node plugins/scripts/verify-local-cli-acp-contract.mjs
  */
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { KNOWN_AGENTS } from '../plugins/omnimux/src/agents/cli-registry.js'
@@ -449,6 +454,16 @@ function extractInitializeCallBody(codeOnly) {
   return null
 }
 
+function hasSyncFsCall(codeWithoutStrings) {
+  const match = /\b(?:readFileSync|writeFileSync|appendFileSync|mkdirSync|rmSync|rmdirSync|unlinkSync|renameSync|existsSync|statSync|lstatSync|readdirSync|realpathSync|mkdtempSync|accessSync|openSync|closeSync)\s*\(|\bfs\.[A-Za-z]+Sync\s*\(/.exec(codeWithoutStrings)
+  return match ? match[0].trim() : null
+}
+
+function hasPermissionCancelHandler(codeOnly) {
+  return /['"]session\/request_permission['"]/.test(codeOnly)
+    && /outcome\s*:\s*\{\s*outcome\s*:\s*['"]cancelled['"]\s*\}/.test(codeOnly)
+}
+
 export function validateAcpAdapterSecurityBoundaries(adapterSource) {
   const errors = []
   const { codeOnly, codeWithoutStrings } = scanJsSource(adapterSource)
@@ -465,12 +480,55 @@ export function validateAcpAdapterSecurityBoundaries(adapterSource) {
   if (!initBody || !/\bclientCapabilities\s*:\s*\{\s*\}/.test(initBody)) {
     errors.push('acp-cli: initialize call must send empty clientCapabilities ({}) without advertising native fs/terminal')
   }
+  if (!hasPermissionCancelHandler(codeOnly)) {
+    errors.push('acp-cli: must cancel incoming session/request_permission requests')
+  }
+
+  const syncCall = hasSyncFsCall(codeWithoutStrings)
+  if (syncCall) {
+    errors.push(`acp-cli: must not use synchronous filesystem I/O (${syncCall})`)
+  }
 
   // Reject any non-false assignment to native fs/terminal capability flags anywhere in live code.
   for (const match of codeWithoutStrings.matchAll(/\b(readTextFile|writeTextFile|terminal)\s*:\s*([^,\}\n]+)/g)) {
     const value = match[2].trim()
     if (value !== 'false') {
       errors.push(`acp-cli: must not enable native capability ${match[1]}: ${value}`)
+    }
+  }
+
+  return errors
+}
+
+export function validateAcpRuntimeModule(fileName, source) {
+  const errors = []
+  const { codeOnly, codeWithoutStrings } = scanJsSource(source)
+
+  const syncCall = hasSyncFsCall(codeWithoutStrings)
+  if (syncCall) {
+    errors.push(`${fileName}: must not use synchronous filesystem I/O (${syncCall})`)
+  }
+
+  for (const match of codeWithoutStrings.matchAll(/\b(readTextFile|writeTextFile|terminal)\s*:\s*([^,\}\n]+)/g)) {
+    const value = match[2].trim()
+    if (value !== 'false') {
+      errors.push(`${fileName}: must not enable native capability ${match[1]}: ${value}`)
+    }
+  }
+
+  if (fileName === 'acp-session-pool.js') {
+    const initBody = extractInitializeCallBody(codeOnly)
+    if (!initBody || !/\bclientCapabilities\s*:\s*\{\s*\}/.test(initBody)) {
+      errors.push(`${fileName}: initialize call must send empty clientCapabilities ({}) without advertising native fs/terminal`)
+    }
+    if (!hasPermissionCancelHandler(codeOnly)) {
+      errors.push(`${fileName}: must cancel incoming session/request_permission requests`)
+    }
+    if (!/>\s*maxProtocolBytes\b/.test(codeWithoutStrings) && !/>\s*MAX_PROTOCOL_BYTES\b/.test(codeWithoutStrings)) {
+      errors.push(`${fileName}: must enforce MAX_PROTOCOL_BYTES / maxProtocolBytes comparison guard`)
+    }
+    if (!/\bsignalChildTree\b/.test(codeWithoutStrings)) {
+      errors.push(`${fileName}: must terminate process trees via signalChildTree`)
     }
   }
 
@@ -488,8 +546,13 @@ export function validateContractTestSuite(testSource) {
   if (/\b(?:test|it|describe|t)\.(?:skip|only|todo)\s*\(/.test(codeWithoutStrings)) {
     errors.push('acp-channel-contract.test.js: must not contain skipped, focused, or todo tests (.skip/.only/.todo)')
   }
-  if (/\b(?:skip|todo)\s*:\s*(?!false\b)/.test(codeWithoutStrings)) {
-    errors.push('acp-channel-contract.test.js: must not pass non-false skip or todo test options')
+  // Match key: value in codeOnly so string values like { skip: 'not ready' } are inspected accurately
+  // without false-positiving on { skip: false }.
+  for (const match of codeOnly.matchAll(/\b(?:skip|todo)\s*:\s*([^,}\n]+)/g)) {
+    const rawValue = match[1].trim()
+    if (rawValue !== 'false') {
+      errors.push(`acp-channel-contract.test.js: must not pass non-false skip or todo test options (${match[0].trim()})`)
+    }
   }
 
   return errors
@@ -498,8 +561,9 @@ export function validateContractTestSuite(testSource) {
 export function runLocalCliAcpContractCheck({ pluginsRoot = DEFAULT_PLUGINS_ROOT, agents = KNOWN_AGENTS } = {}) {
   const { errors, acpAgents } = validateAcpRegistryEntries(agents)
   const contractPath = resolve(pluginsRoot, 'docs/contracts/local-agent-connection.md')
-  const adapterPath = resolve(pluginsRoot, 'plugins/omnimux/src/agents/acp-cli.js')
-  const contractTestPath = resolve(pluginsRoot, 'plugins/omnimux/src/agents/acp-channel-contract.test.js')
+  const agentsDir = resolve(pluginsRoot, 'plugins/omnimux/src/agents')
+  const adapterPath = resolve(agentsDir, 'acp-cli.js')
+  const contractTestPath = resolve(agentsDir, 'acp-channel-contract.test.js')
 
   let contractMarkdown = ''
   let adapterSource = ''
@@ -524,6 +588,16 @@ export function runLocalCliAcpContractCheck({ pluginsRoot = DEFAULT_PLUGINS_ROOT
   if (contractMarkdown) errors.push(...validateAcpContractDoc(contractMarkdown, acpAgents))
   if (adapterSource) errors.push(...validateAcpAdapterSecurityBoundaries(adapterSource))
   if (contractTestSource) errors.push(...validateContractTestSuite(contractTestSource))
+
+  for (const fileName of ['acp-session-pool.js', 'acp-session-store.js', 'acp-prompt-budget.js']) {
+    const filePath = resolve(agentsDir, fileName)
+    if (!existsSync(filePath)) continue
+    try {
+      errors.push(...validateAcpRuntimeModule(fileName, readFileSync(filePath, 'utf8')))
+    } catch (error) {
+      errors.push(`${fileName}: failed to read runtime module (${error?.code || error?.message})`)
+    }
+  }
 
   return {
     ok: errors.length === 0,

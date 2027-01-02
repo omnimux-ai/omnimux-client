@@ -3,22 +3,24 @@ import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
+import { buildPromptForPlan, planAcpTurn } from './acp-prompt-budget.js'
+import { AcpSessionPool } from './acp-session-pool.js'
 import { normalizeAcpReasoning } from './reasoning-efforts.js'
 
-const START_TIMEOUT_MS = 8_000
-const PROMPT_TIMEOUT_MS = 120_000
-const MAX_PROTOCOL_BYTES = 8 * 1024 * 1024
+export const START_TIMEOUT_MS = 8_000
+export const PROMPT_TIMEOUT_MS = 120_000
+export const MAX_PROTOCOL_BYTES = 8 * 1024 * 1024
 const MODEL_ENUMERATION_TTL_MS = 1_000
 
-function protocolError(name, detail = 'returned an invalid ACP response') {
+export function protocolError(name, detail = 'returned an invalid ACP response') {
   return new LlmError(name + ' ' + detail, 'INVALID_RESPONSE')
 }
 
-function unknownModel(name) {
+export function unknownModel(name) {
   return new LlmError('The selected model is no longer listed by ' + name, 'UNKNOWN_MODEL')
 }
 
-function validId(value) {
+export function validId(value) {
   return typeof value === 'string' && value.length > 0 && value.length <= 4096
     && value === value.trim() && !/[\p{Cc}\p{Cf}]/u.test(value)
 }
@@ -58,7 +60,7 @@ function legacyMetaReasoning(meta) {
   return normalizeAcpReasoning(entries, defaultEffort)
 }
 
-function selectableModels(session, spec) {
+export function selectableModels(session, spec) {
   const option = selectOption(session, 'model')
   const legacy = Array.isArray(session?.models?.availableModels) ? session.models.availableModels : []
   const legacyById = new Map()
@@ -200,11 +202,11 @@ function createClient(child, name) {
   }
 }
 
-function abortError(name) {
+export function abortError(name) {
   return new LlmError(name + ' request was cancelled', 'ABORTED')
 }
 
-function throwIfAborted(signal, name) {
+export function throwIfAborted(signal, name) {
   if (signal?.aborted) throw abortError(name)
 }
 
@@ -219,7 +221,7 @@ async function waitClosed(close, ms) {
   }
 }
 
-function signalChildTree(child, signal) {
+export function signalChildTree(child, signal) {
   if (process.platform !== 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
     try {
       process.kill(-child.pid, signal)
@@ -234,7 +236,7 @@ function signalChildTree(child, signal) {
   child.kill(signal)
 }
 
-async function stopChild(child, exited, name) {
+export async function stopChild(child, exited, name) {
   try {
     child.stdin.end()
     if (await waitClosed(exited, 150)) {
@@ -270,7 +272,7 @@ function acknowledged(result, field, value) {
     && (!Object.hasOwn(result, field) || result[field] === value)
 }
 
-async function applySafeMode(client, session, spec) {
+export async function applySafeMode(client, session, spec) {
   const { safeModes = [], requireSafeMode, name } = spec
   if (!safeModes.length && !requireSafeMode) return session
   const option = selectOption(session, 'mode')
@@ -389,37 +391,12 @@ export async function probeAcpCliSession(launch, spec) {
   }
 }
 
-function textPrompt(options, name) {
-  // An ordinary DSH turn carries optional tool schemas. An explicit tool
-  // requirement or advanced generation control cannot be applied through ACP.
-  if (options.reasoningEffort !== undefined && !validId(options.reasoningEffort)) {
-    throw new LlmError(name + ' does not support reasoning effort', 'UNSUPPORTED_REASONING_EFFORT')
-  }
-  if (options.temperature !== undefined
-    || options.maxTokens !== undefined || options.stop?.length
-    || (options.toolChoice !== undefined && !['auto', 'none'].includes(options.toolChoice))) {
-    throw new LlmError(name + ' supports plain text conversation controls only', 'UNSUPPORTED_OPTION')
-  }
-  const history = []
-  if (options.system) history.push({ role: 'system', text: options.system })
-  for (const message of options.messages) {
-    const parts = []
-    for (const block of message.content) {
-      if (block.type === 'text') parts.push(block.text)
-      else if (block.type !== 'reasoning' && block.type !== 'tool-addition' && block.type !== 'tool-removal') {
-        throw new LlmError(name + ' supports text messages only', 'UNSUPPORTED_CONTENT')
-      }
-    }
-    if (parts.length) history.push({ role: message.role, text: parts.join('\n') })
-  }
-  if (!history.some(({ role }) => role === 'user')) {
-    throw new LlmError(name + ' requires a user message', 'INVALID_REQUEST')
-  }
-  return 'Answer the final user message in text without using tools. The JSON contains the preceding conversation and its message roles.\n'
-    + JSON.stringify(history)
+function textPrompt(options, spec, { legacyEphemeralFormat = true } = {}) {
+  const plan = planAcpTurn({ state: null, options: { ...options, sessionId: undefined }, spec })
+  return buildPromptForPlan({ plan, spec, purpose: options.purpose, legacyEphemeralFormat }).promptText
 }
 
-async function selectModel(client, session, spec, model) {
+export async function selectModel(client, session, spec, model) {
   if (!selectableModels(session, spec).some(({ id }) => id === model)) throw unknownModel(spec.name)
   const selector = selectOption(session, 'model')
   const configId = selector?.id ?? spec.legacyModelConfigId
@@ -439,7 +416,7 @@ async function selectModel(client, session, spec, model) {
   return { ...session, models: { ...session.models, currentModelId: model } }
 }
 
-async function selectReasoningEffort(client, session, spec, reasoningEffort, model = '') {
+export async function selectReasoningEffort(client, session, spec, reasoningEffort, model = '') {
   if (reasoningEffort === undefined) return session
   if (!validId(reasoningEffort)) {
     throw new LlmError(spec.name + ' does not support reasoning effort', 'UNSUPPORTED_REASONING_EFFORT')
@@ -509,7 +486,7 @@ export async function runAcpCliText(launch, spec, { model = '', prompt, system }
   const text = textPrompt({
     system,
     messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
-  }, spec.name)
+  }, spec, { legacyEphemeralFormat: true })
   const reply = withAcpSession(launch, spec, (client, session) => promptAcp(client, session, spec, model, text))
   let answer = ''
   for await (const chunk of reply) {
@@ -518,26 +495,90 @@ export async function runAcpCliText(launch, spec, { model = '', prompt, system }
   return answer.trim()
 }
 
-function modelInfo(provider, { id, name, reasoning }) {
+function positiveContextWindow(value) {
+  return Number.isInteger(value) && value >= 1 ? value : undefined
+}
+
+function modelInfo(provider, { id, name, reasoning, contextWindow }, spec, includeContext = false) {
+  const resolvedContextWindow = includeContext
+    ? (positiveContextWindow(contextWindow) ?? positiveContextWindow(spec?.defaultContextWindow))
+    : undefined
   return {
     provider,
     id,
     name: name || id,
     inputModalities: ['text'],
+    ...(resolvedContextWindow ? { context: { contextWindow: resolvedContextWindow } } : {}),
     ...(reasoning ? { reasoning } : {}),
   }
 }
 
+const POOL_PROTOCOL_HELPERS = Object.freeze({
+  MAX_PROTOCOL_BYTES,
+  START_TIMEOUT_MS,
+  PROMPT_TIMEOUT_MS,
+  protocolError,
+  unknownModel,
+  abortError,
+  throwIfAborted,
+  validId,
+  selectableModels,
+  applySafeMode,
+  selectModel,
+  selectReasoningEffort,
+  signalChildTree,
+  stopChild,
+})
+
 export class AcpCliAdapter extends LlmAdapter {
   #modelEnumeration
+  #pool
+  #poolOptions
 
-  constructor({ spec, listModels, resolveCommand, spawnProcess, now = () => performance.now() }) {
+  constructor({
+    spec,
+    listModels,
+    resolveCommand,
+    spawnProcess,
+    stateDir,
+    idleTimeoutMs,
+    maxWorkers,
+    cancelAckTimeoutMs,
+    poolNow,
+    now = () => performance.now(),
+  }) {
     super()
     this.spec = spec
     this.readModels = listModels
     this.resolveCommand = resolveCommand
     this.spawnProcess = spawnProcess
     this.now = now
+    this.#poolOptions = {
+      spec,
+      resolveCommand: () => this.resolveCommand(),
+      spawnProcess: spawnProcess ?? spawn,
+      stateDir,
+      idleTimeoutMs,
+      maxWorkers,
+      cancelAckTimeoutMs,
+      now: poolNow ?? (() => Date.now()),
+      protocolHelpers: POOL_PROTOCOL_HELPERS,
+    }
+  }
+
+  #ensurePool() {
+    if (!this.#pool) {
+      this.#pool = new AcpSessionPool(this.#poolOptions)
+    }
+    return this.#pool
+  }
+
+  async disposeSession(sessionId) {
+    if (this.#pool) await this.#pool.disposeSession(sessionId)
+  }
+
+  async dispose() {
+    if (this.#pool) await this.#pool.dispose()
   }
 
   providerInfo(provider) {
@@ -550,7 +591,7 @@ export class AcpCliAdapter extends LlmAdapter {
     const enumeration = { provider, expiresAt: 0, entries: new Map() }
     this.#modelEnumeration = enumeration
     const rawModels = await this.readModels()
-    const models = rawModels.map((model) => modelInfo(provider, model))
+    const models = rawModels.map((model) => modelInfo(provider, model, this.spec, false))
     enumeration.entries = new Map(rawModels.map((entry) => [entry.id, entry]))
     enumeration.expiresAt = this.now() + MODEL_ENUMERATION_TTL_MS
     return models
@@ -570,17 +611,27 @@ export class AcpCliAdapter extends LlmAdapter {
       : listedEntry
     throwIfAborted(signal, name)
     if (!match) throw unknownModel(name)
-    return modelInfo(provider, match)
+    return modelInfo(provider, match, this.spec, true)
   }
 
   async *stream(options) {
     const { name } = this.spec
     throwIfAborted(options.signal, name)
     if (!validId(options.model)) throw unknownModel(name)
-    const text = textPrompt(options, name)
+    const plan = planAcpTurn({ state: null, options, spec: this.spec })
+    if (plan.mode !== 'ephemeral') {
+      yield* this.#ensurePool().streamTurn(options, () => this.resolveCommand())
+      return
+    }
+    const { promptText } = buildPromptForPlan({
+      plan,
+      spec: this.spec,
+      purpose: options.purpose,
+      legacyEphemeralFormat: !options.purpose && !options.sessionId,
+    })
     const command = await this.resolveCommand()
     const reason = yield* withAcpSession({ ...command, signal: options.signal, spawnProcess: this.spawnProcess }, this.spec,
-      (client, session) => promptAcp(client, session, this.spec, options.model, text, options.reasoningEffort))
+      (client, session) => promptAcp(client, session, this.spec, options.model, promptText, options.reasoningEffort))
     yield { type: 'finish', reason }
   }
 }

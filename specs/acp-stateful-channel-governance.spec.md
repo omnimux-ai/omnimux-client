@@ -39,7 +39,7 @@
 - 固定版本：v0.3.9（核查日期 2027-01-02）
 - 证据引用：https://github.com/dannndouglas/dsh-antigravity-acp
 - 证据等级：official-doc
-- 许可证核验：开源社区 DSH 插件；仅参考其公开文档中针对官方 `agy acp` 通道的 192 KB 截断护栏、保守 `contextWindow` 声明与本地回环 MCP 权限收口原则，未引入依赖或复制源码。
+- 许可证核验：开源社区 DSH 插件；仅参考其公开文档中针对官方 `agy acp` 通道的 192 KiB 截断护栏、保守 `contextWindow` 声明与本地回环 MCP 权限收口原则，未引入依赖或复制源码。
 - 借鉴点：走官方未修改 CLI 协议避免私有接口风控；将 Antigravity 约 192 KiB 尾部静默截断转化为约 180 KiB 前置保护线与保守上下文窗口声明以倒逼 DSH 自动压缩提前介入；禁用原生 ACP 文件/终端能力并将 DSH 工具经本地回环 MCP 回流统一审批。
 - 不采用及原因：不直接依赖外部社区插件或其专有工具搜索封装；OmniMux 已有自有回环 MCP 桥与 Hub 运行时权限护栏，须在仓内同源治理。
 - 反面样本或已知限制：社区单品牌插件的私有会话存储与工具分页策略仅围绕单一代理构建，直接依赖会引入上游漂移与供应链风险；仅保留工具往返态时仍需精细管理历史去重。
@@ -74,7 +74,7 @@
 | 阶段 | 状态 | 核心范围 | 退出标准 |
 | --- | --- | --- | --- |
 | 第 0 步：治理与门禁基线 | 当前已实现（本 PR） | L2-Heavy 决策规格、活契约升级、`cli-registry.js` 声明式元数据、静态预检与 CI 门禁、可执行契约测试与 192 KiB 截断复现夹具 | 静态门禁、契约测试与 `prepush:check --strict-research` 全部绿灯，零运行时行为改动 |
-| 第 1 期：有状态连续对话与防截断 | 规划中 | 进程常驻复用与闲置回收、Turn-1/Turn-N 增量游标、系统指令首次附加与技能目录去重、向 DSH 上报 `contextWindow`、180 KiB 前置保护线、持久化 `sessionId` 恢复、未输出取消回滚与跨模型/撤回交接摘要 | 对应品牌 `sessionMode` 切换为 `'stateful-delta'` 并通过 8 类契约测试与下述隔离 Dev 真机验收 |
+| 第 1 期：有状态连续对话与防截断 | 已实现（[#1886](https://github.com/omnimux-ai/omnimux-client/issues/1886) / [第 1 期规格](acp-stateful-channel-phase1.spec.md)） | 进程常驻复用与闲置回收、Turn-1/Turn-N 增量游标、系统指令首次附加与技能目录去重、向 DSH 上报嵌套 `context.contextWindow` 与隔离自动压缩、180 KiB 前置保护线、持久化 `sessionId` 恢复、未输出取消回滚与跨模型/撤回交接摘要 | 对应品牌 `sessionMode` 切换为 `'stateful-delta'` 并通过 8 类契约测试与下述隔离 Dev 真机验收 |
 | 第 2 期：主聊天本地工具桥与多模态 | 规划中 | 关闭外部代理原生文件/终端执行，将 OmniMux 业务工具经本地鉴权回环 MCP 桥回流统一权限审批与 `runtime-guard.js`，补齐图片输入并评估与 `omnimux-bots` 运行时收敛 | 权限拒绝、审批回流、多模态与跨插件边界测试全绿并完成隔离 Dev 真机验收 |
 
 ## 第 1/2 期隔离 Dev 真机验收清单

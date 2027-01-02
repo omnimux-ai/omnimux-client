@@ -136,7 +136,7 @@ test('Qwen adapter selects the exact ACP ID and streams role-preserving conversa
   })
   const adapter = adapterFor(process)
   assert.deepEqual(await adapter.resolveModel('qwen-cli', model), {
-    provider: 'qwen-cli', id: model, name: 'Qwen Coding', inputModalities: ['text'],
+    provider: 'qwen-cli', id: model, name: 'Qwen Coding', inputModalities: ['text'], context: { contextWindow: 128_000 },
   })
   const messages = [message('system', 'Be brief'), message('user', 'Say hello'), message('assistant', 'Hello'), message('user', 'Now answer in Chinese')]
   const chunks = await collect(adapter.stream({ provider: 'qwen-cli', model, messages, tools: [{ name: 'optional_fixture_tool' }] }))

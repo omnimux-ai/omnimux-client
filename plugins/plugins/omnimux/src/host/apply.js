@@ -224,6 +224,7 @@ export function apply(ctx, config = {}) {
     modelKeys,
     accountCatalog,
     hubEvents,
+    homeDir,
     onOmnimuxSettingsChanged: () => ffmpegResolver?.invalidate(),
   })
   const listCatalog = modelSync.listCatalog
