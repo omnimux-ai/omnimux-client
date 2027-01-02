@@ -57,6 +57,8 @@ export interface ToolViewportPanInput {
   bottomAllowancePx?: number;
   /** Preferred screen-px width of a centered bottom panel or ConfigPanel. */
   panelWidthPx?: number;
+  /** Keep the bottom panel footer visible when the combined stack exceeds availH. */
+  preferBottomVisible?: boolean;
   safeTopPx?: number;
   safeBottomPx?: number;
   safeHorizontalPx?: number;
@@ -164,6 +166,7 @@ export function planToolViewportPan(input: ToolViewportPanInput): ToolViewportPa
     topAllowancePx = 0,
     bottomAllowancePx = 0,
     panelWidthPx = 0,
+    preferBottomVisible = false,
     safeTopPx = DEFAULT_SAFE_TOP_PX,
     safeBottomPx = DEFAULT_SAFE_BOTTOM_INLINE_PX,
     safeHorizontalPx = DEFAULT_SAFE_HORIZONTAL_PX,
@@ -254,10 +257,17 @@ export function planToolViewportPan(input: ToolViewportPanInput): ToolViewportPa
 
   let dy = 0;
   if (boxHeight >= availH) {
-    // When the combined stack still exceeds the viewport at floorZoom, keep
-    // the top capsule / card header inside safeTop instead of clipping both ends.
-    const shift = safeTop - boxTop;
-    if (Math.abs(shift) > tolerancePx) dy = shift;
+    if (preferBottomVisible && bottomAllowance > 0 && bottomAllowance <= availH) {
+      // Bottom-anchored ConfigPanel: keep the full bottom panel (and submit
+      // footer) inside [safeTop, safeBottomEdge] instead of pushing it off-screen.
+      const shift = safeBottomEdge - boxBottom;
+      if (Math.abs(shift) > tolerancePx) dy = shift;
+    } else {
+      // When the combined stack still exceeds the viewport at floorZoom, keep
+      // the top capsule / card header inside safeTop instead of clipping both ends.
+      const shift = safeTop - boxTop;
+      if (Math.abs(shift) > tolerancePx) dy = shift;
+    }
   } else if (boxTop < safeTop - tolerancePx) {
     dy = safeTop - boxTop;
   } else if (boxBottom > safeBottomEdge + tolerancePx) {

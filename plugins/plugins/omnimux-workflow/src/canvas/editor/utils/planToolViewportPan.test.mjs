@@ -429,7 +429,7 @@ test('panViewportForTool handles containerRect offset, zoom != 1, normal-flow vi
   }
   assert.deepEqual(results, [-30, -30]);
 
-  // 3. Downstream ConfigPanelShell uses safeBottomPx = 92; missing nodeEl falls back cleanly
+  // 3. Downstream ConfigPanelShell yields the global dock (safeBottomPx = 24); missing nodeEl falls back cleanly
   const configPanel = { getBoundingClientRect: () => makeRect(365, 562, 420, 140) };
   const downstreamNodeEl = {
     getBoundingClientRect: () => makeRect(400, 250, 350, 300),
@@ -449,8 +449,8 @@ test('panViewportForTool handles containerRect offset, zoom != 1, normal-flow vi
         getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
         setViewport: (vp) => calls.push(vp),
       });
-      // bottom = 702 vs safeBottomEdge = 720 - 92 = 628 -> dy = -74
-      assert.equal(calls[0].y, -74);
+      // bottom = 702 vs safeBottomEdge = 720 - 24 = 696 -> dy = -6
+      assert.equal(calls[0].y, -6);
     },
   );
 
@@ -467,14 +467,77 @@ test('panViewportForTool handles containerRect offset, zoom != 1, normal-flow vi
         getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
         setViewport: (vp) => calls.push(vp),
       });
-      // Fallback bottomAllowance = 180 -> bottom = 550 + 180 = 730 vs 628 -> dy = -102
+      // Fallback bottomAllowance = 180 -> bottom = 550 + 180 = 730 vs 696 -> dy = -34
       assert.equal(didPan, true);
-      assert.equal(calls[0].y, -102);
+      assert.equal(calls[0].y, -34);
     },
   );
 });
 
-test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools without affecting comfy fullscreen', () => {
+test('planToolViewportPan: preferBottomVisible keeps tall portrait node ConfigPanel footer inside viewport', () => {
+  // Portrait card (600px) + tall ConfigPanel (529px) on 860px canvas at zoom 1 -> clamps to 0.65 (boxH = 967 > availH = 760)
+  const planBottom = planToolViewportPan({
+    nodeBounds: { x: 300, y: 120, width: 350, height: 600 },
+    viewport: { x: 0, y: 0, zoom: 1 },
+    containerWidth: 1440,
+    containerHeight: 860,
+    topAllowancePx: 48,
+    bottomAllowancePx: 529,
+    panelWidthPx: 600,
+    safeBottomPx: DEFAULT_SAFE_BOTTOM_INLINE_PX,
+    preferBottomVisible: true,
+  });
+  assert.equal(planBottom.pan, true);
+  assert.equal(planBottom.viewport.zoom, DEFAULT_MIN_FIT_ZOOM);
+  const bottomEdge = (120 + 600) * planBottom.viewport.zoom + planBottom.viewport.y + 529;
+  assert.ok(Math.abs(bottomEdge - (860 - DEFAULT_SAFE_BOTTOM_INLINE_PX)) < 1);
+
+  // Default inline mode (preferBottomVisible: false) stays top-pinned at safeTopPx
+  const planTop = planToolViewportPan({
+    nodeBounds: { x: 300, y: 120, width: 350, height: 600 },
+    viewport: { x: 0, y: 0, zoom: 1 },
+    containerWidth: 1440,
+    containerHeight: 860,
+    topAllowancePx: 48,
+    bottomAllowancePx: 529,
+    panelWidthPx: 600,
+    safeBottomPx: DEFAULT_SAFE_BOTTOM_INLINE_PX,
+  });
+  assert.equal(planTop.pan, true);
+  const topEdge = 120 * planTop.viewport.zoom + planTop.viewport.y - 48;
+  assert.ok(Math.abs(topEdge - DEFAULT_SAFE_TOP_PX) < 1);
+});
+
+test('panViewportForTool derives draft node height from DOM rect when measured/nodeHeight are absent', () => {
+  const plainEditor = { getBoundingClientRect: () => makeRect(0, 0, 1440, 860) };
+  // Actual rendered draft card is 180px tall (not fallback 350px) at zoom 1, with 500px panel directly below it
+  const draftPanel = { getBoundingClientRect: () => makeRect(300, 692, 600, 500) };
+  const draftNodeEl = {
+    getBoundingClientRect: () => makeRect(425, 500, 350, 180),
+    closest: () => plainEditor,
+    querySelector: (sel) => (sel === '.wf-panel-shell' ? draftPanel : null),
+  };
+  withMockDom(
+    {
+      document: { querySelector: (sel) => (sel.includes('[data-id="n-draft"]') ? draftNodeEl : plainEditor) },
+      window: { matchMedia: () => ({ matches: false }) },
+    },
+    () => {
+      const calls = [];
+      const didPan = panViewportForTool({
+        target: { nodeId: 'n-draft', carrier: 'downstream', panelWidthPx: 600 },
+        nodes: [{ id: 'n-draft', position: { x: 425, y: 500 }, data: {} }],
+        getViewport: () => ({ x: 0, y: 0, zoom: 1 }),
+        setViewport: (vp) => calls.push(vp),
+      });
+      assert.equal(didPan, true);
+      // node bottom 680 + measured allowance (1192 - 680 = 512) -> boxBottom = 1192 vs safeBottomEdge = 836 -> dy = -356
+      assert.equal(calls[0].y, -356);
+    },
+  );
+});
+
+test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools and .wf-panel-shell while keeping dock menus visible', () => {
   const baseBlock = themeCss.match(/\.wf-canvas-toolbar\s*\{[^}]+\}/);
   assert.ok(baseBlock, 'missing base .wf-canvas-toolbar block');
   assert.match(baseBlock[0], /z-index:\s*20\s*;/);
@@ -489,14 +552,20 @@ test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools wi
   ]) {
     assert.ok(themeCss.includes(`[${attr}]`), `missing :has() trigger for ${attr}`);
   }
+  assert.ok(themeCss.includes('.wf-panel-shell'), 'missing :has() trigger for .wf-panel-shell');
+  assert.match(
+    themeCss,
+    /:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)/,
+    'expected dock menu open guard so hotkey N / pointer-mode menu stays visible',
+  );
 
   assert.match(
     themeCss,
-    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.react-flow\s*\{[^}]*z-index:\s*15\s*!important\s*;/,
+    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.wf-panel-shell[\s\S]*?:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)[\s\S]*?\.react-flow\s*\{[^}]*z-index:\s*15\s*!important\s*;/,
   );
   assert.match(
     themeCss,
-    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.wf-canvas-toolbar\s*\{[^}]*z-index:\s*5\s*;[^}]*opacity:\s*0\s*;[^}]*pointer-events:\s*none\s*;[^}]*visibility:\s*hidden\s*;/,
+    /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)[\s\S]*?\.wf-panel-shell[\s\S]*?:not\(:has\(\.wf-canvas-toolbar \.wf-node-menu--dock,\s*\.wf-canvas-toolbar__mode-menu\)\)[\s\S]*?\.wf-canvas-toolbar\s*\{[^}]*z-index:\s*5\s*;[^}]*opacity:\s*0\s*;[^}]*pointer-events:\s*none\s*;[^}]*visibility:\s*hidden\s*;/,
   );
 
   const reducedMotionBlocks = [...themeCss.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[\s\S]*?\n\}/g)].map((m) => m[0]);
@@ -506,8 +575,19 @@ test('workbench-theme.css yields .wf-canvas-toolbar below active inline tools wi
       (block) =>
         /\.wf-canvas-toolbar,/.test(block)
         && /\.wf-canvas-root:not\(\.wf-canvas-root--comfy-fullscreen\)/.test(block)
+        && /\.wf-panel-shell/.test(block)
+        && /\.wf-node-menu--dock/.test(block)
         && /transition:\s*none;/.test(block),
     ),
-    'expected prefers-reduced-motion block to disable transitions on both base and yielded .wf-canvas-toolbar',
+    'expected prefers-reduced-motion block to disable transitions on base and yielded .wf-canvas-toolbar including .wf-panel-shell',
   );
+});
+
+test('MaterialNode wires centralized showConfigPanel auto-pan and rAF-deferred ResizeObserver', () => {
+  const materialNodeSrc = readFileSync(join(here, '../components/MaterialNode/index.tsx'), 'utf8');
+  assert.match(materialNodeSrc, /const showConfigPanel = Boolean\(panelVisible && !isSrtSubtitle && !hasImageInlineSlots\);/);
+  assert.match(materialNodeSrc, /carrier:\s*'downstream',\s*panelWidthPx:\s*configPanelWidthRef\.current/);
+  assert.match(materialNodeSrc, /findCanvasNodeElement\(id\)\?\.querySelector<HTMLElement>\('\.wf-panel-shell'\)/);
+  assert.match(materialNodeSrc, /if \(primaryPointerDown \|\| draggingRef\.current\) return;/);
+  assert.match(materialNodeSrc, /if \(nextHeight > lastHeight \+ 24\)[\s\S]*?resizeRaf = requestAnimationFrame\(/);
 });
