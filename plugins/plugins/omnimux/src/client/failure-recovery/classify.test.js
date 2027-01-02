@@ -65,6 +65,42 @@ describe('classifyTurnFailure', () => {
       'rate_limit',
     )
     assert.equal(
+      classifyTurnFailure({ node: { code: 'SERVER', message: '503 upstream error' }, hostFailure: { status: 503 } }).category,
+      'server_error',
+    )
+    assert.equal(
+      classifyTurnFailure({ node: { code: 'SERVER', message: 'too many requests' }, hostFailure: { status: 429 } }).category,
+      'rate_limit',
+    )
+    assert.equal(
+      classifyTurnFailure({
+        node: { code: 'SERVER', message: '503 model_not_found: gpt-6.1-sol' },
+        hostFailure: { channelType: 'byok', provider: 'byok-openai', model: 'gpt-6.1-sol', status: 503 },
+      }).category,
+      'model_not_found',
+    )
+    assert.equal(
+      classifyTurnFailure({
+        node: { code: 'UNKNOWN_MODEL', message: 'not found' },
+        hostFailure: { channelType: 'byok', provider: 'byok-openai', model: 'gpt-6.1-sol', status: 503 },
+      }).category,
+      'model_not_found',
+    )
+    assert.equal(
+      classifyTurnFailure({
+        node: { code: 'CHANNEL_UNAVAILABLE', message: '分组 default 下模型 x 无可用渠道' },
+        hostFailure: { channelType: 'official', provider: 'omnimux', model: 'x', status: 503 },
+      }).category,
+      'channel_unavailable',
+    )
+    assert.equal(
+      classifyTurnFailure({
+        node: { code: 'SERVER', message: '无可用渠道' },
+        hostFailure: { channelType: 'byok', provider: 'byok-openai', model: 'x', status: 503 },
+      }).category,
+      'channel_unavailable',
+    )
+    assert.equal(
       classifyTurnFailure({ node: { code: 'TIMEOUT' } }).category,
       'transient',
     )

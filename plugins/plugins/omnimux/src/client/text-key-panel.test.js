@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { TEXT_KEY_PROVIDERS, providerById } from './text-key-providers.js'
+import { SUBSCRIPTION_PROVIDERS } from '../agents/cli-credential-import.js'
 import { DEFAULT_PROVIDER_ENDPOINTS } from '../byok/http.js'
 import { BYOK_PROVIDERS } from '../settings/runtime-mode.js'
 
@@ -35,6 +36,25 @@ describe('first-run text key providers', () => {
       assert.ok(BYOK_PROVIDERS.includes(item.id), `${item.id} must be accepted by the server`)
       assert.equal(DEFAULT_PROVIDER_ENDPOINTS[item.id], item.endpoint, item.id)
     }
+  })
+
+  it('excludes retired gateway models from BYOK and subscription default presets', () => {
+    const retired = new Set(['gpt-6.1-sol', 'gemini-3.8-flash', 'claude-opus-5'])
+    for (const item of TEXT_KEY_PROVIDERS) {
+      for (const model of item.models) {
+        assert.equal(retired.has(model), false, `${item.id} must not list retired model ${model}`)
+      }
+    }
+    for (const spec of Object.values(SUBSCRIPTION_PROVIDERS)) {
+      for (const model of spec.preferredDefaultModels) {
+        assert.equal(retired.has(model), false, `${spec.agentId} must not prefer retired model ${model}`)
+      }
+    }
+    assert.equal(providerById('anthropic').models[0], 'claude-opus-5-6')
+    assert.equal(providerById('openai').models[0], 'gpt-6.2-sol')
+    assert.equal(providerById('azure').models[0], 'gpt-6.2-sol')
+    assert.equal(providerById('google').models[0], 'gemini-4-hydrogen')
+    assert.equal(providerById('aihubmix').models[0], 'claude-sonnet-5-6')
   })
 })
 

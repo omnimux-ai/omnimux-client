@@ -29,7 +29,8 @@ function formatDuration(durationMs) {
   return `${(durationMs / 1000).toFixed(1)}s`
 }
 
-function copyForCategory(category, node, t) {
+function copyForCategory(info, node, t, hasAlternates = false) {
+  const { category, channelType, model } = info
   switch (category) {
     case 'quota':
       return {
@@ -59,12 +60,53 @@ function copyForCategory(category, node, t) {
         primaryLabel: t('failureRecovery.contextAction'),
         altHeading: t('failureRecovery.altHeadingLargerContext'),
       }
+    case 'model_not_found':
+      return {
+        title: t('failureRecovery.modelNotFoundTitle'),
+        desc: channelType === 'byok'
+          ? (model
+              ? t('failureRecovery.modelNotFoundDescByokNamed', { model })
+              : t('failureRecovery.modelNotFoundDescByok'))
+          : channelType === 'official'
+            ? t('failureRecovery.modelNotFoundDescOfficial')
+            : t('failureRecovery.modelNotFoundDescGeneric'),
+        primaryLabel: hasAlternates ? t('failureRecovery.switchModelAction') : t('failureRecovery.retryCurrent'),
+        altHeading: t('failureRecovery.altHeadingOtherModel'),
+      }
+    case 'channel_unavailable':
+      return {
+        title: t('failureRecovery.channelUnavailableTitle'),
+        desc: channelType === 'byok'
+          ? t('failureRecovery.channelUnavailableDescByok')
+          : channelType === 'official'
+            ? t('failureRecovery.channelUnavailableDescOfficial')
+            : t('failureRecovery.channelUnavailableDescGeneric'),
+        primaryLabel: t('failureRecovery.retryCurrent'),
+        altHeading: t('failureRecovery.altHeadingSameTier'),
+      }
     case 'rate_limit':
       return {
         title: t('failureRecovery.rateLimitTitle'),
-        desc: t('failureRecovery.rateLimitDesc'),
+        desc: channelType === 'byok'
+          ? t('failureRecovery.rateLimitDescByok')
+          : channelType === 'local-cli'
+            ? t('failureRecovery.rateLimitDescLocalCli')
+            : channelType === 'official'
+              ? t('failureRecovery.rateLimitDesc')
+              : t('failureRecovery.rateLimitDescGeneric'),
         primaryLabel: t('failureRecovery.retryCurrent'),
         altHeading: t('failureRecovery.altHeadingSameTier'),
+      }
+    case 'server_error':
+      return {
+        title: t('failureRecovery.serverErrorTitle'),
+        desc: channelType === 'byok'
+          ? t('failureRecovery.serverErrorDescByok')
+          : channelType === 'official'
+            ? t('failureRecovery.serverErrorDescOfficial')
+            : t('failureRecovery.serverErrorDescGeneric'),
+        primaryLabel: t('failureRecovery.retryCurrent'),
+        altHeading: t('failureRecovery.altHeadingOtherModel'),
       }
     case 'transient':
       return {
@@ -276,7 +318,6 @@ export function TurnFailureRecoveryCard({
   const dirState = useSyncExternalStore(subscribeDir, getDirSnapshot, getDirSnapshot)
 
   const info = useMemo(() => classifyTurnFailure({ node, hostFailure }), [hostFailure, node])
-  const copy = useMemo(() => copyForCategory(info.category, turnNode, t), [info.category, turnNode, t])
 
   const alternates = useMemo(() => {
     if (!isLatest) return { recommended: [], moreGroups: [], totalAvailable: 0 }
@@ -287,6 +328,11 @@ export function TurnFailureRecoveryCard({
       category: info.category,
     })
   }, [dirState?.groups, info.category, info.model, info.provider, isLatest])
+
+  const copy = useMemo(
+    () => copyForCategory(info, turnNode, t, alternates.totalAvailable > 0),
+    [alternates.totalAvailable, info, t, turnNode],
+  )
 
   const triggerRetry = useCallback(async (labelText, existingGen) => {
     const gen = typeof existingGen === 'number' ? existingGen : (actionGenRef.current += 1)
@@ -498,8 +544,12 @@ export function TurnFailureRecoveryCard({
         })
       return
     }
+    if (info.category === 'model_not_found' && alternates.totalAvailable > 0) {
+      setPopoverOpen(true)
+      return
+    }
     void triggerRetry(t('failureRecovery.retrying'))
-  }, [cancelCooldown, info.category, runCompact, sessionId, t, triggerRetry])
+  }, [alternates.totalAvailable, cancelCooldown, info.category, runCompact, sessionId, t, triggerRetry])
 
   // Historical older turn: compact single-line collapsed error row.
   if (!isLatest) {
@@ -681,7 +731,7 @@ export function TurnFailureRecoveryCard({
           <div className="omx-fr-alt-label">{copy.altHeading}</div>
           <div className="omx-fr-alt-row">
             {alternates.recommended.map((entry) => {
-              const chTag = info.category === 'rate_limit' && entry.channelType === 'official'
+              const chTag = info.category === 'rate_limit' && info.channelType === 'official' && entry.channelType === 'official'
                 ? ''
                 : shortChannelTag(entry.channelType, t)
               return (

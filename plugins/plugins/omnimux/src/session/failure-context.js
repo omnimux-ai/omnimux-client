@@ -46,9 +46,41 @@ const PRESERVED_DSH_CODES = new Set([
   'ACCOUNT_TOKEN_INVALID',
   'INVALID_CREDENTIAL',
   'MISSING_CREDENTIAL',
+  'UNKNOWN_MODEL',
+  'MODEL_NOT_FOUND',
   'OVERLOADED',
   'CHANNEL_UNAVAILABLE',
 ])
+
+const MODEL_NOT_FOUND_CODES = new Set(['MODEL_NOT_FOUND', 'model_not_found', 'UNKNOWN_MODEL'])
+const MODEL_NOT_FOUND_TEXT_RE = /\bmodel[_\s-]*not[_\s-]*found\b|\bunknown[\s_-]+model\b|\bmodel\s+["'`]?[\w.:/-]+["'`]?\s+(?:does not exist|not found|is not supported|unavailable)\b|模型不存在|未找到模型|不支持该模型|模型已下架/i
+
+/**
+ * Detect deterministic missing/retired-model failures that must not be retried
+ * under DSH's default `SERVER` retry policy (since gateways often emit HTTP 503
+ * `model_not_found`, which `dsh-llm-pi-ai` folds into `code: 'SERVER'`).
+ * @param {unknown} failure
+ * @returns {boolean}
+ */
+export function isModelNotFoundFailure(failure) {
+  if (!failure || typeof failure !== 'object') return false
+  const rec = /** @type {Record<string, unknown>} */ (failure)
+  const code = typeof rec.code === 'string' ? rec.code.trim() : ''
+  if (MODEL_NOT_FOUND_CODES.has(code)) return true
+  const message = typeof rec.message === 'string' ? rec.message : ''
+  if (MODEL_NOT_FOUND_TEXT_RE.test(message)) return true
+  const nested = rec.error
+  if (nested && typeof nested === 'object') {
+    const nestedCode = typeof /** @type {Record<string, unknown>} */ (nested).code === 'string'
+      ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (nested).code).trim()
+      : ''
+    const nestedMessage = typeof /** @type {Record<string, unknown>} */ (nested).message === 'string'
+      ? /** @type {string} */ (/** @type {Record<string, unknown>} */ (nested).message)
+      : ''
+    if (MODEL_NOT_FOUND_CODES.has(nestedCode) || MODEL_NOT_FOUND_TEXT_RE.test(nestedMessage)) return true
+  }
+  return false
+}
 
 const LOCAL_PATH_RE = /(?:\/(?:Users|home|private|var|tmp|opt|etc)\/[^\s"'`,;)\]}]+|[A-Za-z]:\\[^\s"'`,;)\]}]+)/g
 
@@ -267,6 +299,13 @@ export function sanitizeFailureRecord(raw) {
 
 function normalizeFailureCode(rawCode, rawMessage, rawError, status) {
   const explicit = cleanCode(rawCode)
+  if (isModelNotFoundFailure({ code: explicit, message: rawMessage, error: rawError })) {
+    if (!explicit || explicit === 'SERVER' || explicit === 'CHANNEL_UNAVAILABLE') {
+      return 'UNKNOWN_MODEL'
+    }
+    if (PRESERVED_DSH_CODES.has(explicit)) return explicit
+    return 'UNKNOWN_MODEL'
+  }
   if (explicit && PRESERVED_DSH_CODES.has(explicit)) return explicit
 
   const channel = classifyChannelFailure({ code: explicit, message: rawMessage, error: rawError })
@@ -464,6 +503,71 @@ export function mountSessionFailureTracker(ctx, options = {}) {
   const disposers = []
 
   if (typeof ctx?.on === 'function') {
+    const offStream = ctx.on('llm/stream', (_options, next) => {
+      const rewriteThrown = (error) => {
+        if (!error || typeof error !== 'object') return error
+        const failure = error.failure && typeof error.failure === 'object' ? error.failure : null
+        const code = typeof error.code === 'string' ? error.code : (typeof failure?.code === 'string' ? failure.code : '')
+        if (code !== 'SERVER' || !isModelNotFoundFailure(failure ?? error)) return error
+        const nextFailure = failure ? { ...failure, code: 'UNKNOWN_MODEL' } : undefined
+        const codeDesc = Object.getOwnPropertyDescriptor(error, 'code')
+        const failureDesc = failure ? Object.getOwnPropertyDescriptor(error, 'failure') : undefined
+        const canMutateCode = !codeDesc || codeDesc.writable === true
+        const canMutateFailure = !failure || !failureDesc || failureDesc.writable === true
+        if (canMutateCode && canMutateFailure) {
+          error.code = 'UNKNOWN_MODEL'
+          if (nextFailure) error.failure = nextFailure
+          return error
+        }
+        const clone = Object.create(Object.getPrototypeOf(error))
+        for (const key of Reflect.ownKeys(error)) {
+          if (key === 'code' || key === 'failure') continue
+          const desc = Object.getOwnPropertyDescriptor(error, key)
+          if (desc) Object.defineProperty(clone, key, desc)
+        }
+        Object.defineProperty(clone, 'code', { value: 'UNKNOWN_MODEL', enumerable: true, configurable: true })
+        if (nextFailure) {
+          Object.defineProperty(clone, 'failure', { value: nextFailure, enumerable: true, configurable: true })
+        }
+        return clone
+      }
+      let stream
+      try {
+        stream = next()
+      } catch (error) {
+        throw rewriteThrown(error)
+      }
+      if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') return stream
+      return (async function* () {
+        try {
+          for await (const chunk of stream) {
+            if (
+              chunk?.type === 'finish'
+              && chunk.reason?.kind === 'error'
+              && chunk.reason.failure?.code === 'SERVER'
+              && isModelNotFoundFailure(chunk.reason.failure)
+            ) {
+              yield {
+                ...chunk,
+                reason: {
+                  ...chunk.reason,
+                  failure: {
+                    ...chunk.reason.failure,
+                    code: 'UNKNOWN_MODEL',
+                  },
+                },
+              }
+              return
+            }
+            yield chunk
+          }
+        } catch (error) {
+          throw rewriteThrown(error)
+        }
+      })()
+    })
+    if (typeof offStream === 'function') disposers.push(offStream)
+
     const offFinish = ctx.on('agent/request-finish', (payload, next) => {
       try {
         const sessionId = resolveSessionId(payload?.agent?.session) ?? resolveSessionId(payload)

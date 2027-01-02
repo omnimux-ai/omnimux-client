@@ -8,8 +8,15 @@ import { hasQuotaEvidence } from '../../errors/quota-classifier.js'
 
 const LOCAL_CLI_PROVIDER_IDS = new Set(['claude-code', 'codex', 'openai-codex', 'gemini-cli', 'kimi-coding'])
 const CONTEXT_OVERFLOW_RE = /context[\s_-]*(?:length|window|limit)|maximum context|too many tokens|prompt is too long|token limit|image.*too large|request too large|payload too large/i
+const MODEL_NOT_FOUND_RE = /\bmodel[_\s-]*not[_\s-]*found\b|\bunknown[\s_-]+model\b|\bmodel\s+["'`]?[\w.:/-]+["'`]?\s+(?:does not exist|not found|is not supported|unavailable)\b|模型不存在|未找到模型|不支持该模型|模型已下架/i
 const LARGE_CONTEXT_MODEL_RE = /(?:gemini|claude|gpt-5|gpt-4\.1|o3|o4|qwen|deepseek)/i
 const FLAGSHIP_MODEL_RE = /(?:claude-sonnet|claude-opus|gpt-5|gpt-4\.1|gpt-4o|gemini-2\.5-pro|gemini-3|deepseek-v3|deepseek-v4|deepseek-r1|qwen3)/i
+
+function isModelNotFoundEvidence({ code, message }) {
+  const normalizedCode = String(code || '').trim().toUpperCase()
+  if (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'UNKNOWN_MODEL') return true
+  return MODEL_NOT_FOUND_RE.test(String(message || ''))
+}
 
 /**
  * Infer a provider's channel class on the client without importing Host-only modules.
@@ -49,7 +56,7 @@ export function unwrapTurnErrorNode(node) {
  * Classify a terminal turn failure using structured Host context and DSH node data.
  * @param {{ node?: Record<string, any> | null, hostFailure?: Record<string, any> | null }} input
  * @returns {{
- *   category: 'quota' | 'signed_out' | 'byok_auth' | 'context_overflow' | 'rate_limit' | 'transient' | 'auth' | 'generic',
+ *   category: 'quota' | 'signed_out' | 'byok_auth' | 'context_overflow' | 'model_not_found' | 'channel_unavailable' | 'rate_limit' | 'server_error' | 'transient' | 'auth' | 'generic',
  *   tone: 'warn' | 'error',
  *   code: string,
  *   channelType: 'official' | 'byok' | 'local-cli' | 'unknown',
@@ -118,13 +125,22 @@ export function classifyTurnFailure({ node = null, hostFailure = null } = {}) {
   ) {
     category = 'context_overflow'
   } else if (
+    isModelNotFoundEvidence({ code, message })
+  ) {
+    category = 'model_not_found'
+  } else if (
     code === 'RATE_LIMIT'
-    || code === 'SERVER'
-    || code === 'CHANNEL_UNAVAILABLE'
     || code === 'OVERLOADED'
-    || hasChannelEvidence({ code, message })
+    || status === 429
   ) {
     category = 'rate_limit'
+  } else if (
+    code === 'CHANNEL_UNAVAILABLE'
+    || hasChannelEvidence({ code, message })
+  ) {
+    category = 'channel_unavailable'
+  } else if (code === 'SERVER') {
+    category = 'server_error'
   } else if (
     code === 'TIMEOUT'
     || code === 'TRANSPORT'
@@ -199,7 +215,7 @@ export function selectAlternateModels({
 } = {}) {
   const limit = Number.isInteger(maxCount) && maxCount > 0
     ? maxCount
-    : (category === 'rate_limit' ? 3 : 2)
+    : (category === 'rate_limit' || category === 'model_not_found' || category === 'channel_unavailable' ? 3 : 2)
   const failedP = String(failedProvider || '').trim().toLowerCase()
   const failedM = String(failedModel || '').trim().toLowerCase()
   const failedKey = failedP && failedM ? `${failedP}/${failedM}` : ''
