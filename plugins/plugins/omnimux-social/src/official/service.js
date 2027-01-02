@@ -39,6 +39,44 @@ function buildCapabilityBadges(caps) {
   return out
 }
 
+function sanitizeHttpsUrl(raw) {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text) return null
+  try {
+    const parsed = new URL(text)
+    if (parsed.protocol !== 'https:') return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
+function sanitizeAvatarUrl(raw, remoteId) {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text) return null
+  const httpsUrl = sanitizeHttpsUrl(text)
+  if (httpsUrl) return httpsUrl
+  const expectedLocal = `/omnimux/accounts/${encodeURIComponent(String(remoteId ?? ''))}/avatar`
+  return text === expectedLocal ? text : null
+}
+
+function sleepWithAbort(ms, signal) {
+  if (!ms || ms <= 0 || signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer)
+      resolve()
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener?.('abort', onAbort)
+      resolve()
+    }, ms)
+    signal?.addEventListener?.('abort', onAbort, { once: true })
+  })
+}
+
 function mapRemoteAccount(row) {
   const remoteAccountId = String(row.id)
   const id = formatOfficialAccountId(remoteAccountId)
@@ -60,7 +98,7 @@ function mapRemoteAccount(row) {
     platform: 'tiktok',
     handle,
     displayName,
-    avatarUrl: typeof row.avatar_url === 'string' && row.avatar_url ? row.avatar_url : null,
+    avatarUrl: sanitizeAvatarUrl(row.avatar_url, remoteAccountId),
     group: typeof row.group === 'string' && row.group.trim() ? row.group.trim() : 'default',
     status: 'active',
     loginState,
@@ -113,9 +151,9 @@ function resolveRemotePostStatus(postObj) {
     postObj?.tiktok_status || postObj?.publish_status || postObj?.status || '',
   ).trim().toUpperCase()
   const shareUrl =
-    (typeof postObj?.published_url === 'string' && postObj.published_url.trim()) ||
-    (typeof postObj?.share_url === 'string' && postObj.share_url.trim()) ||
-    (typeof postObj?.post_url === 'string' && postObj.post_url.trim()) ||
+    sanitizeHttpsUrl(postObj?.published_url) ||
+    sanitizeHttpsUrl(postObj?.share_url) ||
+    sanitizeHttpsUrl(postObj?.post_url) ||
     null
   const errorMessage =
     (typeof postObj?.error_message === 'string' && postObj.error_message.trim()) ||
@@ -359,6 +397,8 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
       return { record: failed.record, nextStatus: 'failed', reasonCode: first.code, message: first.message }
     }
 
+    let submittedAfterCreate = false
+    let submittedRemotePostId = null
     try {
       await recordsStore.updateTask(record.id, task.id, {
         status: 'submitting',
@@ -384,8 +424,9 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
           size_bytes: bytes.length,
         })
         const ticket = ticketRaw?.data && typeof ticketRaw.data === 'object' ? ticketRaw.data : ticketRaw
-        if (!ticket?.upload_url || !ticket?.public_url) {
-          throw new SocialError('runtime-unavailable', 'Gateway media presign ticket is missing upload_url or public_url')
+        const safePublicUrl = sanitizeHttpsUrl(ticket?.public_url)
+        if (!ticket?.upload_url || !safePublicUrl) {
+          throw new SocialError('runtime-unavailable', 'Gateway media presign ticket is missing valid upload_url or https public_url')
         }
         await seam.putPresignedMedia({
           uploadUrl: ticket.upload_url,
@@ -397,7 +438,7 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
         })
         mediaItems.push({
           type: item.kind === 'video' ? 'video' : 'image',
-          url: ticket.public_url,
+          url: safePublicUrl,
         })
       }
 
@@ -438,6 +479,8 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
       const createdRaw = await seam.createPost(postBody, { caller })
       const created = unwrapPost(createdRaw)
       const remotePostId = created.id != null ? String(created.id) : (created.post_id != null ? String(created.post_id) : null)
+      submittedAfterCreate = true
+      submittedRemotePostId = remotePostId
 
       let state = resolveRemotePostStatus(created)
       if (!state.terminal && remotePostId) {
@@ -453,13 +496,23 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
         for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
           if (signal?.aborted) break
           if (pollIntervalMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+            await sleepWithAbort(pollIntervalMs, signal)
           }
           if (signal?.aborted) break
-          const polledRaw = await seam.getPost({ id: remotePostId, provider: PROVIDER })
-          const polled = unwrapPost(polledRaw)
-          state = resolveRemotePostStatus(polled)
-          if (state.terminal) break
+          try {
+            const polledRaw = await seam.getPost({ id: remotePostId, provider: PROVIDER })
+            const polled = unwrapPost(polledRaw)
+            state = resolveRemotePostStatus(polled)
+            if (state.terminal) break
+          } catch (pollErr) {
+            logger?.warn?.('omnimux-social: transient official post poll error', {
+              recordId: record.id,
+              taskId: task.id,
+              remotePostId,
+              attempt: attempt + 1,
+              error: pollErr instanceof Error ? pollErr.message : String(pollErr),
+            })
+          }
         }
       }
 
@@ -510,6 +563,20 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
         message: finalMessage,
       }
     } catch (err) {
+      if (submittedAfterCreate) {
+        const message = 'TikTok post was submitted, but polling its status failed. Check TikTok before retrying.'
+        const updated = await recordsStore.updateTask(record.id, task.id, {
+          status: 'uncertain',
+          officialStage: 'processing',
+          remotePostId: submittedRemotePostId,
+          ambiguousAfterSubmit: true,
+          reasonCode: 'tiktok_poll_error_after_submit',
+          message,
+          progress: null,
+        })
+        emitStep('uncertain', 'processing', message)
+        return { record: updated.record, nextStatus: 'uncertain', reasonCode: 'tiktok_poll_error_after_submit', message }
+      }
       if (err instanceof SocialError && err.code === 'cancelled') {
         const updated = await recordsStore.updateTask(record.id, task.id, {
           status: 'cancelled',

@@ -284,6 +284,16 @@ export function createAccountActions({
 
     const officialTargetId = params.accountId || params.id
     if (officialService?.isOfficialAccountId?.(officialTargetId)) {
+      const requireOfficialAgentUsable = async () => {
+        if (caller !== 'agent') return null
+        const listed = await officialService.listAccounts()
+        const target = (listed.accounts || []).find((a) => a.id === officialTargetId)
+        if (!target) {
+          throw new SocialError('not-found', `Official account "${officialTargetId}" not found`)
+        }
+        assertAccountAgentUsable(target, caller)
+        return target
+      }
       if (action === 'update') {
         if (Object.hasOwn(params, 'agent_usable') || Object.hasOwn(params, 'agentUsable')) {
           return officialService.setAgentUsable({
@@ -295,13 +305,15 @@ export function createAccountActions({
         throw new SocialError('invalid-input', 'Official API accounts are managed via TikTok OAuth authorization')
       }
       if (action === 'delete') {
+        await requireOfficialAgentUsable()
         const guard = requireConfirm(params.confirm, 'delete_account')
         if (guard) return guard
         const res = await officialService.disconnectAccount({ accountId: officialTargetId })
         return { ok: true, deleted: { id: officialTargetId, runtimeKind: 'official_api' }, ...res }
       }
       if (action === 'probe_login') {
-        const infoRes = await officialService.getCreatorInfo({ accountId: officialTargetId }).catch((err) => ({ ok: false, error: err?.message }))
+        await requireOfficialAgentUsable()
+        const infoRes = await officialService.getCreatorInfo({ accountId: officialTargetId })
         const listed = await officialService.listAccounts()
         const acc = (listed.accounts || []).find((a) => a.id === officialTargetId) || null
         return { ok: true, runtimeKind: 'official_api', probe: infoRes, account: acc }
@@ -309,6 +321,7 @@ export function createAccountActions({
       if (['launch_browser', 'stop_browser', 'stop_environment', 'check_network', 'bind_profile'].includes(action)) {
         throw new SocialError('invalid-input', 'Official API accounts do not use local browser profiles or proxies')
       }
+      throw new SocialError('invalid-input', `Action "${action}" is not supported for official API accounts`)
     }
 
     switch (action) {

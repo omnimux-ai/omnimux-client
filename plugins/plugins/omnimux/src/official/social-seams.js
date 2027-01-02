@@ -268,6 +268,7 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       },
       /** @param {string} accountId @param {Record<string, unknown>} patch @param {{ caller?: string }} [opts] */
       setAccountMeta: (accountId, patch, opts) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
         if (opts?.caller !== 'ui') {
           throw new OmnimuxError('account-permission-owner-only', 'Only direct UI owner actions may update account metadata', { status: 403 })
         }

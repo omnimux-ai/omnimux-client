@@ -1908,11 +1908,25 @@ export function PublishComposer({
             </span>
             <div className="omnimux-social-row omnimux-social-row-end">
               {isOfficialTikTokMode ? (
-                <Tooltip
-                  label={officialCommercialIncomplete ? t('ttCommercialRequiredHint') : ''}
-                  side="top"
-                  portal
-                >
+                officialCommercialIncomplete ? (
+                  <Tooltip
+                    label={t('ttCommercialRequiredHint')}
+                    side="top"
+                    portal
+                  >
+                    <span data-tt-submit-wrap="true">
+                      <Button
+                        variant="primary"
+                        loading={Boolean(officialState?.submitting)}
+                        disabled={!officialCanSubmit}
+                        data-tt-publish-btn="true"
+                        onClick={() => onPublishOfficial?.()}
+                      >
+                        {officialDirectPost ? t('officialPublishDirectBtn') : t('officialUploadDraftBtn')}
+                      </Button>
+                    </span>
+                  </Tooltip>
+                ) : (
                   <span data-tt-submit-wrap="true">
                     <Button
                       variant="primary"
@@ -1924,7 +1938,7 @@ export function PublishComposer({
                       {officialDirectPost ? t('officialPublishDirectBtn') : t('officialUploadDraftBtn')}
                     </Button>
                   </span>
-                </Tooltip>
+                )
               ) : (
                 <>
                   <Button variant="ghost" disabled={isSavingDraft || isPublishingNow} onClick={onCancel}>

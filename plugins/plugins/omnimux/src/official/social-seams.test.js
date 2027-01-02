@@ -184,4 +184,40 @@ describe('official social-seams & mount modularization', () => {
     assert.equal(metaStoreData.get('101').agent_usable, true)
     assert.throws(() => presignMedia({ withPat: async () => ({}) }, { filename: '' }))
   })
+
+  it('putPresignedMedia enforces SSRF, credential, method, redirect=error, and loopback-opt-in guards', async () => {
+    let sawRedirect = null
+    await putPresignedMedia({
+      uploadUrl: 'https://r2.example.com/obj',
+      bytes: Buffer.from('ok'),
+      contentType: 'video/mp4',
+      uploadMethod: 'POST',
+      fetcher: async (_url, init) => {
+        sawRedirect = init.redirect
+        return new Response('', { status: 200 })
+      },
+    })
+    assert.equal(sawRedirect, 'error')
+
+    await assert.rejects(() => putPresignedMedia({ uploadUrl: 'http://127.0.0.1:9999/put', bytes: Buffer.from('x'), fetcher: async () => new Response('') }))
+    await assert.rejects(() => putPresignedMedia({ uploadUrl: 'https://169.254.169.254/latest/meta-data', bytes: Buffer.from('x'), fetcher: async () => new Response('') }))
+    await assert.rejects(() => putPresignedMedia({ uploadUrl: 'https://user:pass@r2.example.com/obj', bytes: Buffer.from('x'), fetcher: async () => new Response('') }))
+    await assert.rejects(() => putPresignedMedia({ uploadUrl: 'https://r2.example.com/obj', bytes: Buffer.from('x'), uploadMethod: 'DELETE', fetcher: async () => new Response('') }))
+
+    let loopbackHit = false
+    await putPresignedMedia({
+      uploadUrl: 'http://[::1]:9999/obj',
+      bytes: Buffer.from('ok'),
+      allowLoopbackHttp: true,
+      fetcher: async () => {
+        loopbackHit = true
+        return new Response('', { status: 200 })
+      },
+    })
+    assert.equal(loopbackHit, true)
+
+    const disabledGate = createHarness(parseGateConfig({ official: { tools: { omnimux_accounts_list: false } } }))
+    const disabledSeam = disabledGate.provided.get('omnimuxOfficialSocial')
+    assert.throws(() => disabledSeam.setAccountMeta('101', { agent_usable: true }, { caller: 'ui' }))
+  })
 })

@@ -34,8 +34,11 @@ export function AddAccountModal({
   const [officialChecking, setOfficialChecking] = useState(false)
   const [officialAuthUrl, setOfficialAuthUrl] = useState('')
   const [officialError, setOfficialError] = useState('')
-  const officialBaselineIdsRef = useRef(new Set())
+  const officialBaselineStatesRef = useRef(new Map())
   const officialPollRef = useRef(null)
+  const officialPollEpochRef = useRef(0)
+  const officialCheckInFlightRef = useRef(false)
+  const mountedRef = useRef(true)
   const [deviceId, setDeviceId] = useState('')
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [platform, setPlatform] = useState('tiktok')
@@ -96,10 +99,7 @@ export function AddAccountModal({
       setOfficialError('')
       loginWatcher.reset()
     } else {
-      if (officialPollRef.current) {
-        clearInterval(officialPollRef.current)
-        officialPollRef.current = null
-      }
+      stopOfficialPoll()
       setConnectModalOpen(false)
       setCloseWarn(false)
       setCancellingLogin(false)
@@ -110,43 +110,71 @@ export function AddAccountModal({
   }, [open, localMatrixEnabled])
 
   const stopOfficialPoll = () => {
+    officialPollEpochRef.current += 1
     if (officialPollRef.current) {
-      clearInterval(officialPollRef.current)
+      clearTimeout(officialPollRef.current)
       officialPollRef.current = null
     }
   }
 
-  const checkOfficialAuthorized = async () => {
+  const checkOfficialAuthorized = async (expectedEpoch = officialPollEpochRef.current) => {
+    if (officialCheckInFlightRef.current || !mountedRef.current || expectedEpoch !== officialPollEpochRef.current) {
+      return false
+    }
+    officialCheckInFlightRef.current = true
     setOfficialChecking(true)
     try {
       const res = await api.refreshOfficialAccounts()
+      if (!mountedRef.current || expectedEpoch !== officialPollEpochRef.current) return false
       const list = Array.isArray(res?.accounts) ? res.accounts : []
-      const baseline = officialBaselineIdsRef.current
-      const foundNew = list.find((acc) => acc?.id && (!baseline.has(acc.id) || acc.loginState === 'logged_in'))
-      if (foundNew && (!baseline.has(foundNew.id) || baseline.size === 0)) {
+      const baseline = officialBaselineStatesRef.current
+      const matched = list.find((acc) => {
+        if (!acc?.id) return false
+        if (!baseline.has(acc.id)) return true
+        return baseline.get(acc.id) !== 'logged_in' && acc.loginState === 'logged_in'
+      })
+      if (matched) {
         stopOfficialPoll()
         setOfficialWaiting(false)
-        if (onOfficialConnected) await onOfficialConnected(foundNew)
-        else onLoggedIn?.({ account: foundNew })
+        if (onOfficialConnected) await onOfficialConnected(matched)
+        else onLoggedIn?.({ account: matched })
         return true
       }
       if (res?.error) setOfficialError(res.error)
       return false
     } catch (err) {
-      setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      if (mountedRef.current && expectedEpoch === officialPollEpochRef.current) {
+        setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      }
       return false
     } finally {
-      setOfficialChecking(false)
+      officialCheckInFlightRef.current = false
+      if (mountedRef.current && expectedEpoch === officialPollEpochRef.current) {
+        setOfficialChecking(false)
+      }
     }
+  }
+
+  const scheduleOfficialPoll = (epoch) => {
+    if (!mountedRef.current || epoch !== officialPollEpochRef.current) return
+    officialPollRef.current = setTimeout(async () => {
+      officialPollRef.current = null
+      const done = await checkOfficialAuthorized(epoch)
+      if (!done && mountedRef.current && epoch === officialPollEpochRef.current) {
+        scheduleOfficialPoll(epoch)
+      }
+    }, 2500)
   }
 
   const handleStartOfficialOAuth = async () => {
     setOfficialStarting(true)
     setOfficialError('')
+    const epoch = officialPollEpochRef.current
     try {
-      const currentOfficial = (accounts || []).filter((a) => a?.runtimeKind === 'official_api').map((a) => a.id)
-      officialBaselineIdsRef.current = new Set(currentOfficial)
+      const currentOfficial = (accounts || []).filter((a) => a?.runtimeKind === 'official_api')
+      officialBaselineStatesRef.current = new Map(currentOfficial.map((a) => [a.id, a.loginState]))
       const res = await api.startOfficialConnect({ platform: 'tiktok' })
+      if (!mountedRef.current || epoch !== officialPollEpochRef.current) return
       if (!res?.authUrl) throw new Error(t('errorOperation'))
       setOfficialAuthUrl(res.authUrl)
       setOfficialWaiting(true)
@@ -154,17 +182,25 @@ export function AddAccountModal({
         window.open(res.authUrl, '_blank', 'noopener,noreferrer')
       }
       stopOfficialPoll()
-      officialPollRef.current = setInterval(() => {
-        void checkOfficialAuthorized()
-      }, 2500)
+      scheduleOfficialPoll(officialPollEpochRef.current)
     } catch (err) {
-      setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      if (mountedRef.current && epoch === officialPollEpochRef.current) {
+        setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      }
     } finally {
-      setOfficialStarting(false)
+      if (mountedRef.current && epoch === officialPollEpochRef.current) {
+        setOfficialStarting(false)
+      }
     }
   }
 
-  useEffect(() => () => stopOfficialPoll(), [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      stopOfficialPoll()
+    }
+  }, [])
 
   useEffect(() => {
     if (runtimeKind === 'device' && !deviceId && devices.length > 0) {

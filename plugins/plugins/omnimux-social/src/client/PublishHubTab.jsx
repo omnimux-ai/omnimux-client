@@ -1609,25 +1609,36 @@ export function PublishHubTab({
     return officials[0]
   }, [selectedAccounts, activeEditorTarget])
 
+  const creatorInfoReqIdRef = useRef(0)
+
   const fetchOfficialCreatorInfo = async (accountId) => {
     if (!accountId) return
+    const reqId = creatorInfoReqIdRef.current + 1
+    creatorInfoReqIdRef.current = reqId
     setOfficialCreatorLoading(true)
     setOfficialCreatorError('')
     setOfficialCreatorNeedsReconnect(false)
     try {
       const res = await api.getOfficialCreatorInfo(accountId)
+      if (creatorInfoReqIdRef.current !== reqId) return
       setOfficialCreatorInfo(res?.creatorInfo || null)
     } catch (err) {
+      if (creatorInfoReqIdRef.current !== reqId) return
       setOfficialCreatorInfo(null)
       setOfficialCreatorError(err instanceof Error ? err.message : t('errorOperation'))
       setOfficialCreatorNeedsReconnect(err?.code === 'needs-human-auth' || err?.details?.requiresReconnect === true)
     } finally {
-      setOfficialCreatorLoading(false)
+      if (creatorInfoReqIdRef.current === reqId) {
+        setOfficialCreatorLoading(false)
+      }
     }
   }
 
   useEffect(() => {
+    setOfficialOptions({ ...DEFAULT_OFFICIAL_TIKTOK_OPTIONS })
+    setOfficialIsAigc(false)
     if (!effectiveActive || !selectedOfficialAccount?.id) {
+      creatorInfoReqIdRef.current += 1
       setOfficialCreatorInfo(null)
       setOfficialCreatorError('')
       setOfficialCreatorNeedsReconnect(false)
@@ -1636,22 +1647,29 @@ export function PublishHubTab({
     void fetchOfficialCreatorInfo(selectedOfficialAccount.id)
   }, [effectiveActive, selectedOfficialAccount?.id])
 
+  useEffect(() => {
+    setOfficialVideoDurationSec(null)
+  }, [activeScopeVideoSha])
+
+  const activeScopeImageCount = activeScopeMode === 'image'
+    ? filterMediaForMode(activeScopeDraft.mediaItems, 'image').length
+    : 0
+  useEffect(() => {
+    if (activeScopeImageCount === 0) {
+      if (officialPhotoCoverIndex !== 0) setOfficialPhotoCoverIndex(0)
+    } else if (officialPhotoCoverIndex >= activeScopeImageCount) {
+      setOfficialPhotoCoverIndex(activeScopeImageCount - 1)
+    }
+  }, [activeScopeImageCount, officialPhotoCoverIndex])
+
   const activeOfficialTask = useMemo(() => {
     if (!activeOfficialRecordId) return null
     const rec = (publishRecords || []).find((r) => r?.id === activeOfficialRecordId)
     return rec?.tasks?.[0] || null
   }, [activeOfficialRecordId, publishRecords])
 
-  const handleReconnectOfficial = async () => {
-    try {
-      const res = await api.startOfficialConnect({ platform: 'tiktok' })
-      if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
-        window.open(res.authUrl, '_blank', 'noopener,noreferrer')
-      }
-      notify(t('officialConnectingHint'), false)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : t('errorOperation'), true)
-    }
+  const handleReconnectOfficial = () => {
+    setOnboardingModalOpen(true)
   }
 
   const handlePublishOfficial = async () => {

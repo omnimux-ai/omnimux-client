@@ -1062,7 +1062,12 @@ export function createSubmitExecutionStage({
 
     const localAccounts = await accountsStore.list()
     const officialRes = officialService && typeof officialService.listAccounts === 'function'
-      ? await officialService.listAccounts().catch(() => ({ accounts: [] }))
+      ? await officialService.listAccounts().catch((err) => {
+          logger?.warn?.('omnimux-social: failed loading official accounts in publishNow', {
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return { accounts: [] }
+        })
       : { accounts: [] }
     const accountsList = [...localAccounts, ...(Array.isArray(officialRes?.accounts) ? officialRes.accounts : [])]
     const accountsById = new Map(accountsList.map((a) => [a.id, a]))

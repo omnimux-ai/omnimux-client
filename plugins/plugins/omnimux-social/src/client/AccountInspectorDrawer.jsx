@@ -22,6 +22,7 @@ export function AccountInspectorDrawer({
   onOpenDeviceScreen,
   onNavigateDevice,
   onLaunchAccount,
+  onOfficialReconnect,
   onClose,
   onNotify,
   onChanged,
@@ -244,6 +245,10 @@ export function AccountInspectorDrawer({
                   size="sm"
                   disabled={busy}
                   onClick={() => {
+                    if (onOfficialReconnect) {
+                      onOfficialReconnect()
+                      return
+                    }
                     void runAction(async () => {
                       const res = await api.startOfficialConnect({ platform: 'tiktok' })
                       if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {

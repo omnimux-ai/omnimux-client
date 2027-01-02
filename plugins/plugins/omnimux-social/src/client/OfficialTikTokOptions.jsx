@@ -23,6 +23,19 @@ function formatDurationBadge(sec) {
   return rem === 0 ? `${mins}m` : `${mins}m ${rem}s`
 }
 
+function OptionalTooltip({ label, side, delayMs, portal, children }) {
+  if (!label) return children
+  return (
+    <Tooltip label={label} side={side} delayMs={delayMs} portal={portal}>
+      {children}
+    </Tooltip>
+  )
+}
+
+function isSafeHttpsUrl(raw) {
+  return typeof raw === 'string' && /^https:\/\//i.test(raw.trim())
+}
+
 function CheckGlyph() {
   return (
     <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -303,7 +316,7 @@ export function OfficialTikTokOptions({
           <div className="omnimux-social-field-group">
             <span className="omnimux-social-field-label">{t('ttInteractionsLabel')}</span>
             <div className="omnimux-social-tt-check-row">
-              <Tooltip
+              <OptionalTooltip
                 label={creatorInfo?.comment_disabled ? t('ttDisabledByCreatorHint') : ''}
                 side="top"
                 portal
@@ -317,10 +330,10 @@ export function OfficialTikTokOptions({
                     onToggle={(checked) => onPatchOptions?.({ allow_comment: checked })}
                   />
                 </span>
-              </Tooltip>
+              </OptionalTooltip>
               {!isPhoto && (
                 <>
-                  <Tooltip
+                  <OptionalTooltip
                     label={creatorInfo?.duet_disabled ? t('ttDisabledByCreatorHint') : ''}
                     side="top"
                     portal
@@ -334,8 +347,8 @@ export function OfficialTikTokOptions({
                         onToggle={(checked) => onPatchOptions?.({ allow_duet: checked })}
                       />
                     </span>
-                  </Tooltip>
-                  <Tooltip
+                  </OptionalTooltip>
+                  <OptionalTooltip
                     label={creatorInfo?.stitch_disabled ? t('ttDisabledByCreatorHint') : ''}
                     side="top"
                     portal
@@ -349,7 +362,7 @@ export function OfficialTikTokOptions({
                         onToggle={(checked) => onPatchOptions?.({ allow_stitch: checked })}
                       />
                     </span>
-                  </Tooltip>
+                  </OptionalTooltip>
                 </>
               )}
             </div>
@@ -385,7 +398,7 @@ export function OfficialTikTokOptions({
                     testId="your-brand"
                     onToggle={(checked) => onPatchOptions?.({ your_brand: checked })}
                   />
-                  <Tooltip
+                  <OptionalTooltip
                     label={opts.privacy_level === 'SELF_ONLY' ? t('ttBrandedPrivateConflict') : ''}
                     side="right"
                     portal
@@ -399,7 +412,7 @@ export function OfficialTikTokOptions({
                         onToggle={(checked) => onPatchOptions?.({ branded_content: checked })}
                       />
                     </span>
-                  </Tooltip>
+                  </OptionalTooltip>
                 </div>
                 {disclosureText && (
                   <div className="omnimux-social-subline" data-tt-disclosure-label="true">
@@ -519,7 +532,7 @@ export function OfficialTikTokOptions({
           )}
           {(officialStage === 'published' || officialStage === 'draft_sent') && (
             <div className="omnimux-social-row">
-              {activeOfficialTask.publishedUrl && (
+              {isSafeHttpsUrl(activeOfficialTask.publishedUrl) && (
                 <a
                   href={activeOfficialTask.publishedUrl}
                   target="_blank"

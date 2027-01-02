@@ -1,3 +1,9 @@
+import {
+  isAllowedPublicPort,
+  isAlternativeNumericIpv4,
+  isPrivateHostname,
+  normalizeHostname,
+} from '../../lib/host-kit.js'
 import { listAccounts } from './accounts.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { assertSocialSuccess, requireSocialProvider } from './provider.js'
@@ -49,10 +55,30 @@ export async function putPresignedMedia(args) {
       cause: err,
     })
   }
-  const isLocalTestHost = parsed.protocol === 'http:'
-    && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '::1')
-  if (parsed.protocol !== 'https:' && !isLocalTestHost) {
-    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url must use https', { status: 400 })
+  if (parsed.username || parsed.password) {
+    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url must not contain credentials', { status: 400 })
+  }
+  const hostname = normalizeHostname(parsed.hostname)
+  const isLoopbackHttpAllowed = args?.allowLoopbackHttp === true
+    && parsed.protocol === 'http:'
+    && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')
+  if (!isLoopbackHttpAllowed) {
+    if (parsed.protocol !== 'https:') {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url must use https', { status: 400 })
+    }
+    const isSingleLabelHost = !hostname.includes('.') && !hostname.includes(':')
+    if (
+      !hostname
+      || isSingleLabelHost
+      || isAlternativeNumericIpv4(hostname)
+      || isPrivateHostname(hostname, { allowPublicIpv6Literal: true })
+    ) {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url host is not allowed', { status: 400 })
+    }
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : 443
+    if (!isAllowedPublicPort(parsed.protocol, port)) {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url port is not allowed', { status: 400 })
+    }
   }
   /** @type {Record<string, string>} */
   const forwardHeaders = {}
@@ -70,11 +96,15 @@ export async function putPresignedMedia(args) {
     forwardHeaders['Content-Type'] = args.contentType.trim()
   }
   const method = String(args?.uploadMethod || 'PUT').trim().toUpperCase() || 'PUT'
+  if (method !== 'PUT' && method !== 'POST') {
+    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_method must be PUT or POST', { status: 400 })
+  }
   const fetcher = args?.fetcher ?? fetch
   const response = await fetcher(parsed.toString(), {
     method,
     headers: forwardHeaders,
     body: args.bytes,
+    redirect: 'error',
     ...(args?.signal ? { signal: args.signal } : {}),
   })
   if (!response.ok) {

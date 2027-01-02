@@ -343,18 +343,8 @@ export function AccountsMatrixTab({
   const handleProbeLogin = (account) => runAccountAction(account, () => api.probeAccountLogin(account.id))
   const handleRelogin = async (account) => {
     if (account?.runtimeKind === 'official_api') {
-      addBusyId(account.id)
-      try {
-        const res = await api.startOfficialConnect({ platform: 'tiktok' })
-        if (res?.authUrl && typeof window !== 'undefined' && typeof window.open === 'function') {
-          window.open(res.authUrl, '_blank', 'noopener,noreferrer')
-        }
-        notify(t('officialConnectingHint'), false)
-      } catch (err) {
-        notify(err instanceof Error ? err.message : t('errorOperation'), true)
-      } finally {
-        removeBusyId(account.id)
-      }
+      setAddDefaults({ runtimeKind: 'official_api', deviceId: '' })
+      setAddOpen(true)
       return
     }
     setSelectedId(account.id)
@@ -813,6 +803,11 @@ export function AccountsMatrixTab({
         onOpenDeviceScreen={onOpenDeviceScreen}
         onNavigateDevice={onNavigateDevice}
         onLaunchAccount={handleLaunchBrowser}
+        onOfficialReconnect={() => {
+          setSelectedId(null)
+          setAddDefaults({ runtimeKind: 'official_api', deviceId: '' })
+          setAddOpen(true)
+        }}
         t={t}
         reloginRequest={reloginRequest}
         onReloginHandled={() => setReloginRequest(null)}

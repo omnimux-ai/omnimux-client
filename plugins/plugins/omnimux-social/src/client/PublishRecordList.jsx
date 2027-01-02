@@ -692,7 +692,7 @@ export function PublishRecordList({
                 {(rec.runtimeKind === 'official_api' || primaryTask?.runtimeKind === 'official_api') && (
                   <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
                 )}
-                {primaryTask?.publishedUrl && (rec.runtimeKind === 'official_api' || primaryTask?.runtimeKind === 'official_api') && (
+                {typeof primaryTask?.publishedUrl === 'string' && /^https:\/\//i.test(primaryTask.publishedUrl.trim()) && (rec.runtimeKind === 'official_api' || primaryTask?.runtimeKind === 'official_api') && (
                   <a
                     href={primaryTask.publishedUrl}
                     target="_blank"

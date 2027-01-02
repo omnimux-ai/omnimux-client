@@ -285,4 +285,179 @@ describe('official TikTok API channel & dual view isolation', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('enforces agent_usable=false on official actions, marks poll failures uncertain, drops unsafe URLs, and routes retryTask officially', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-official-r1-'))
+    try {
+      const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+      const recordsStore = createPublishRecordsStore({ paths: { publishRecordsFile: join(dir, 'records.json') } })
+      const configStore = createConfigStore({ configFile: join(dir, 'config.json') })
+      let riskWriteSuccessCalls = 0
+      const riskController = {
+        getOverview: async () => ({ accounts: [], summary: {} }),
+        recordWriteSuccess: async () => { riskWriteSuccessCalls += 1 },
+      }
+      const mediaFile = join(dir, 'video.mp4')
+      await writeFile(mediaFile, Buffer.from('mp4-bytes'))
+      const mediaStore = {
+        openMediaPreview: async () => ({ absolutePath: mediaFile, fileName: 'video.mp4', mimeType: 'video/mp4' }),
+        resolveMediaItems: async () => [{ sha256: 'a'.repeat(64), kind: 'video', fileName: 'video.mp4' }],
+      }
+
+      let agentUsableFlag = false
+      let failGetPost = true
+      let failCreatorInfo = false
+      let failPublicUrl = false
+      const seam = {
+        listAccounts: async () => ({
+          accounts: [
+            {
+              id: 202,
+              username: 'guarded',
+              display_name: 'Guarded',
+              avatar_url: 'javascript:alert(1)',
+              status: 'active',
+              capabilities: { upload_draft: true, publish_direct: true },
+              agent_usable: agentUsableFlag,
+            },
+            {
+              id: 203,
+              username: 'localavatar',
+              avatar_url: '/omnimux/accounts/203/avatar',
+              status: 'active',
+              capabilities: { upload_draft: true, publish_direct: true },
+              agent_usable: true,
+            },
+          ],
+        }),
+        disconnectAccount: async () => ({ ok: true }),
+        creatorInfo: async () => {
+          if (failCreatorInfo) throw new Error('access_token_invalid')
+          return {
+            creator_nickname: 'Guarded',
+            creator_username: 'guarded',
+            privacy_level_options: ['PUBLIC_TO_EVERYONE'],
+            max_video_post_duration_sec: 300,
+            can_post: true,
+          }
+        },
+        presignMedia: async () => ({
+          upload_url: 'https://r2.example.com/upload',
+          public_url: failPublicUrl ? 'http://insecure.example.com/v.mp4' : 'https://cdn.example.com/v.mp4',
+          headers: { 'If-None-Match': '*' },
+        }),
+        putPresignedMedia: async () => ({ ok: true }),
+        createPost: async () => ({ id: 'post_uncertain_1', tiktok_status: 'PROCESSING_UPLOAD' }),
+        getPost: async () => {
+          if (failGetPost) throw new Error('502 Bad Gateway')
+          return { id: 'post_uncertain_1', tiktok_status: 'PUBLISH_COMPLETE', published_url: 'javascript:evil()' }
+        },
+      }
+      const officialService = createOfficialSocialService({ getOfficialSeam: () => seam })
+      const listed = await officialService.listAccounts()
+      assert.equal(listed.accounts[0].avatarUrl, null)
+      assert.equal(listed.accounts[1].avatarUrl, '/omnimux/accounts/203/avatar')
+
+      const fakeDriver = {
+        getRuntimeStatus: async () => ({ agent: { installed: false }, core: { installed: false }, sidecar: { running: false, state: 'stopped' }, platform: {} }),
+        listProfiles: async () => ({ profiles: [] }),
+        listProxies: async () => ({ proxies: [] }),
+      }
+      const dispatcher = createSocialDispatcher({
+        driver: fakeDriver,
+        accountsStore,
+        officialService,
+        teamClient: { getStatus: async () => ({ connected: false }) },
+        configStore,
+        riskController,
+      })
+
+      // Agent blocked when agent_usable=false on official account delete, probe_login, and unlisted actions
+      await assert.rejects(() => dispatcher.manageAccount({ action: 'delete', accountId: 'official:tiktok_direct:202', confirm: true }, { caller: 'agent' }))
+      await assert.rejects(() => dispatcher.manageAccount({ action: 'probe_login', accountId: 'official:tiktok_direct:202' }, { caller: 'agent' }))
+      await assert.rejects(() => dispatcher.manageAccount({ action: 'unsupported_op', accountId: 'official:tiktok_direct:202' }, { caller: 'ui' }))
+
+      // probe_login propagates creator_info failure instead of returning ok:true
+      failCreatorInfo = true
+      await assert.rejects(() => dispatcher.manageAccount({ action: 'probe_login', accountId: 'official:tiktok_direct:202' }, { caller: 'ui' }))
+      failCreatorInfo = false
+
+      // Unsafe public_url rejected before upload
+      const rec = await recordsStore.create({
+        platform: 'tiktok',
+        runtimeKind: 'official_api',
+        mode: 'video',
+        caption: 'test',
+        media: [{ sha256: 'a'.repeat(64), kind: 'video', fileName: 'video.mp4' }],
+        tiktokOptions: { privacy_level: 'PUBLIC_TO_EVERYONE', music_usage_confirmed: true },
+        accounts: [{ id: 'official:tiktok_direct:202', platform: 'tiktok', handle: '@guarded', runtimeKind: 'official_api' }],
+      })
+      failPublicUrl = true
+      const badRes = await officialService.executePublish({
+        record: rec,
+        task: rec.tasks[0],
+        account: listed.accounts[0],
+        mediaStore,
+        recordsStore,
+        pollIntervalMs: 0,
+        maxPollAttempts: 1,
+      })
+      assert.equal(badRes.nextStatus, 'failed')
+      failPublicUrl = false
+
+      // Transient getPost error after createPost -> uncertain with ambiguousAfterSubmit=true
+      const pollErrRes = await officialService.executePublish({
+        record: rec,
+        task: rec.tasks[0],
+        account: listed.accounts[0],
+        mediaStore,
+        recordsStore,
+        pollIntervalMs: 0,
+        maxPollAttempts: 2,
+      })
+      assert.equal(pollErrRes.nextStatus, 'uncertain')
+      assert.equal(pollErrRes.record.tasks[0].ambiguousAfterSubmit, true)
+      assert.equal(pollErrRes.record.tasks[0].remotePostId, 'post_uncertain_1')
+
+      // Unsafe published_url dropped in favor of safe TikTok profile URL fallback
+      failGetPost = false
+      const doneRes = await officialService.executePublish({
+        record: rec,
+        task: rec.tasks[0],
+        account: listed.accounts[0],
+        mediaStore,
+        recordsStore,
+        pollIntervalMs: 0,
+        maxPollAttempts: 2,
+      })
+      assert.equal(doneRes.nextStatus, 'published')
+      assert.equal(doneRes.record.tasks[0].publishedUrl, 'https://www.tiktok.com/@guarded')
+
+      // Agent blocked on resolveUncertain, deleteRecord, and cancelTask for official_api when agent_usable=false
+      const orchestrator = createPublishOrchestrator({
+        accountsStore,
+        officialService,
+        driver: fakeDriver,
+        mediaStore,
+        recordsStore,
+        riskController,
+      })
+      await recordsStore.updateTask(rec.id, rec.tasks[0].id, { status: 'uncertain', ambiguousAfterSubmit: true })
+      await assert.rejects(() => orchestrator.resolveUncertain({ recordId: rec.id, taskId: rec.tasks[0].id, resolution: 'confirmed_published', confirm: true, caller: 'agent' }))
+      await assert.rejects(() => orchestrator.deleteRecord({ recordId: rec.id, confirm: true, caller: 'agent' }))
+      await assert.rejects(() => orchestrator.cancelTask({ recordId: rec.id, taskId: rec.tasks[0].id, caller: 'agent' }))
+
+      // resolveUncertain via UI succeeds without recording local riskController write success
+      await orchestrator.resolveUncertain({ recordId: rec.id, taskId: rec.tasks[0].id, resolution: 'confirmed_published', confirm: true, caller: 'ui' })
+      assert.equal(riskWriteSuccessCalls, 0)
+
+      // retryTask on failed official_api task routes through official pipeline (not browser preflight)
+      agentUsableFlag = true
+      await recordsStore.updateTask(rec.id, rec.tasks[0].id, { status: 'failed', ambiguousAfterSubmit: false })
+      const retried = await orchestrator.retryTask({ recordId: rec.id, taskId: rec.tasks[0].id, caller: 'ui' })
+      assert.ok(retried)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
