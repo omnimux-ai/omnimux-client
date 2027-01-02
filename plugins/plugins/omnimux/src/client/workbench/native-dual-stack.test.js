@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
+  bindWorkbenchDeps,
   clearPendingNativeOpensForTests,
   flushPendingNativeOpens,
   queueNativeBackgroundOpen,
@@ -325,5 +326,43 @@ describe('native-first dual-stack workbench', () => {
     assert.equal(sweepRetiredWorkbenchTabs(unrelated), 0)
     assert.deepEqual(calls.close, ['t-native-retired'])
     assert.equal(unrelated.marker, true)
+  })
+
+  it('Issue #1881: scopes __omnimuxWorkbench overlay APIs by sessionId and defaults omitted sessionId to currentSessionId', () => {
+    const { sidebarRight, sidebarRightTabs, sessions } = makeNativeEnv({
+      initialMounted: 's-1',
+      openTabs: [
+        { sessionId: 's-1', tabId: 'tab1', kind: 'omnimux-workflow:library', contentId: 'sidebar://omnimux-workflow:library' },
+        { sessionId: 's-2', tabId: 'tab1', kind: 'omnimux-workflow:canvas', contentId: 'sidebar://omnimux-workflow:canvas' },
+        { sessionId: 's-2', tabId: 'tab2', kind: 'omnimux-workflow:library', contentId: 'sidebar://omnimux-workflow:library' },
+      ],
+    })
+    sidebarRight.setExpanded(true)
+    const wb = globalThis.window.__omnimuxWorkbench
+    bindWorkbenchDeps({ sidebarRight, sidebarRightTabs, sessions })
+
+    const ac1 = new AbortController()
+    const ac2 = new AbortController()
+    assert.equal(wb.syncNativeTabNavigation('tab1', { revision: 1, params: { title: '项目', meta: { origin: 's1' } } }, ac1.signal, 's-1'), true)
+    assert.equal(wb.syncNativeTabNavigation('tab1', { revision: 1, params: { title: '创作画布', meta: { origin: 's2' } } }, ac2.signal, 's-2'), true)
+    assert.equal(wb.syncNativeTabNavigation('tab2', { revision: 1, params: { title: '项目' } }, new AbortController().signal, 's-2'), true)
+
+    // Switch active session to s-2 and verify omitted sessionId scopes to s-2 only.
+    sidebarRight.setMounted('s-2')
+    assert.equal(wb.updateTab('tab1', { meta: { activeOnly: true } }), true)
+    assert.equal(wb.getTabOverlay('tab1', 's-1').title, '项目')
+    assert.equal(wb.getTabOverlay('tab1', 's-1').meta.activeOnly, undefined)
+    assert.equal(wb.getTabOverlay('tab1', 's-2').title, '创作画布')
+    assert.equal(wb.getTabOverlay('tab1', 's-2').meta.activeOnly, true)
+
+    // getUiContext() must read s-2 tab titles without inheriting s-1's tab1.
+    const env = getUiContext()
+    assert.deepEqual(env.surface.openedTabs.map((row) => row.title), ['创作画布', '项目'])
+
+    // Aborting s-1 tab1 must leave s-2 tab1 intact.
+    ac1.abort()
+    assert.equal(wb.getTabOverlay('tab1', 's-1'), undefined)
+    assert.equal(wb.getTabOverlay('tab1', 's-2').title, '创作画布')
+    ac2.abort()
   })
 })

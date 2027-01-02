@@ -8,11 +8,17 @@ const tabId = 'tab-canvas-1';
 
 function sidebarWith(meta) {
   let overlayMeta = undefined;
+  const seenSessions = [];
   const sidebarRight = { mounted: { getSnapshot: () => 'session_a' } };
   const workbench = {
-    getTabOverlay: (id) => (id === tabId && overlayMeta ? { meta: overlayMeta } : undefined),
-    updateTab(id, patch) {
+    getTabOverlay: (id, sessionId) => {
+      seenSessions.push(['get', sessionId]);
+      return id === tabId && sessionId === 'session_a' && overlayMeta ? { meta: overlayMeta } : undefined;
+    },
+    updateTab(id, patch, sessionId) {
       assert.equal(id, tabId);
+      seenSessions.push(['update', sessionId]);
+      assert.equal(sessionId, 'session_a');
       overlayMeta = { ...(overlayMeta || {}), ...(patch.meta || {}) };
       return true;
     },
@@ -20,6 +26,7 @@ function sidebarWith(meta) {
   return {
     sidebarRight,
     workbench,
+    seenSessions,
     tab: { get meta() { return { ...meta, ...(overlayMeta || {}) }; } },
   };
 }

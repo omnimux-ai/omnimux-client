@@ -174,7 +174,7 @@ export function createClipMediaReturn({ workspaceContext, getSidebarRight, getSi
                 || current.tab?.meta?.canvasSessionId !== transfer.sessionId
               if (targetTabId && needsMetaSync) {
                 const wb = typeof globalThis !== 'undefined' && globalThis.window ? globalThis.window.__omnimuxWorkbench : undefined
-                wb?.updateTab?.(targetTabId, { meta })
+                wb?.updateTab?.(targetTabId, { meta }, transfer.sessionId)
               }
               return true
             }

@@ -230,7 +230,7 @@ export function CanvasTab({
             canvasWorkspaceId: newWorkspaceId,
             canvasSessionId: sessionId,
           },
-        })
+        }, sessionId)
       }
       if (typeof window !== 'undefined') {
         void window.__omnimuxHubEvents?.pushViewport?.()

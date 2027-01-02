@@ -616,6 +616,10 @@ export function AppTab(props) {
     setManifest((prev) => (prev && prev.appId === appId ? prev : null))
   }, [explicitManifest, appId, seed?.meta?.appId])
 
+  const sessionId = (typeof props?.scope?.sessionId === 'string' && props.scope.sessionId)
+    || (typeof props?.sessionId === 'string' && props.sessionId)
+    || (typeof seed?.scope?.sessionId === 'string' && seed.scope.sessionId)
+    || undefined
   // 把 chip 标题改成应用名：宿主记录表首次铸造时不通知订阅者，不主动改名的话
   // 标签页会一直停在描述符兜底名「AI 应用」（宿主文档化的自改名路径就是 updateTab）。
   const manifestName = manifest?.metadata?.name
@@ -623,8 +627,8 @@ export function AppTab(props) {
     if (!tabId || !manifestName) return
     const wb = typeof window !== 'undefined' ? window.__omnimuxWorkbench : undefined
     if (!wb || typeof wb.updateTab !== 'function') return
-    wb.updateTab(tabId, { title: manifestName, meta: { appId } })
-  }, [tabId, appId, manifestName])
+    wb.updateTab(tabId, { title: manifestName, meta: { appId } }, sessionId)
+  }, [tabId, appId, manifestName, sessionId])
 
   // 登记「哪个标签页正开着哪个应用」：宿主给的标签页 id 只有这里读得到，
   // 删除应用时按它关闭。卸载时**不**注销——删除操作发生时应用标签页通常正在

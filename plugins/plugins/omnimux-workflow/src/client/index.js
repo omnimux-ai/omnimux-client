@@ -132,7 +132,7 @@ function mountSessionPageEventBridge({
       queuedBackgroundSessions.delete(targetSessionId)
       const existingTabId = findSessionCanvasTabId(sidebarRight, targetSessionId)
       if (existingTabId) {
-        wb?.updateTab?.(existingTabId, { meta })
+        wb?.updateTab?.(existingTabId, { meta }, targetSessionId)
       } else if (payload.openCanvas === true) {
         void activateProjectCanvas(
           { layout, t, sessions, getSessionNavigation, getSidebarRight, getSidebarRightTabs },

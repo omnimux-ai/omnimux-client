@@ -1,0 +1,71 @@
+{
+  "issue": 1881,
+  "finding": "F-08",
+  "branch": "fix/p1-workflow-duplicate-tab-title",
+  "scope": [
+    "plugins/packages/client-shared/src/workbench/native-tab-registry.js",
+    "plugins/packages/client-shared/types/workbench/native-tab-registry.d.ts",
+    "plugins/packages/client-shared/test/native-tab-registry.test.mjs",
+    "plugins/plugins/omnimux/src/client/workbench.js",
+    "plugins/plugins/omnimux/src/client/workbench/sidebar-controller.js",
+    "plugins/plugins/omnimux/src/client/workbench/host-adapter.js",
+    "plugins/plugins/omnimux/src/client/workbench/context.js",
+    "plugins/plugins/omnimux/src/client/workbench/native-dual-stack.test.js",
+    "plugins/plugins/omnimux-workflow/src/client/index.js",
+    "plugins/plugins/omnimux-workflow/src/client/projects/AppTab.jsx",
+    "plugins/plugins/omnimux-workflow/src/client/projects/CanvasTab.jsx",
+    "plugins/plugins/omnimux-workflow/src/client/projects/projectCanvas.js",
+    "plugins/plugins/omnimux-workflow/src/client/projects/clipMediaReturn.js",
+    "plugins/plugins/omnimux-workflow/src/client/projects/canvasClipNavigation.js",
+    "plugins/plugins/omnimux-workflow/src/client/projects/canvasClipNavigation.test.mjs",
+    "plugins/plugins/omnimux-workflow/src/client/projects/canvasTabRouting.test.mjs"
+  ],
+  "rootCause": "DSH ui-sidebar-right mints tab.id per session starting at 0 (tab1, tab2, ...) and retains off-screen session occurrences without aborting on session switch, while OmniMux nativeTabOverlayStore was keyed only by bare tabId. Opening Projects (omnimux-workflow:library) as tab1 in session S1 poisoned tab1 (omnimux-workflow:canvas) in newly created project session S2 with title '项目' and blocked S2 revision-1 navigation sync, causing side-by-side '项目' tabs once S2 opened Projects as tab2. Inactive dockkit tabs also hide their close button via opacity:0 until hover/active.",
+  "fix": "Keyed createNativeTabOverlayStore entries, metaRevisions, abortBindings, and abortedIds by session-scoped composite key s:JSON([sessionId, tabId]) (or g:tabId when sessionless). Passed props.sessionId from DSH session-scoped slot bridges (NavSyncSentinel, NativeTabBodyBridge, NativeTabTitleBridge), defaulted omitted sessionId in __omnimuxWorkbench overlay wrappers to currentSessionId(), and threaded explicit sessionId across omnimux and omnimux-workflow overlay callers.",
+  "verification": {
+    "unitTests": {
+      "command": "node --test (13 files across client-shared, omnimux, omnimux-workflow)",
+      "pass": 164,
+      "fail": 0,
+      "skipped": 0
+    },
+    "staticGates": {
+      "verifyDswTokens": "PASS (19 plugins/packages, 453 upstream tokens, 0 undefined)",
+      "guardPopover": "PASS (2732 files, 0 blockers)",
+      "verifyStages": "PASS (7 Stage components, 7 sidebar targets, 10 More Tools extension tabs)"
+    },
+    "typecheck": "PASS (6 workspace packages including @omnimux/client-shared and omnimux-workflow)",
+    "buildAll": "PASS (15 plugins)",
+    "browserQa": {
+      "transport": "ego-browser isolated TaskSpace rendering bundled real registerNativeWorkbenchTab + createNativeTabOverlayStore + omnimux-workflow locales (not full Electron shell)",
+      "light1280": {
+        "chips": ["创作画布", "项目", "资产库"],
+        "bgS1Title": "项目",
+        "overflowX": 0
+      },
+      "dark1280": {
+        "chips": ["创作画布", "项目", "资产库"],
+        "overflowX": 0
+      },
+      "darkAfterS1Abort1280": {
+        "s1Overlay": null,
+        "s2OverlayTitle": "创作画布",
+        "chips": ["创作画布", "项目", "资产库"],
+        "overflowX": 0
+      },
+      "light390": { "overflowX": 0 },
+      "dark390": { "overflowX": 0 },
+      "screenshotsInspected": [
+        "f08-verify-light-1280.png",
+        "f08-verify-dark-1280.png",
+        "f08-verify-dark-canvas-after-s1-abort-1280.png",
+        "f08-verify-light-390.png",
+        "f08-verify-dark-390.png"
+      ]
+    },
+    "evidenceLimits": [
+      "Full Electron desktop app session creation flow was not launched in this worktree QA run; browser QA used an isolated ego-browser harness against the real native-tab-registry bridges and workflow locales.",
+      "No real LLM or paid video/image gateway calls were executed."
+    ]
+  }
+}

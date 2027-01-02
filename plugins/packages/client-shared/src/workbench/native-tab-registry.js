@@ -137,10 +137,20 @@ function resolveEffectiveTitle(descriptorTitle, params, overlay, tab, fallback) 
   return fallback
 }
 
+function normalizeSessionId(sessionId) {
+  return typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : ''
+}
+
+function overlayKey(tabId, sessionId) {
+  const sid = normalizeSessionId(sessionId)
+  return sid ? `s:${JSON.stringify([sid, tabId])}` : `g:${tabId}`
+}
+
 /**
- * Create a per-workbench overlay store keyed by native `tab.id`.
- * Keeps mutable dynamic title/meta (such as AppTab renaming or Canvas clip claim
- * clears) outside DSH's immutable layout record and cleans up on `tab.signal` abort.
+ * Create a per-workbench overlay store keyed by `(sessionId, tab.id)`.
+ * DSH mints `tab.id` per session starting at 0 (`tab1`, `tab2`, ...) and keeps
+ * off-screen session occurrences alive across session switches, so scoping by
+ * `sessionId` prevents cross-session title/meta collisions and abort poisoning.
  */
 export function createNativeTabOverlayStore() {
   /** @type {Map<string, { title?: string, meta?: Record<string, unknown>, navigationRevision: number }>} */
@@ -155,9 +165,9 @@ export function createNativeTabOverlayStore() {
   /** @type {Set<() => void>} */
   const listeners = new Set()
 
-  const rememberAborted = (tabId) => {
-    abortedIds.delete(tabId)
-    abortedIds.add(tabId)
+  const rememberAborted = (key) => {
+    abortedIds.delete(key)
+    abortedIds.add(key)
     if (abortedIds.size > 256) {
       const oldest = abortedIds.values().next().value
       if (oldest !== undefined) abortedIds.delete(oldest)
@@ -174,10 +184,10 @@ export function createNativeTabOverlayStore() {
     }
   }
 
-  const detachAbort = (tabId) => {
-    const binding = abortBindings.get(tabId)
+  const detachAbort = (key) => {
+    const binding = abortBindings.get(key)
     if (!binding) return
-    abortBindings.delete(tabId)
+    abortBindings.delete(key)
     try {
       binding.signal.removeEventListener?.('abort', binding.handler)
     } catch {
@@ -185,43 +195,43 @@ export function createNativeTabOverlayStore() {
     }
   }
 
-  const remove = (tabId) => {
-    detachAbort(tabId)
-    metaRevisions.delete(tabId)
-    if (!entries.delete(tabId)) return false
+  const removeKey = (key) => {
+    detachAbort(key)
+    metaRevisions.delete(key)
+    if (!entries.delete(key)) return false
     emit()
     return true
   }
 
-  const bindSignal = (tabId, signal) => {
+  const bindSignal = (key, signal) => {
     if (!signal || typeof signal.addEventListener !== 'function') return false
     if (signal.aborted) {
-      rememberAborted(tabId)
-      remove(tabId)
+      rememberAborted(key)
+      removeKey(key)
       return true
     }
-    abortedIds.delete(tabId)
-    const existing = abortBindings.get(tabId)
+    abortedIds.delete(key)
+    const existing = abortBindings.get(key)
     if (existing?.signal === signal) return false
-    if (existing) detachAbort(tabId)
+    if (existing) detachAbort(key)
     const handler = () => {
-      rememberAborted(tabId)
-      remove(tabId)
+      rememberAborted(key)
+      removeKey(key)
     }
     signal.addEventListener('abort', handler, { once: true })
-    abortBindings.set(tabId, { signal, handler })
+    abortBindings.set(key, { signal, handler })
     return false
   }
 
   return {
-    get(tabId) {
+    get(tabId, sessionId) {
       if (typeof tabId !== 'string' || !tabId) return undefined
-      return entries.get(tabId)
+      return entries.get(overlayKey(tabId, sessionId))
     },
 
-    getMetaRevision(tabId) {
+    getMetaRevision(tabId, sessionId) {
       if (typeof tabId !== 'string' || !tabId) return 0
-      return metaRevisions.get(tabId) ?? 0
+      return metaRevisions.get(overlayKey(tabId, sessionId)) ?? 0
     },
 
     subscribe(listener) {
@@ -230,11 +240,12 @@ export function createNativeTabOverlayStore() {
       return () => { listeners.delete(listener) }
     },
 
-    syncFromNavigation(tabId, navigation, signal) {
+    syncFromNavigation(tabId, navigation, signal, sessionId) {
       if (typeof tabId !== 'string' || !tabId) return false
-      if (bindSignal(tabId, signal)) return false
+      const key = overlayKey(tabId, sessionId)
+      if (bindSignal(key, signal)) return false
       const revision = typeof navigation?.revision === 'number' ? navigation.revision : 0
-      const prev = entries.get(tabId)
+      const prev = entries.get(key)
       if (prev && prev.navigationRevision >= 0 && revision <= prev.navigationRevision) return false
       const params = isPlainObject(navigation?.params) ? navigation.params : undefined
       const preSyncedMutation = Boolean(prev && prev.navigationRevision === -1)
@@ -262,18 +273,19 @@ export function createNativeTabOverlayStore() {
             : { ...params.meta }
         }
       }
-      if (isPlainObject(params?.meta) && !(preSyncedMutation && metaRevisions.has(tabId))) {
-        metaRevisions.set(tabId, ++nextMetaRevision)
+      if (isPlainObject(params?.meta) && !(preSyncedMutation && metaRevisions.has(key))) {
+        metaRevisions.set(key, ++nextMetaRevision)
       }
-      entries.set(tabId, next)
+      entries.set(key, next)
       emit()
       return true
     },
 
-    updateTab(tabId, patch) {
+    updateTab(tabId, patch, sessionId) {
       if (typeof tabId !== 'string' || !tabId || !isPlainObject(patch)) return false
-      if (abortedIds.has(tabId)) return false
-      const prev = entries.get(tabId)
+      const key = overlayKey(tabId, sessionId)
+      if (abortedIds.has(key)) return false
+      const prev = entries.get(key)
       let changed = false
       const next = {
         ...(prev || { navigationRevision: -1 }),
@@ -287,19 +299,22 @@ export function createNativeTabOverlayStore() {
         next.meta = isPlainObject(prev?.meta)
           ? { ...prev.meta, ...patch.meta }
           : { ...patch.meta }
-        metaRevisions.set(tabId, ++nextMetaRevision)
+        metaRevisions.set(key, ++nextMetaRevision)
         changed = true
       }
       if (!changed) return false
-      entries.set(tabId, next)
+      entries.set(key, next)
       emit()
       return true
     },
 
-    delete: remove,
+    delete(tabId, sessionId) {
+      if (typeof tabId !== 'string' || !tabId) return false
+      return removeKey(overlayKey(tabId, sessionId))
+    },
 
     clear() {
-      for (const tabId of [...abortBindings.keys()]) detachAbort(tabId)
+      for (const key of [...abortBindings.keys()]) detachAbort(key)
       abortedIds.clear()
       metaRevisions.clear()
       if (entries.size === 0) return
@@ -311,12 +326,12 @@ export function createNativeTabOverlayStore() {
 
 const NOOP_SUBSCRIBE = () => () => {}
 
-function useTabOverlay(tabId) {
+function useTabOverlay(tabId, sessionId) {
   const wb = getWorkbenchGlobal()
   const subscribe = typeof wb?.subscribeTabOverlay === 'function'
     ? wb.subscribeTabOverlay
     : NOOP_SUBSCRIBE
-  const getSnapshot = () => (tabId && typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(tabId) : undefined)
+  const getSnapshot = () => (tabId && typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(tabId, sessionId) : undefined)
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
@@ -414,14 +429,14 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     getLocale: () => liveLocale?.getLocale?.(),
   }
 
-  function NavSyncSentinel({ tabId, navigation, signal }) {
+  function NavSyncSentinel({ sessionId, tabId, navigation, signal }) {
     const navRev = typeof navigation?.revision === 'number' ? navigation.revision : 0
     // Runs as the first sibling before BodyComponent so re-navigation revisions (e.g. rev 1 -> rev 2)
     // land before any child useLayoutEffect/useEffect calls updateTab().
     useLayoutEffect(() => {
       if (!tabId) return
-      getWorkbenchGlobal()?.syncNativeTabNavigation?.(tabId, navigation, signal)
-    }, [tabId, navigation, navRev, signal])
+      getWorkbenchGlobal()?.syncNativeTabNavigation?.(tabId, navigation, signal, sessionId)
+    }, [sessionId, tabId, navigation, navRev, signal])
     return null
   }
 
@@ -435,7 +450,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     const navRev = typeof navigation?.revision === 'number' ? navigation.revision : 0
     const params = isPlainObject(navigation?.params) ? navigation.params : undefined
     const sessionId = props?.sessionId ?? params?.scope?.sessionId
-    const overlay = useTabOverlay(tab?.id)
+    const overlay = useTabOverlay(tab?.id, sessionId)
     const overlayRev = typeof overlay?.navigationRevision === 'number' ? overlay.navigationRevision : -2
 
     useEffect(() => {
@@ -451,7 +466,7 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     }
 
     return createElement(Fragment, null,
-      createElement(NavSyncSentinel, { tabId: tab?.id, navigation, signal: tab?.signal }),
+      createElement(NavSyncSentinel, { sessionId, tabId: tab?.id, navigation, signal: tab?.signal }),
       createElement(BodyComponent, {
         visible: tab?.visible !== false,
         tab: {
@@ -478,7 +493,8 @@ export function registerNativeWorkbenchTab(ctx, descriptor) {
     const info = typeof props?.useTabInfo === 'function' ? props.useTabInfo() : undefined
     const tab = info?.tab
     const params = isPlainObject(tab?.navigation?.params) ? tab.navigation.params : undefined
-    const overlay = useTabOverlay(tab?.id)
+    const sessionId = props?.sessionId ?? params?.scope?.sessionId
+    const overlay = useTabOverlay(tab?.id, sessionId)
     useLocaleRevision(localeAdapter)
     const title = resolveEffectiveTitle(descriptor.title, params, overlay, tab, kind)
     const icon = buildTabIcon(descriptor.icon)

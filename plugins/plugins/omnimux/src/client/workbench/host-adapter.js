@@ -280,7 +280,7 @@ export function flushPendingNativeOpens(sessionId, options = {}) {
           hostWindow()?.__omnimuxWorkbench?.updateTab?.(existing.tabId, {
             ...(title ? { title } : {}),
             ...(meta ? { meta } : {}),
-          })
+          }, sid)
         }
         opened += 1
         continue

@@ -170,19 +170,24 @@ function resolveWorkbenchSnapshot() {
   return { sessionId, activeTab, panelOpen, openTabs }
 }
 
+function resolveOverlaySession(sessionId) {
+  if (typeof sessionId === 'string' && sessionId.trim()) return sessionId.trim()
+  return currentSessionId() || ''
+}
+
 function createApi() {
   return {
     open: openWorkbench,
     openWorkbench,
     closeTab: closeWorkbenchTab,
     closePanel: closeWorkbenchPanel,
-    updateTab: (tabId, patch) => nativeTabOverlayStore.updateTab(tabId, patch),
-    getTabOverlay: (tabId) => nativeTabOverlayStore.get(tabId),
-    getTabMetaRevision: (tabId) => nativeTabOverlayStore.getMetaRevision?.(tabId) ?? 0,
+    updateTab: (tabId, patch, sessionId) => nativeTabOverlayStore.updateTab(tabId, patch, resolveOverlaySession(sessionId)),
+    getTabOverlay: (tabId, sessionId) => nativeTabOverlayStore.get(tabId, resolveOverlaySession(sessionId)),
+    getTabMetaRevision: (tabId, sessionId) => nativeTabOverlayStore.getMetaRevision?.(tabId, resolveOverlaySession(sessionId)) ?? 0,
     subscribeTabOverlay: (listener) => nativeTabOverlayStore.subscribe(listener),
     registerTabDedupeKey: registerNativeTabDedupeKey,
     getTabDedupeKey: getNativeTabDedupeKey,
-    syncNativeTabNavigation: (tabId, navigation, signal) => nativeTabOverlayStore.syncFromNavigation(tabId, navigation, signal),
+    syncNativeTabNavigation: (tabId, navigation, signal, sessionId) => nativeTabOverlayStore.syncFromNavigation(tabId, navigation, signal, resolveOverlaySession(sessionId)),
     notifyNativeTabStateChange: () => {
       requestRailActivationSync()
       notifyWorkbenchChange()

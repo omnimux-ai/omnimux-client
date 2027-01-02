@@ -360,7 +360,7 @@ function findExistingNativeTabForDedupe({ sidebarRight, sidebarRightTabs, sessio
     if (entry?.kind !== tabId || !entry.tabId) continue
     if (wantedId && entry.tabId === wantedId) return entry.tabId
     if (!wantedKey) continue
-    const overlayMeta = typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(entry.tabId)?.meta : undefined
+    const overlayMeta = typeof wb?.getTabOverlay === 'function' ? wb.getTabOverlay(entry.tabId, sessionId)?.meta : undefined
     const existingKey = computeKey({ id: entry.tabId, meta: overlayMeta })
     if (existingKey && existingKey === wantedKey) return entry.tabId
   }
@@ -492,7 +492,7 @@ async function openNativeWorkbenchTab({ opts, tabId, forcedFocus, reqSeq, sessio
       win?.__omnimuxWorkbench?.updateTab?.(focusedTabId, {
         ...(typeof opts.title === 'string' && opts.title ? { title: opts.title } : {}),
         ...(finalMeta ? { meta: finalMeta } : {}),
-      })
+      }, sessionId)
     }
 
     if (targetWsId && typeof window !== 'undefined') {

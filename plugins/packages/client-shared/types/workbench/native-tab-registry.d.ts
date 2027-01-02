@@ -11,12 +11,12 @@ export interface NativeTabNavigation {
 }
 
 export interface NativeTabOverlayStore {
-  get(tabId: string | undefined): NativeTabOverlayEntry | undefined;
-  getMetaRevision?(tabId: string | undefined): number;
+  get(tabId: string | undefined, sessionId?: string): NativeTabOverlayEntry | undefined;
+  getMetaRevision?(tabId: string | undefined, sessionId?: string): number;
   subscribe(listener: () => void): () => void;
-  syncFromNavigation(tabId: string, navigation?: NativeTabNavigation, signal?: AbortSignal): boolean;
-  updateTab(tabId: string, patch: { title?: string; meta?: Record<string, unknown> }): boolean;
-  delete(tabId: string): boolean;
+  syncFromNavigation(tabId: string, navigation?: NativeTabNavigation, signal?: AbortSignal, sessionId?: string): boolean;
+  updateTab(tabId: string, patch: { title?: string; meta?: Record<string, unknown> }, sessionId?: string): boolean;
+  delete(tabId: string, sessionId?: string): boolean;
   clear(): void;
 }
 

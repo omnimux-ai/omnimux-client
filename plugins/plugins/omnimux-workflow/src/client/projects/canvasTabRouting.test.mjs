@@ -75,7 +75,7 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
         return true
       },
       __omnimuxWorkbench: {
-        updateTab(tabId, data) { updated.push({ tabId, data }); return true },
+        updateTab(tabId, data, sessionId) { updated.push({ tabId, data, sessionId }); return true },
       },
     }
 
@@ -102,6 +102,7 @@ describe('Canvas Tab Routing and Workspace Activation Contract', () => {
       // 单例已打开时必须显式 updateTab 覆盖 overlay meta 并记录 canvasSessionId
       assert.equal(updated.length, 1)
       assert.equal(updated[0].tabId, 'native-canvas-1')
+      assert.equal(updated[0].sessionId, 'sess-p1')
       assert.equal(updated[0].data?.meta?.canvasWorkspaceId, 'ws_canvas_page_3')
       assert.equal(updated[0].data?.meta?.canvasSessionId, 'sess-p1')
 
