@@ -311,6 +311,11 @@ test('warm lighting, study, restaurant, and cafe clusters match focused items wi
     { id: 'cafe', title: 'Dorothy Storyteller Cafe' },
     { id: 'cafe-latte', title: 'Cafe Latte Pour' },
     { id: 'coffee-shop', title: 'Coffee Shop Vlog' },
+    { id: 'noise-wine', title: 'Red Wine Pouring Video' },
+    { id: 'noise-juice', title: 'Fresh Orange Juice Splash' },
+    { id: 'noise-soda', title: 'Sparkling Soda Commercial' },
+    { id: 'noise-ice', title: 'Crystal Ice Cubes Macro' },
+    { id: 'noise-matcha', title: 'Matcha Latte Whisking' },
     { id: 'bathroom', title: 'Modern Bathroom Interior' },
   ]
   const searchIds = (q) => rankCatalogItems(catalog, q, { getFields: (it) => [{ text: it.title, weight: 6 }] }).map((r) => r.item.id)
@@ -323,30 +328,13 @@ test('warm lighting, study, restaurant, and cafe clusters match focused items wi
     assert.equal(hits.includes('noise-chamber'), false, `${q} must not match Chamber via substring amber`)
   }
 
-  for (const q of ['书房', '书桌']) {
+  for (const q of ['书房', '书桌', '居家办公']) {
     const hits = searchIds(q)
     for (const expected of ['study-ava', 'home-office', 'library']) {
       assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
     }
     for (const blocked of ['noise-desktop', 'noise-studio', 'noise-studying', 'bathroom']) {
       assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
-    }
-  }
-
-  // '居家办公' also emits substring lexicon term '居家' (in the generic scene/studio cluster);
-  // keep 'desk'/'study' boundary guards strict and verify study/home-office hits stay ranked above 'noise-studio'.
-  const homeOfficeHits = searchIds('居家办公')
-  for (const expected of ['study-ava', 'home-office', 'library']) {
-    assert.ok(homeOfficeHits.includes(expected), `expected 居家办公 to match ${expected}, got ${JSON.stringify(homeOfficeHits)}`)
-  }
-  for (const blocked of ['noise-desktop', 'noise-studying']) {
-    assert.equal(homeOfficeHits.includes(blocked), false, `居家办公 must not match ${blocked}`)
-  }
-  // '居家' also sits in the generic scene cluster ('studio'/'interior'), so verify 'home-office' ranks above both.
-  for (const generic of ['noise-studio', 'bathroom']) {
-    const genericIdx = homeOfficeHits.indexOf(generic)
-    if (genericIdx !== -1) {
-      assert.ok(homeOfficeHits.indexOf('home-office') < genericIdx, `home-office must rank before ${generic} for 居家办公`)
     }
   }
 
@@ -365,8 +353,29 @@ test('warm lighting, study, restaurant, and cafe clusters match focused items wi
     for (const expected of ['cafe-latte', 'coffee-shop']) {
       assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
     }
-    assert.equal(hits.includes('restaurant'), false, `${q} must not match Fine Dining Restaurant`)
+    for (const blocked of ['restaurant', 'noise-wine', 'noise-juice', 'noise-soda', 'noise-ice', 'noise-matcha']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
   }
+
+  // Non-compositional compounds mask covered shorter cross-cluster terms while keeping distinct repeats
+  assert.deepEqual(tokenizeBilingualQuery('咖啡馆').primaryTerms, ['咖啡馆'])
+  assert.deepEqual(tokenizeBilingualQuery('咖啡厅').primaryTerms, ['咖啡厅'])
+  assert.ok(tokenizeBilingualQuery('咖啡馆咖啡').primaryTerms.includes('咖啡馆'))
+  assert.ok(tokenizeBilingualQuery('咖啡馆咖啡').primaryTerms.includes('咖啡'))
+  assert.deepEqual(tokenizeBilingualQuery('居家办公').primaryTerms, ['居家办公'])
+  assert.equal(tokenizeBilingualQuery('背景音乐').primaryTerms.includes('背景'), false)
+  assert.equal(tokenizeBilingualQuery('无火香薰').primaryTerms.includes('香薰'), false)
+  assert.equal(tokenizeBilingualQuery('咖啡机').primaryTerms.includes('咖啡'), false)
+  assert.equal(tokenizeBilingualQuery('运动鞋').primaryTerms.includes('运动'), false)
+
+  // Multi-intent compositional compounds retain their secondary lexicon terms
+  assert.ok(tokenizeBilingualQuery('痛点反转').primaryTerms.includes('痛点反转'))
+  assert.ok(tokenizeBilingualQuery('痛点反转').primaryTerms.includes('痛点'))
+  assert.ok(tokenizeBilingualQuery('种草图文').primaryTerms.includes('种草图文'))
+  assert.ok(tokenizeBilingualQuery('种草图文').primaryTerms.includes('种草'))
+  assert.ok(tokenizeBilingualQuery('产品特写').primaryTerms.includes('产品特写'))
+  assert.ok(tokenizeBilingualQuery('产品特写').primaryTerms.includes('特写'))
 
   for (const [query, expectedFallback] of [
     ['暖光', 'warm light'],

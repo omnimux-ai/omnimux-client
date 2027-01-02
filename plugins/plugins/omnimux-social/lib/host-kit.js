@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: a8bd7cc10ca93b0f1f508255db37a416958036ab407f2db4980798c90cc8507c
+// Generated from @omnimux/host-kit; source-sha256: 0e4ce75f2582385b4bb59abba674aa215afda0317a28ead154873e612e7ea261
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2497,10 +2497,30 @@ function normalizeSearchText(input) {
   if (input == null) return "";
   return String(input).normalize("NFKC").toLowerCase().replace(PUNCT_STRIP_RE, " ").replace(WHITESPACE_RE, " ").trim();
 }
+var COMPOSITIONAL_COMPOUND_TERMS = /* @__PURE__ */ new Set(["\u75DB\u70B9\u53CD\u8F6C", "\u79CD\u8349\u56FE\u6587", "\u4EA7\u54C1\u7279\u5199"]);
 function extractCjkLexiconMatches(chunk) {
+  const covered = new Uint8Array(chunk.length);
   const found = [];
   for (const term of CJK_LEXICON_TERMS) {
-    if (chunk.includes(term)) found.push(term);
+    let idx = chunk.indexOf(term);
+    let matchedUncovered = false;
+    while (idx !== -1) {
+      let allCovered = true;
+      for (let i = idx; i < idx + term.length; i += 1) {
+        if (!covered[i]) {
+          allCovered = false;
+          break;
+        }
+      }
+      if (!allCovered) {
+        matchedUncovered = true;
+        if (!COMPOSITIONAL_COMPOUND_TERMS.has(term)) {
+          for (let i = idx; i < idx + term.length; i += 1) covered[i] = 1;
+        }
+      }
+      idx = chunk.indexOf(term, idx + 1);
+    }
+    if (matchedUncovered) found.push(term);
   }
   return found;
 }

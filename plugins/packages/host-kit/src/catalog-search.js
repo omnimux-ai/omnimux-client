@@ -284,10 +284,32 @@ export function normalizeSearchText(input) {
     .trim()
 }
 
+// Multi-intent compounds whose covered shorter lexicon terms reflect genuine secondary search intent.
+const COMPOSITIONAL_COMPOUND_TERMS = new Set(['痛点反转', '种草图文', '产品特写'])
+
 function extractCjkLexiconMatches(chunk) {
+  const covered = new Uint8Array(chunk.length)
   const found = []
   for (const term of CJK_LEXICON_TERMS) {
-    if (chunk.includes(term)) found.push(term)
+    let idx = chunk.indexOf(term)
+    let matchedUncovered = false
+    while (idx !== -1) {
+      let allCovered = true
+      for (let i = idx; i < idx + term.length; i += 1) {
+        if (!covered[i]) {
+          allCovered = false
+          break
+        }
+      }
+      if (!allCovered) {
+        matchedUncovered = true
+        if (!COMPOSITIONAL_COMPOUND_TERMS.has(term)) {
+          for (let i = idx; i < idx + term.length; i += 1) covered[i] = 1
+        }
+      }
+      idx = chunk.indexOf(term, idx + 1)
+    }
+    if (matchedUncovered) found.push(term)
   }
   return found
 }
