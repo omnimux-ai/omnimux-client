@@ -23,7 +23,9 @@ if (location.protocol === 'dsh-app:' && location.hostname === 'app') {
     const files = event.dataTransfer?.files
     if (!files?.length || files.length > MAX_DESKTOP_SELECTED_FILES) return
     const paths = Array.from(files, file => webUtils.getPathForFile(file)).filter(Boolean)
-    if (paths.length > 0) ipcRenderer.send(DESKTOP_FILE_DROP_CHANNEL, documentId, paths)
+    // sendSync returns as soon as main enqueues the Host IPC registration (no disk I/O),
+    // ensuring any synchronous page drop handler hits the main-process write barrier.
+    if (paths.length > 0) ipcRenderer.sendSync(DESKTOP_FILE_DROP_CHANNEL, documentId, paths)
   }, true)
   // localStorage reads can reflect a draft long before Chromium commits the batch.
   // Bound the interval even during continuous edits. Never copy input data into IPC.

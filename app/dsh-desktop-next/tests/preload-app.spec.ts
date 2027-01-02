@@ -3,7 +3,7 @@ import { DESKTOP_FILE_DROP_CHANNEL, DESKTOP_FILE_PICKER_CHANNEL, type NativeFile
 
 const electron = vi.hoisted(() => ({
   contextBridge: { exposeInMainWorld: vi.fn<(name: string, api: unknown) => void>() },
-  ipcRenderer: { invoke: vi.fn(), on: vi.fn(), send: vi.fn() },
+  ipcRenderer: { invoke: vi.fn(), on: vi.fn(), send: vi.fn(), sendSync: vi.fn() },
   webUtils: { getPathForFile: vi.fn() },
 }))
 
@@ -57,7 +57,7 @@ it('reports only native file paths from a trusted drop in the active document', 
   electron.webUtils.getPathForFile.mockImplementation(file => file === native ? '/fixtures/native.png' : '')
   const drop = (isTrusted: boolean) => onDrop({ isTrusted, dataTransfer: { files: [native, inMemory] } } as unknown as Event)
   drop(true)
-  expect(electron.ipcRenderer.send).not.toHaveBeenCalled()
+  expect(electron.ipcRenderer.sendSync).not.toHaveBeenCalled()
 
   const [, boot] = electron.contextBridge.exposeInMainWorld.mock.calls.find(([name]) => name === 'dshDesktopBoot')!
   electron.ipcRenderer.invoke.mockResolvedValueOnce({ documentId: 'fixture-document' })
@@ -65,7 +65,7 @@ it('reports only native file paths from a trusted drop in the active document', 
   drop(false)
   expect(electron.webUtils.getPathForFile).not.toHaveBeenCalled()
   drop(true)
-  expect(electron.ipcRenderer.send).toHaveBeenCalledExactlyOnceWith(DESKTOP_FILE_DROP_CHANNEL, 'fixture-document', ['/fixtures/native.png'])
+  expect(electron.ipcRenderer.sendSync).toHaveBeenCalledExactlyOnceWith(DESKTOP_FILE_DROP_CHANNEL, 'fixture-document', ['/fixtures/native.png'])
 })
 
 it('coalesces trusted edits into bounded storage flushes without sending user input', async () => {
