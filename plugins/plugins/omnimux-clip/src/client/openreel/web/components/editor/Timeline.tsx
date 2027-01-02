@@ -1772,6 +1772,7 @@ export const Timeline: React.FC<{ onOpenMedia?: () => void }> = ({ onOpenMedia }
 
               // External OS file drop (e.g. from Windows Explorer)
               if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                e.stopPropagation();
                 const { importMedia, placeMediaClip } = useProjectStore.getState();
                 for (const file of Array.from(e.dataTransfer.files)) {
                   try {

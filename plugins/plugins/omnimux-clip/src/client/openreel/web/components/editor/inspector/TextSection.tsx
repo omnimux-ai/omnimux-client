@@ -452,6 +452,7 @@ export const TextSection: React.FC<TextSectionProps> = ({ clipId, clipIds }) => 
               }}
               onDrop={(event) => {
                 event.preventDefault();
+                event.stopPropagation();
                 setFontDragOver(false);
                 void handleCustomFontSelect(event.dataTransfer.files[0] ?? null);
               }}

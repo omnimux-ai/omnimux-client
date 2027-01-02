@@ -1139,6 +1139,7 @@ export function PublishComposer({
                 }}
                 onDrop={(e) => {
                   e.preventDefault()
+                  e.stopPropagation()
                   dragDepthRef.current = 0
                   setDragging(false)
                   if (e.dataTransfer?.files?.length && typeof onUploadWebFiles === 'function') {

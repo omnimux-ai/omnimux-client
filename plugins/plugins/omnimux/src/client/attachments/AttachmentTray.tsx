@@ -22,7 +22,7 @@ import { useLinkReference, type InsertLinkRequest } from './useLinkReference.ts'
 import { detectOffset, type LinkInputState, type LinkKind } from './linkReference.ts';
 import { formatAtMentionText } from './clipMentionSource.ts';
 import { focusEditorElement } from '@omnimux/client-shared/focus-editor';
-import { useDragDrop } from './useDragDrop.ts';
+import { resolveConversationDropRoot, useDragDrop } from './useDragDrop.ts';
 import { useCommentAttachment, removeCommentAttachment } from './useCommentAttachment.ts';
 import { useNativeFilesBridge } from './useNativeFilesBridge.js';
 
@@ -358,9 +358,24 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     }
     (nativeOnAddFiles as ((f: readonly File[], d?: ReadonlySet<File>) => void) | undefined)?.(files, directories);
   }, [nativeOnAddFiles, store, currentSessionId]);
+  const [dropScopeEl, setDropScopeEl] = useState<HTMLElement | null>(null);
+  const dropScopeRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const resolved = resolveConversationDropRoot(composerAnchorRef.current);
+    dropScopeRef.current = resolved;
+    setDropScopeEl((prev) => (prev === resolved ? prev : resolved));
+  }, [currentSessionId]);
+  const getDropScopeElement = useCallback(() => {
+    const current = dropScopeRef.current;
+    if (current && current.isConnected) return current;
+    const resolved = resolveConversationDropRoot(composerAnchorRef.current);
+    dropScopeRef.current = resolved;
+    return resolved;
+  }, []);
   const dragActive = useDragDrop({
     canAcceptDrop,
     onAddFiles: handleDroppedFiles,
+    getScopeElement: getDropScopeElement,
   });
 
   useEffect(() => {
@@ -654,7 +669,13 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
       {/* 聚焦仅返回此托盘所属的输入框，不跨会话查找。 */}
       <span ref={composerAnchorRef} hidden aria-hidden="true" data-omx-composer-anchor="true" />
       {props.clipComposer && <span ref={setClipAnchor} hidden aria-hidden="true" />}
-      <DropOverlay active={dragActive} title={dropTitle} description={dropDesc} disabled={!canAcceptDrop} />
+      <DropOverlay
+        active={dragActive}
+        title={dropTitle}
+        description={dropDesc}
+        disabled={!canAcceptDrop}
+        container={dropScopeEl}
+      />
       {commentError && <div role="alert">{commentError}<Button onClick={retryComments}>重试评论附件</Button></div>}
       {linkPopover && <VideoLinkPopover
         isOpen anchor={linkPopover.anchor} kind={linkPopover.kind}

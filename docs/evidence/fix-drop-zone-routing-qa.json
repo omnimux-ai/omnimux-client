@@ -1,0 +1,60 @@
+{
+  "task": "fix-drop-zone-routing",
+  "issue": 1860,
+  "verifiedAt": "2027-01-02T07:49:00Z",
+  "runner": "headless-chromium-playwright",
+  "mode": "real-production-modules-harness",
+  "cases": {
+    "darkNarrowSplitChatHover": {
+      "viewport": { "width": 1280, "height": 800 },
+      "conversationWidth": 340,
+      "theme": "dark",
+      "overlayVisible": true,
+      "overlayScoped": true,
+      "overlayWidth": 339,
+      "titleFontSize": "16px",
+      "maskZIndex": 10,
+      "composerSeatZIndex": 9,
+      "containedWithinConversationColumn": true,
+      "result": "pass"
+    },
+    "sweepConversationToCanvas": {
+      "chatOverlayVisible": false,
+      "canvasOverlayVisible": true,
+      "result": "pass"
+    },
+    "canvasDropStopPropagation": {
+      "chatOverlayVisible": false,
+      "canvasOverlayVisible": false,
+      "canvasFileCount": 1,
+      "chatFileCount": 0,
+      "result": "pass"
+    },
+    "leftSidebarSilentGuard": {
+      "dragoverDefaultPrevented": true,
+      "dropDefaultPrevented": true,
+      "chatOverlayVisible": false,
+      "chatFileCount": 0,
+      "result": "pass"
+    },
+    "floatingPaneOverlap": {
+      "chatOverlayVisible": false,
+      "chatFileCount": 0,
+      "result": "pass"
+    },
+    "lightNarrowSplitChatHover": {
+      "viewport": { "width": 1280, "height": 800 },
+      "conversationWidth": 340,
+      "theme": "light",
+      "overlayVisible": true,
+      "overlayScoped": true,
+      "titleFontSize": "16px",
+      "result": "pass"
+    }
+  },
+  "visualInspection": "Inspected all 3 production-bundle screenshots (dark narrow split chat hover, dark sweep to canvas, light narrow split chat hover): dashed drop frame stays strictly inside the Conversation column, blurs background cleanly, applies 16px narrow-column title sizing, keeps the leftmost navigation sidebar and right workbench untouched, and closes immediately on canvas entry.",
+  "unverified": [
+    "Full packaged Electron desktop app runtime click-through with native OS Finder file drag will be checked during post-merge Dev sync.",
+    "Pure chat layout and disabled state geometry are covered in unit and Chromium E2E tests."
+  ]
+}

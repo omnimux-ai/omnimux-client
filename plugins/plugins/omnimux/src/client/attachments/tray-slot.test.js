@@ -91,7 +91,7 @@ describe('composer inner attachment slot', () => {
     assert.match(traySource, /import \{ ensureStylesInjected \} from '\.\/trayStyles\.ts'/)
     assert.match(traySource, /import \{ useLinkReference, type InsertLinkRequest \} from '\.\/useLinkReference\.ts'/)
     assert.doesNotMatch(traySource, /insertNativeVideoChip|usePasteVideoInterceptor/)
-    assert.match(traySource, /import \{ useDragDrop \} from '\.\/useDragDrop\.ts'/)
+    assert.match(traySource, /import \{[^}]*\buseDragDrop\b[^}]*\} from '\.\/useDragDrop\.ts'/)
     assert.match(traySource, /const VideoLinkPopover = makeLazyPickersView\('VideoLinkPopover'\)/)
     assert.match(traySource, /import \{ DropOverlay \} from '\.\/DropOverlay\.tsx'/)
     assert.match(traySource, /import \{ AttachmentPreviewModal/)
