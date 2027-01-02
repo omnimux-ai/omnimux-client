@@ -205,13 +205,14 @@ export function xVariantsOfTweetResult(payload: unknown, poster: string): XVideo
   if (root === null) return []
 
   const posterKey = normalizePosterKey(poster)
-  const primary = matchMediaDetails(root.mediaDetails, posterKey)
+  const posterMediaId = xMediaIdFromPoster(poster)
+  const primary = matchMediaDetails(root.mediaDetails, posterKey, posterMediaId)
   if (primary.matched) return primary.variants
 
-  if (posterKey !== '') {
+  if (posterKey !== '' || posterMediaId !== null) {
     const quoted = asRecord(root.quoted_tweet)
     if (quoted !== null) {
-      const fromQuoted = matchMediaDetails(quoted.mediaDetails, posterKey)
+      const fromQuoted = matchMediaDetails(quoted.mediaDetails, posterKey, posterMediaId)
       if (fromQuoted.matched) return fromQuoted.variants
     }
   }
@@ -428,13 +429,15 @@ function statusIdInTweetContainer(container: Element): string | null {
   return null
 }
 
-/** Searches one `mediaDetails` array for an exact poster match or unclaimed videos. */
+/** Searches one `mediaDetails` array for an exact poster/media-id match or unclaimed videos. */
 function matchMediaDetails(
   rawDetails: unknown,
   posterKey: string,
+  posterMediaId: string | null,
 ): { matched: true; variants: XVideoVariant[] } | { matched: false; unclaimed: XVideoVariant[][] } {
   if (!Array.isArray(rawDetails)) return { matched: false, unclaimed: [] }
   const unclaimed: XVideoVariant[][] = []
+  let mediaIdMatch: XVideoVariant[] | null = null
   for (const rawMedia of rawDetails) {
     const media = asRecord(rawMedia)
     if (media === null) continue
@@ -445,8 +448,18 @@ function matchMediaDetails(
       return { matched: true, variants: readVariants(media.video_info) ?? [] }
     }
     const variants = readVariants(media.video_info)
+    if (posterMediaId !== null && mediaIdMatch === null) {
+      const marker = `/${posterMediaId}/`
+      const idMatches = asString(media.id_str) === posterMediaId
+        || (mediaUrl !== null && xMediaIdFromPoster(mediaUrl) === posterMediaId)
+        || (variants !== null && variants.some((variant) => variant.url.includes(marker)))
+      if (idMatches) {
+        mediaIdMatch = variants ?? []
+      }
+    }
     if (variants !== null) unclaimed.push(variants)
   }
+  if (mediaIdMatch !== null) return { matched: true, variants: mediaIdMatch }
   return { matched: false, unclaimed }
 }
 

@@ -103,6 +103,13 @@ describe('auto-qa-scan：R2 扩展联网出口白名单', () => {
     assert.deepEqual(securityViolations(CHROME_MANIFEST, text), [])
   })
 
+  it('放行 X 视频公开回退主机 api.fxtwitter.com（#1841）', () => {
+    const text = manifestWith({
+      extension_pages: "script-src 'self'; object-src 'self'; connect-src ws://127.0.0.1:* https://raw.githubusercontent.com https://cdn.syndication.twimg.com https://api.fxtwitter.com",
+    })
+    assert.deepEqual(securityViolations(CHROME_MANIFEST, text), [])
+  })
+
   it('命中 manifest 里放行的外部模型主机（字符串形式 connect-src）', () => {
     const text = manifestWith({
       extension_pages: "script-src 'self'; object-src 'self'; connect-src ws://127.0.0.1:* https://api.deepseek.com https://api.apikey.fun",

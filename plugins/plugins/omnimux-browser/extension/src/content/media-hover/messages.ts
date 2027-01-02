@@ -246,8 +246,8 @@ export const TIMING = {
   downloadCheckFlash: 600,
   /** Receipt window for the worker's `chrome.downloads` acceptance. */
   downloadStartTimeout: 6000,
-  /** Budget for the worker's X video-variant lookup. */
-  xVariantsTimeout: 4000,
+  /** Budget for the worker's X video-variant lookup (FxTwitter primary + syndication fallback). */
+  xVariantsTimeout: 8000,
   /** Lifetime of an error tooltip. */
   errorDismiss: 3000,
   /** Cache expiry for a candidate that the pointer has left. */

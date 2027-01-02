@@ -23,7 +23,8 @@ import {
   planMediaDownload,
   xTweetIdForDownload,
 } from './download-plan.ts'
-import { xVariantsOfTweetResult, type XVideoVariant } from './video-source.ts'
+import { pickXVideoVariant, xVariantsOfTweetResult, type XVideoVariant } from './video-source.ts'
+import { readPageXVideoCache, xVariantsFromPageCache } from './x-page-video-cache.ts'
 import type { ActionOutcome, HoveredMedia } from './types.ts'
 import type { HoverCopy } from './copy.ts'
 import {
@@ -270,14 +271,28 @@ export class MediaActionBridge {
     let variants: readonly XVideoVariant[] = []
     if (isXVideoPayload(effectivePayload, element)) {
       const tweetId = xTweetIdForDownload(effectivePayload, element)
-      if (tweetId !== null) {
+      const poster = xPosterOf(effectivePayload)
+      // Layer 1: read progressive MP4 variants passively captured from X's own
+      // GraphQL/SSR responses (zero external requests).
+      const cachedVariants = xVariantsFromPageCache(readPageXVideoCache(readDocument()), tweetId, poster)
+      const cachedPick = pickXVideoVariant(cachedVariants)
+      if (cachedPick !== null && !/mpegurl/i.test(cachedPick.contentType)) {
+        variants = cachedVariants
+      } else if (tweetId !== null) {
+        // Layer 2: ask the worker (FxTwitter primary, syndication fallback)
+        // when the page cache missed or only carried HLS for this video.
         const record = asRecord(await withTimeout(
           this.transport.postToBackground({ type: RUNTIME_MESSAGE.xVideoVariants, tweetId }),
           TIMING.xVariantsTimeout,
         ))
         if (record?.ok === true) {
-          variants = xVariantsOfTweetResult(record.result, xPosterOf(effectivePayload))
+          variants = xVariantsOfTweetResult(record.result, poster)
         }
+        if (variants.length === 0 && cachedVariants.length > 0) {
+          variants = cachedVariants
+        }
+      } else if (cachedVariants.length > 0) {
+        variants = cachedVariants
       }
     }
 

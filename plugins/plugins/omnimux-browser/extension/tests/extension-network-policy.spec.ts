@@ -22,7 +22,9 @@ import {
 } from '../src/background/media-download.ts'
 import {
   createXVariantLookup,
+  fxTwitterStatusUrl,
   isValidTweetId,
+  normalizeFxTwitterToTweetResult,
   syndicationToken,
   tweetResultUrl,
 } from '../src/background/x-video-variants.ts'
@@ -37,6 +39,8 @@ const ALLOWED_CONNECT_HOSTS = new Set([
   'https://raw.githubusercontent.com',
   // #3592: the worker reads X video variants from the public syndication JSON.
   'https://cdn.syndication.twimg.com',
+  // #1841: primary public fallback while syndication tweet-result returns 403.
+  'https://api.fxtwitter.com',
 ])
 
 /** Model vendor endpoints that must never appear in shipped extension source. */
@@ -391,20 +395,123 @@ describe('the X video variant lookup', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('builds the FxTwitter status URL for a post id', () => {
+    expect(fxTwitterStatusUrl(TWEET_ID)).toBe(`https://api.fxtwitter.com/i/status/${TWEET_ID}`)
+  })
+
+  it('normalizes FxTwitter multi-video, custom poster, quote, and GIF payloads into tweet-result shape', () => {
+    const normalizedMulti = normalizeFxTwitterToTweetResult({
+      code: 200,
+      message: 'OK',
+      tweet: {
+        id: '2138900532614115427',
+        text: 'two videos',
+        created_at: 'Fri Jan 01 07:00:00 +0000 2027',
+        author: { name: 'Creator', screen_name: 'creator', avatar_url: 'https://pbs.twimg.com/a.jpg' },
+        media: {
+          all: [
+            {
+              id: '2138889708461584384',
+              type: 'video',
+              thumbnail_url: 'https://pbs.twimg.com/amplify_video_thumb/2138889708461584384/img/a.jpg',
+              duration: 10,
+              variants: [
+                { url: 'https://video.twimg.com/amplify_video/2138889708461584384/pl/m.m3u8', content_type: 'application/x-mpegURL', bitrate: 0 },
+                { url: 'https://video.twimg.com/amplify_video/2138889708461584384/vid/avc1/1080x1760/left.mp4', content_type: 'video/mp4', bitrate: 10_368_000 },
+              ],
+            },
+            {
+              id: '2138889708478287872',
+              type: 'video',
+              thumbnail_url: 'https://pbs.twimg.com/media/CustomThumb.jpg',
+              duration: 10,
+              formats: [
+                { url: 'https://video.twimg.com/amplify_video/2138889708478287872/pl/m.m3u8', container: 'm3u8' },
+                { url: 'https://video.twimg.com/amplify_video/2138889708478287872/vid/avc1/1080x1760/right.mp4', container: 'mp4', bitrate: 10_368_000 },
+              ],
+            },
+            {
+              id: '2138889708499999999',
+              type: 'gif',
+              thumbnail_url: 'https://pbs.twimg.com/tweet_video_thumb/gif.jpg',
+              url: 'https://video.twimg.com/tweet_video/gif.mp4',
+              format: 'video/mp4',
+            },
+            {
+              type: 'photo',
+              url: 'https://pbs.twimg.com/media/photo.jpg',
+            },
+          ],
+        },
+        quote: {
+          id: '2132534213522149429',
+          media: {
+            videos: [{
+              id: '2132529510406909953',
+              type: 'video',
+              thumbnail_url: 'https://pbs.twimg.com/media/QuotedThumb.jpg',
+              url: 'https://video.twimg.com/amplify_video/2132529510406909953/vid/avc1/1920x1080/q.mp4',
+            }],
+          },
+        },
+      },
+    }, '2138900532614115427')
+
+    expect(normalizedMulti).not.toBeNull()
+    expect(normalizedMulti!.id_str).toBe('2138900532614115427')
+    const details = normalizedMulti!.mediaDetails as Array<Record<string, unknown>>
+    expect(details).toHaveLength(4)
+    expect(details[0]!.id_str).toBe('2138889708461584384')
+    expect(details[1]!.media_url_https).toBe('https://pbs.twimg.com/media/CustomThumb.jpg')
+    expect((details[1]!.video_info as { variants: Array<{ content_type: string }> }).variants[1]!.content_type).toBe('video/mp4')
+    expect(details[2]!.type).toBe('animated_gif')
+    expect(details[3]).toEqual({ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/photo.jpg' })
+    expect((normalizedMulti!.quoted_tweet as { id_str: string }).id_str).toBe('2132534213522149429')
+
+    expect(normalizeFxTwitterToTweetResult({ code: 404, tweet: { id: TWEET_ID } }, TWEET_ID)).toBeNull()
+    expect(normalizeFxTwitterToTweetResult({ code: 200, tweet: { id: '999999999999999999' } }, TWEET_ID)).toBeNull()
+    expect(normalizeFxTwitterToTweetResult({ code: 200 }, TWEET_ID)).toBeNull()
+  })
+
   it('requests the public payload once, without credentials', async () => {
-    const fetch = vi.fn(async () => response(RESULT))
+    const fxBody = { code: 200, tweet: { id: TWEET_ID, media: { all: [] } } }
+    const fetch = vi.fn(async () => response(fxBody))
     const lookup = lookupWith(fetch)
-    await expect(lookup(TWEET_ID)).resolves.toEqual({ ok: true, result: RESULT })
+    await expect(lookup(TWEET_ID)).resolves.toEqual({
+      ok: true,
+      result: { id_str: TWEET_ID, mediaDetails: [] },
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(fetch).toHaveBeenCalledWith(
+      `https://api.fxtwitter.com/i/status/${TWEET_ID}`,
+      expect.objectContaining({ credentials: 'omit', headers: { accept: 'application/json' } }),
+    )
+  })
+
+  it('falls back to syndication when FxTwitter fails or returns invalid data', async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.startsWith('https://api.fxtwitter.com/')) return response({ code: 500 }, false)
+      return response({ id_str: TWEET_ID, mediaDetails: [] })
+    })
+    const lookup = lookupWith(fetch)
+    await expect(lookup(TWEET_ID)).resolves.toEqual({
+      ok: true,
+      result: { id_str: TWEET_ID, mediaDetails: [] },
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenNthCalledWith(
+      2,
       `https://cdn.syndication.twimg.com/tweet-result?id=${TWEET_ID}&token=${TOKEN}&lang=en`,
       expect.objectContaining({ credentials: 'omit', headers: { accept: 'application/json' } }),
     )
   })
 
   it('reports fetch-failed for a non-200 response, a thrown request or bad JSON', async () => {
-    const nonOk = lookupWith(vi.fn(async () => response(RESULT, false)))
-    await expect(nonOk(TWEET_ID)).resolves.toEqual({ ok: false, error: { code: 'fetch-failed' } })
+    const forbidden = lookupWith(vi.fn(async (url: string) => {
+      if (url.startsWith('https://api.fxtwitter.com/')) return response({ code: 404 }, false)
+      return response({ error: 'Forbidden.' }, false)
+    }))
+    await expect(forbidden(TWEET_ID)).resolves.toEqual({ ok: false, error: { code: 'fetch-failed' } })
 
     const thrown = lookupWith(vi.fn(async () => { throw new Error('offline') }))
     await expect(thrown(TWEET_ID)).resolves.toEqual({ ok: false, error: { code: 'fetch-failed' } })
@@ -418,11 +525,18 @@ describe('the X video variant lookup', () => {
 
   it('caches one successful payload for the TTL and refetches after it', async () => {
     let now = 1_000
-    const fetch = vi.fn(async () => response(RESULT))
+    const fxBody = { code: 200, tweet: { id: TWEET_ID, media: { all: [] } } }
+    const fetch = vi.fn(async () => response(fxBody))
     const lookup = lookupWith(fetch, () => now)
 
-    await expect(lookup(TWEET_ID)).resolves.toEqual({ ok: true, result: RESULT })
-    await expect(lookup(TWEET_ID)).resolves.toEqual({ ok: true, result: RESULT })
+    await expect(lookup(TWEET_ID)).resolves.toEqual({
+      ok: true,
+      result: { id_str: TWEET_ID, mediaDetails: [] },
+    })
+    await expect(lookup(TWEET_ID)).resolves.toEqual({
+      ok: true,
+      result: { id_str: TWEET_ID, mediaDetails: [] },
+    })
     expect(fetch).toHaveBeenCalledTimes(1)
 
     now += 60_000
@@ -435,11 +549,15 @@ describe('the X video variant lookup', () => {
     const lookup = lookupWith(fetch)
     await lookup(TWEET_ID)
     await lookup(TWEET_ID)
-    expect(fetch).toHaveBeenCalledTimes(2)
+    // Two attempts per failed lookup (FxTwitter + syndication fallback).
+    expect(fetch).toHaveBeenCalledTimes(4)
   })
 
   it('evicts the oldest post once the cache limit is reached', async () => {
-    const fetch = vi.fn(async () => response(RESULT))
+    const fetch = vi.fn(async (url: string) => {
+      const id = url.split('/').pop() ?? ''
+      return response({ code: 200, tweet: { id, media: { all: [] } } })
+    })
     const lookup = createXVariantLookup(
       { fetch: fetch as unknown as typeof globalThis.fetch },
       { cacheLimit: 2 },
@@ -460,6 +578,7 @@ describe('the X video variant lookup', () => {
  */
 describe('X video syndication is reachable from the extension itself (#3592)', () => {
   const SYNDICATION_HOST = 'https://cdn.syndication.twimg.com'
+  const FXTWITTER_HOST = 'https://api.fxtwitter.com'
   const root = join(__dirname, '..')
 
   function connectSources(manifestPath: string): string {
@@ -473,8 +592,28 @@ describe('X video syndication is reachable from the extension itself (#3592)', (
 
   it('allowlists the syndication host in both manifests', () => {
     for (const name of ['manifest.json', 'manifest.firefox.json']) {
-      const sources = connectSources(join(root, name))
-      expect(sources.split(/\s+/)).toContain(SYNDICATION_HOST)
+      const sources = connectSources(join(root, name)).split(/\s+/)
+      expect(sources).toContain(SYNDICATION_HOST)
+    }
+  })
+
+  it('allowlists the FxTwitter fallback host in both manifests (#1841)', () => {
+    for (const name of ['manifest.json', 'manifest.firefox.json']) {
+      const sources = connectSources(join(root, name)).split(/\s+/)
+      expect(sources).toContain(FXTWITTER_HOST)
+    }
+  })
+
+  it('registers x-media-main.js in MAIN world on x.com/twitter.com in both manifests', () => {
+    for (const name of ['manifest.json', 'manifest.firefox.json']) {
+      const manifest = JSON.parse(readFileSync(join(root, name), 'utf8')) as {
+        content_scripts: Array<{ matches: string[]; js: string[]; run_at: string; world?: string }>
+      }
+      const entry = manifest.content_scripts.find((script) => script.js.includes('x-media-main.js'))
+      expect(entry, `${name} registers x-media-main.js`).toBeDefined()
+      expect(entry!.world).toBe('MAIN')
+      expect(entry!.run_at).toBe('document_start')
+      expect(entry!.matches).toEqual(['https://x.com/*', 'https://twitter.com/*'])
     }
   })
 

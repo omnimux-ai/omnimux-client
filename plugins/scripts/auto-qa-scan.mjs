@@ -51,6 +51,9 @@ export const EXTENSION_CONNECT_SRC_ALLOWED_HOSTS = [
   // #3592：X 视频真实直链的公开 variant JSON（后台 worker 读取，只返回
   // progressive mp4 地址；视频本身由 chrome.downloads 在浏览器层下载，不经扩展 fetch）。
   'cdn.syndication.twimg.com',
+  // #1841：syndication tweet-result 返回 403 期间的公开免凭据回退主源（仅后台
+  // worker 以 credentials: 'omit' 读取 JSON，视频本身仍由浏览器直连 video.twimg.com）。
+  'api.fxtwitter.com',
 ]
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1'])

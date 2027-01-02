@@ -334,8 +334,8 @@ describe('lit page media becomes a real attachment', () => {
     // The bridge carries the bytes, so the panel's CSP has no general outbound
     // reach: loopback plus the two explicitly reviewed hosts, and no scheme-wide
     // escape hatch that would let this page dial anyone. The second host is
-    // `cdn.syndication.twimg.com` (#3592): the worker needs it to read the public
-    // X video variant list; it is a single named origin, not a wildcard.
+    // `cdn.syndication.twimg.com` (#3592) and `api.fxtwitter.com` (#1841):
+    // the worker reads public X video variant lists from named origins only.
     const manifest = await import('../manifest.json').then((module) => module.default) as {
       content_security_policy: { extension_pages: string }
     }
@@ -346,6 +346,7 @@ describe('lit page media becomes a real attachment', () => {
       'http://127.0.0.1:*',
       'https://raw.githubusercontent.com',
       'https://cdn.syndication.twimg.com',
+      'https://api.fxtwitter.com',
     ])
   })
 

@@ -347,6 +347,10 @@ describe.skipIf(!runnable)('[environment-unavailable] X share menu 加入灵感�
       await context.route('https://x.com/home', async (route) => {
         await route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: X_HOME_HTML })
       })
+      await context.route('https://api.fxtwitter.com/i/status/*', async (route) => {
+        // Keep the E2E run offline-deterministic while exercising the syndication fallback branch.
+        await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"Forbidden."}' })
+      })
       await context.route('https://cdn.syndication.twimg.com/tweet-result*', async (route) => {
         await route.fulfill({
           status: 200,
