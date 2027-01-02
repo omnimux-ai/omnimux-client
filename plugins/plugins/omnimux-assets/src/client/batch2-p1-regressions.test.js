@@ -265,6 +265,7 @@ describe('batch2-p1 omnimux-assets regressions', () => {
           mergeLibraryPrompt: (a) => a,
           promptForCard: () => '',
           removeLibraryPrompt: (a) => a,
+          resolveAttachmentAutoPrompt: () => '',
         };
       `,
       '@omnimux/client-shared/skill-event': `
