@@ -318,7 +318,7 @@ importers:
         specifier: ^0.1.8
         version: link:../../packages/dsh-ui-kit
       omnimux-products:
-        specifier: ^0.1.2
+        specifier: ^0.1.14
         version: link:../omnimux-products
     devDependencies:
       '@omnimux/client-shared':
