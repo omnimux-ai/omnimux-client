@@ -3,6 +3,7 @@ import assert, { strictEqual, deepEqual } from 'node:assert/strict'
 import { test } from 'node:test'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { readBundledSnapshot } from '../catalog/cloud/bundled.js'
+import { normalizePricingPayload } from '../catalog/cloud/snapshot.js'
 import { parseGateConfig } from '../gate/config.js'
 import { executeOmnimuxText } from './execute.js'
 import { parseTextConfig } from './catalog.js'
@@ -819,4 +820,168 @@ test('non-omnimux openai-completions complex media preserves non-/v1 baseURL, fo
     (err) => err instanceof OmnimuxError && err.code === 'omnimux-invalid-request',
   )
   strictEqual(resurrectedCalls, 0)
+})
+
+test('modality rejections emit structured metadata and actionable guidance without switching models or suggesting CLI frame-stitching', async () => {
+  const assertGuidance = (err, expectedModality, expectVideoAntiWorkaround, expectedModel) => {
+    assert.ok(err instanceof OmnimuxError)
+    strictEqual(err.code, 'omnimux-invalid-request')
+    strictEqual(err.details?.reason, 'model-modality-unsupported')
+    strictEqual(err.details?.model, expectedModel)
+    assert.ok(Array.isArray(err.details?.unsupportedModalities) && err.details.unsupportedModalities.includes(expectedModality))
+    strictEqual(err.nextAction, 'omnimux_models_list')
+    assert.ok(typeof err.remediation === 'string' && err.remediation.length > 0)
+    assert.match(err.message, /不会自动切换模型/)
+    assert.match(err.message, /omnimux_models_list/)
+    assert.match(err.message, /\bmodel\b/)
+    assert.match(err.message, /toolModel/)
+    if (expectVideoAntiWorkaround) {
+      assert.match(err.message, /请勿退回命令行拼帧绕行/)
+    } else {
+      assert.equal(/拼帧/.test(err.message), false)
+    }
+    strictEqual(err.message.includes('/'), false)
+    strictEqual(err.message.includes('·'), false)
+    assert.ok(err.message.length <= 200, `message too long: ${err.message.length}`)
+    return true
+  }
+
+  let httpCalls = 0
+  const fetcher = async () => { httpCalls += 1; throw new Error('must not dispatch HTTP') }
+  const resolveOfficialApiKey = async () => `sk-${'z'.repeat(48)}`
+
+  // 1. Unlisted official session model rejecting video.
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '拆解视频',
+      video: MP4_DATA_URI,
+      settings: settingsWith({ toolModel: 'auto' }),
+      agentDefaultModel: { currentSelection: () => ({ provider: 'omnimux', model: 'deepseek-v4-flash' }) },
+      resolveOfficialApiKey,
+      fetcher,
+      env: {},
+    }),
+    (err) => assertGuidance(err, 'video', true, 'omnimux:deepseek-v4-flash'),
+  )
+
+  // 2. Unlisted official session model rejecting image (non-video must not mention frame-stitching).
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '看图',
+      image: PNG_DATA_URI,
+      settings: settingsWith({ toolModel: 'auto' }),
+      agentDefaultModel: { currentSelection: () => ({ provider: 'omnimux', model: 'deepseek-v4-pro' }) },
+      resolveOfficialApiKey,
+      fetcher,
+      env: {},
+    }),
+    (err) => assertGuidance(err, 'image', false, 'omnimux:deepseek-v4-pro'),
+  )
+
+  // 3. Non-omnimux anthropic-messages session model rejecting video (including slash in model id).
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '拆解视频',
+      video: MP4_DATA_URI,
+      settings: settingsWith(
+        { toolModel: 'auto' },
+        { openrouter: { api: 'anthropic-messages', baseURL: 'https://openrouter.example', apiKeyEnv: 'OPENROUTER_KEY' } },
+      ),
+      agentDefaultModel: { currentSelection: () => ({ provider: 'openrouter', model: 'anthropic/claude-3.7-sonnet' }) },
+      fetcher,
+      env: {},
+    }),
+    (err) => assertGuidance(err, 'video', true, 'openrouter:anthropic/claude-3.7-sonnet'),
+  )
+
+  // 4. Mutated snapshot where whitelisted model drops video input rejects with same structured contract.
+  const noVideoSnapshot = normalizePricingPayload({
+    data: [{
+      model_name: 'gemini-3.8-flash',
+      supported_endpoint_types: ['openai'],
+      enable_groups: ['default'],
+      billing_mode: 'tiered_expr',
+      model_price: 0,
+      model_ratio: 1,
+      quota_type: 0,
+      billing_expr: 'tier("base", p + c)',
+      contract: {
+        model_id: 'gemini-3.8-flash',
+        schemaVersion: '2.0',
+        contractVersion: 'v2-fixture',
+        execution_status: 'live',
+        family: 'llm',
+        status: 'documented',
+        operation_ids: ['chat'],
+        operations: [{
+          id: 'chat',
+          executable: true,
+          inputs: [
+            { slot: 'prompt', type: 'text', required: true },
+            { slot: 'media', type: 'image', required: false },
+          ],
+          output: { type: 'text' },
+        }],
+      },
+    }],
+    usable_group: { default: 'Default' },
+    group_ratio: { default: 1 },
+  }).snapshot
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '拆解视频',
+      video: MP4_DATA_URI,
+      snapshot: noVideoSnapshot,
+      settings: settingsWith({ toolModel: 'omnimux:gemini-3.8-flash' }),
+      resolveOfficialApiKey,
+      fetcher,
+      env: {},
+    }),
+    (err) => assertGuidance(err, 'video', true, 'gemini-3.8-flash'),
+  )
+
+  // 5. Default official pool with no video-capable model rejects with /video/ preserved and full guidance.
+  const textOnlySnapshot = normalizePricingPayload({
+    data: [{
+      model_name: 'gemini-3.8-flash',
+      supported_endpoint_types: ['openai'],
+      enable_groups: ['default'],
+      billing_mode: 'tiered_expr',
+      model_price: 0,
+      model_ratio: 1,
+      quota_type: 0,
+      billing_expr: 'tier("base", p + c)',
+      contract: {
+        model_id: 'gemini-3.8-flash',
+        schemaVersion: '2.0',
+        contractVersion: 'v2-fixture',
+        execution_status: 'live',
+        family: 'llm',
+        status: 'documented',
+        operation_ids: ['chat'],
+        operations: [{
+          id: 'chat',
+          executable: true,
+          inputs: [{ slot: 'prompt', type: 'text', required: true }],
+          output: { type: 'text' },
+        }],
+      },
+    }],
+    usable_group: { default: 'Default' },
+    group_ratio: { default: 1 },
+  }).snapshot
+  await assert.rejects(
+    () => executeOmnimuxText({
+      prompt: '拆解视频',
+      video: MP4_DATA_URI,
+      snapshot: textOnlySnapshot,
+      settings: settingsWith({ toolModel: 'auto' }),
+      resolveOfficialApiKey,
+      fetcher,
+      env: {},
+    }),
+    (err) => assertGuidance(err, 'video', true, undefined) && /video/.test(err.message),
+  )
+
+  strictEqual(httpCalls, 0)
 })

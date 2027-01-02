@@ -10,6 +10,7 @@ import {
   ROUTING_STRATEGIES,
 } from '../catalog/serving/channel-groups.js'
 import { normalizeTextReferences } from './references.js'
+import { createUnsupportedMediaError } from './modality-error.js'
 
 /**
  * Chat directory — H2 facade. The hardcoded CHAT_MODELS rows were physically
@@ -158,10 +159,9 @@ export function resolveTextRoute(request, text, env = process.env, gate, extraRo
   }
   const chat = CHAT_BY_ID.get(row.id)
   const input = rowModalities(row, chat)
-  for (const type of new Set(references.map((asset) => asset.type))) {
-    if (!input.includes(type)) {
-      throw new OmnimuxError('omnimux-invalid-request', `model '${row.id}' does not accept ${type} input`)
-    }
+  const unsupportedTypes = [...new Set(references.map((asset) => asset.type).filter((type) => !input.includes(type)))]
+  if (unsupportedTypes.length > 0) {
+    throw createUnsupportedMediaError({ model: row.id, types: unsupportedTypes })
   }
   const fieldGroup = typeof request.group === 'string' && request.group.trim() ? request.group.trim() : undefined
   const group = inlineGroup || fieldGroup
@@ -295,11 +295,7 @@ function resolveDefaultModel(enabled, defaultPool, configDefault, env, reference
       return true
     })
     if (compatible) return compatible.id
-    const missingTypes = [...required].join(' / ')
-    throw new OmnimuxError(
-      'omnimux-invalid-request',
-      `当前可用默认模型均不支持 ${missingTypes} 输入，请在模型设置中选择支持该模态的模型`,
-    )
+    throw createUnsupportedMediaError({ types: [...required], scope: 'defaults' })
   }
   return defaultPool[0].id
 }

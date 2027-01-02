@@ -131,7 +131,10 @@ function createTimedSignal(parentSignal, timeoutMs) {
  *
  * @param {{
  *   skills?: { get?: (name: string, options?: { cwd?: string, signal?: AbortSignal }) => Promise<{ name?: string, content?: string } | null> },
- *   textComplete?: { execute?: (req: Record<string, unknown>) => Promise<{ mode?: string, text?: string, model?: string, reasoningEffort?: string, modelReceipt?: { requestedModel: string, returnedModel: string } }> },
+ *   textComplete?: {
+ *     preflight?: (req: Record<string, unknown>) => ({ snapshot?: object } | void | Promise<{ snapshot?: object } | void>),
+ *     execute?: (req: Record<string, unknown>) => Promise<{ mode?: string, text?: string, model?: string, reasoningEffort?: string, modelReceipt?: { requestedModel: string, returnedModel: string } }>,
+ *   },
  *   manager: ReturnType<import('./queue.js').createHeadlessJobManager>,
  *   defaultTimeoutMs?: number,
  * }} deps
@@ -150,6 +153,7 @@ function createTimedSignal(parentSignal, timeoutMs) {
  *   requireModelReceipt?: boolean,
  *   toolModel?: string,
  *   sessionId?: unknown,
+ *   snapshot?: object,
  *   cwd?: string,
  *   maxTokens?: number,
  *   timeoutMs?: number,
@@ -223,6 +227,31 @@ export async function executeHeadlessSkill(deps, request) {
         const systemPrompt = skill.content.trim()
         const structuredPrompt = buildStructuredPrompt({ input, outputSchema: request.outputSchema })
 
+        // Reject unsupported target models before local media inspection or FFmpeg compression,
+        // and retain one gateway snapshot across preflight, initial execution, and schema repair.
+        let effectiveSnapshot = request.snapshot
+        if (
+          typeof deps.textComplete.preflight === 'function'
+          && Array.isArray(request.references)
+          && request.references.length > 0
+        ) {
+          const preflightResult = await deps.textComplete.preflight({
+            references: request.references,
+            model: request.model,
+            ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
+            ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+            ...(effectiveSnapshot !== undefined ? { snapshot: effectiveSnapshot } : {}),
+          })
+          if (
+            effectiveSnapshot === undefined
+            && preflightResult
+            && typeof preflightResult === 'object'
+            && preflightResult.snapshot !== undefined
+          ) {
+            effectiveSnapshot = preflightResult.snapshot
+          }
+        }
+
         const videoProcess = typeof deps.videoProcess === 'function' ? deps.videoProcess() : deps.videoProcess
         transport = await prepareHeadlessTransport(
           { system: systemPrompt, prompt: structuredPrompt, references: Array.isArray(request.references) ? request.references : undefined },
@@ -273,6 +302,7 @@ export async function executeHeadlessSkill(deps, request) {
           model: request.model,
           ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
           ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+          ...(effectiveSnapshot !== undefined ? { snapshot: effectiveSnapshot } : {}),
           // The policy is the caller's decision: complex analysis keeps the
           // route default, and only the mechanical stages below ask for less.
           ...(request.reasoning !== undefined ? { reasoning: request.reasoning } : {}),
@@ -316,6 +346,7 @@ export async function executeHeadlessSkill(deps, request) {
             model: request.model,
             ...(request.toolModel !== undefined ? { toolModel: request.toolModel } : {}),
             ...(request.sessionId !== undefined ? { sessionId: request.sessionId } : {}),
+            ...(effectiveSnapshot !== undefined ? { snapshot: effectiveSnapshot } : {}),
             reasoning: 'minimal',
             maxTokens,
             signal: activeTimed.signal,

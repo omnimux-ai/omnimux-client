@@ -15,7 +15,6 @@ import {
   streamTextReply,
 } from './stream-reply.js'
 import {
-  describeMediaTypes,
   dispatchOfficialChat,
   dispatchOfficialStream,
   packMediaParts,
@@ -23,6 +22,7 @@ import {
   resolveTextOutputCap,
   runOfficialSubmitGuard,
 } from './official-dispatch.js'
+import { createUnsupportedMediaError, describeMediaTypes } from './modality-error.js'
 
 /**
  * Parse a stored `omnimux.toolModel` value ('provider:modelId').
@@ -172,6 +172,146 @@ function contractAcceptedModalities(runtimeIndex, modelId) {
   return modalities.size > 0 ? modalities : null
 }
 
+function throwIfDelistedOfficialModel({ pinnedBaseModel, gatewayIds, gatewayTextRows, references, text, gate }) {
+  if (!(gatewayIds.size > 0 && CHAT_MODEL_IDS.includes(pinnedBaseModel) && !gatewayIds.has(pinnedBaseModel))) {
+    return
+  }
+  const requiredTypes = new Set(references.map((asset) => asset.type))
+  const suggestedModels = gatewayTextRows
+    .filter((row) => {
+      if (!gatewayIds.has(row.id)) return false
+      if (isExplicitlyDisabledOfficialModel(row.id, text, gate)) return false
+      if (requiredTypes.size === 0) return true
+      const mods = Array.isArray(row.inputCapability?.modalities) && row.inputCapability.modalities.length > 0
+        ? row.inputCapability.modalities
+        : (Array.isArray(row.input) && row.input.length > 0 ? row.input : ['text'])
+      for (const type of requiredTypes) {
+        if (!mods.includes(type)) return false
+      }
+      return true
+    })
+    .map((row) => row.id)
+    .slice(0, 5)
+  const suggested = suggestedModels[0] || ''
+  throw new OmnimuxError(
+    'omnimux-model-unavailable',
+    `模型「${pinnedBaseModel}」当前不可用或已下架，请切换对话模型或在插件模型设置中重新选择${suggested ? `（当前推荐：${suggested}）` : ''}`,
+    {
+      details: {
+        kind: 'text',
+        savedModel: pinnedBaseModel,
+        ...(suggested ? { suggestedModel: suggested } : {}),
+        suggestedModels,
+      },
+    },
+  )
+}
+
+function assertUnlistedOfficialModalities({ runtimeIndex, pinnedBaseModel, compositeModel, references }) {
+  if (references.length === 0) return
+  const accepted = contractAcceptedModalities(runtimeIndex, pinnedBaseModel)
+  if (!accepted) return
+  const unsupported = references.filter((asset) => !accepted.has(asset.type))
+  if (unsupported.length > 0) {
+    throw createUnsupportedMediaError({
+      model: compositeModel,
+      types: unsupported.map((asset) => asset.type),
+    })
+  }
+}
+
+function resolveNonOfficialComplexMediaProfile({ settings, pinnedTarget, compositeModel, references }) {
+  const profile = resolvePiAiProviderProfile(settings, pinnedTarget.provider)
+  const modelEntry = Array.isArray(profile?.models)
+    ? profile.models.find((entry) => entry && typeof entry === 'object' && entry.id === pinnedTarget.model)
+    : null
+  const api = (typeof modelEntry?.api === 'string' && modelEntry.api.trim())
+    || (typeof profile?.api === 'string' && profile.api.trim())
+    || ''
+  const providerBaseUrl = (typeof modelEntry?.baseUrl === 'string' && modelEntry.baseUrl.trim())
+    || (typeof modelEntry?.baseURL === 'string' && modelEntry.baseURL.trim())
+    || (typeof profile?.baseURL === 'string' && profile.baseURL.trim())
+    || (typeof profile?.baseUrl === 'string' && profile.baseUrl.trim())
+    || ''
+  const complexReferences = references.filter((asset) => asset.type !== 'image')
+  if (api !== 'openai-completions' || !/^https?:\/\//i.test(providerBaseUrl)) {
+    throw createUnsupportedMediaError({
+      model: compositeModel,
+      types: complexReferences.map((asset) => asset.type),
+    })
+  }
+  return { profile, modelEntry, providerBaseUrl, complexReferences }
+}
+
+/**
+ * Validate whether a pinned session / tool model accepts the requested reference
+ * modalities without reading local media files, credentials, or calling providers.
+ * @param {{
+ *   pinnedTarget: { provider: string, model: string },
+ *   references: Array<import('./references.js').TextReference>,
+ *   hasComplexMedia: boolean,
+ *   text: ReturnType<import('./catalog.js').parseTextConfig>,
+ *   gate: Record<string, any> | undefined,
+ *   input: Record<string, any>,
+ *   snapshot?: object,
+ * }} params
+ */
+export function validatePinnedTargetModalities({
+  pinnedTarget,
+  references,
+  hasComplexMedia,
+  text,
+  gate,
+  input,
+  snapshot,
+}) {
+  const compositeModel = `${pinnedTarget.provider}:${pinnedTarget.model}`
+  if (pinnedTarget.provider === text.defaultProvider) {
+    const { modelId: pinnedBaseModel } = parseModelAndGroup(pinnedTarget.model)
+    if (isExplicitlyDisabledOfficialModel(pinnedBaseModel, text, gate)) {
+      throw new OmnimuxError('unknown-model', `model '${pinnedBaseModel}' is not on the enabled text whitelist`)
+    }
+    const officialEnv = input.env ?? process.env
+    const resolvedSnapshot = snapshot ?? input.snapshot ?? resolveCurrentSnapshot().snapshot
+    const runtime = getRuntimeContractIndex({
+      ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+      snapshot: resolvedSnapshot,
+    })
+    const gatewayTextRows = getGatewayTextRows({
+      ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+      snapshot: resolvedSnapshot,
+    })
+    const gatewayIds = new Set(usableSnapshotModels(resolvedSnapshot).keys())
+    throwIfDelistedOfficialModel({ pinnedBaseModel, gatewayIds, gatewayTextRows, references, text, gate })
+    const enabledOfficial = enabledTextModels(text, gate, gatewayTextRows)
+    const isWhitelisted = enabledOfficial.some((row) => row.id === pinnedBaseModel)
+      && (gatewayIds.size === 0 || gatewayIds.has(pinnedBaseModel))
+    if (isWhitelisted) {
+      resolveTextRoute({
+        model: pinnedTarget.model,
+        references,
+        snapshot: resolvedSnapshot,
+      }, text, officialEnv, gate, gatewayTextRows, resolvedSnapshot)
+      return
+    }
+    assertUnlistedOfficialModalities({
+      runtimeIndex: runtime.index,
+      pinnedBaseModel,
+      compositeModel,
+      references,
+    })
+    return
+  }
+  if (hasComplexMedia) {
+    resolveNonOfficialComplexMediaProfile({
+      settings: input.settings,
+      pinnedTarget,
+      compositeModel,
+      references,
+    })
+  }
+}
+
 /**
  * Execute a pinned session / tool-model text request against either the official
  * provider (whitelisted or unlisted) or an arbitrary user-configured provider.
@@ -223,37 +363,7 @@ export async function executePinnedTextLane({
       snapshot: resolvedSnapshot,
     })
     const gatewayIds = new Set(usableSnapshotModels(resolvedSnapshot).keys())
-    if (gatewayIds.size > 0 && CHAT_MODEL_IDS.includes(pinnedBaseModel) && !gatewayIds.has(pinnedBaseModel)) {
-      const requiredTypes = new Set(references.map((asset) => asset.type))
-      const suggestedModels = gatewayTextRows
-        .filter((row) => {
-          if (!gatewayIds.has(row.id)) return false
-          if (isExplicitlyDisabledOfficialModel(row.id, text, gate)) return false
-          if (requiredTypes.size === 0) return true
-          const mods = Array.isArray(row.inputCapability?.modalities) && row.inputCapability.modalities.length > 0
-            ? row.inputCapability.modalities
-            : (Array.isArray(row.input) && row.input.length > 0 ? row.input : ['text'])
-          for (const type of requiredTypes) {
-            if (!mods.includes(type)) return false
-          }
-          return true
-        })
-        .map((row) => row.id)
-        .slice(0, 5)
-      const suggested = suggestedModels[0] || ''
-      throw new OmnimuxError(
-        'omnimux-model-unavailable',
-        `模型「${pinnedBaseModel}」当前不可用或已下架，请切换对话模型或在插件模型设置中重新选择${suggested ? `（当前推荐：${suggested}）` : ''}`,
-        {
-          details: {
-            kind: 'text',
-            savedModel: pinnedBaseModel,
-            ...(suggested ? { suggestedModel: suggested } : {}),
-            suggestedModels,
-          },
-        },
-      )
-    }
+    throwIfDelistedOfficialModel({ pinnedBaseModel, gatewayIds, gatewayTextRows, references, text, gate })
     const enabledOfficial = enabledTextModels(text, gate, gatewayTextRows)
     const isWhitelisted = enabledOfficial.some((row) => row.id === pinnedBaseModel)
       && (gatewayIds.size === 0 || gatewayIds.has(pinnedBaseModel))
@@ -334,18 +444,12 @@ export async function executePinnedTextLane({
     // no whitelist row; resolve their declaration by the same base model id.
     const unlistedReasoning = resolveDeclaredReasoning(input.settings, text.defaultProvider, pinnedBaseModel, reasoning)
 
-    if (references.length > 0) {
-      const accepted = contractAcceptedModalities(runtime.index, pinnedBaseModel)
-      if (accepted) {
-        const unsupported = references.filter((asset) => !accepted.has(asset.type))
-        if (unsupported.length > 0) {
-          throw new OmnimuxError(
-            'omnimux-invalid-request',
-            `当前模型（${compositeModel}）不支持${describeMediaTypes(unsupported)}输入，请切换支持多模态的模型或在插件设置中指定工具模型`,
-          )
-        }
-      }
-    }
+    assertUnlistedOfficialModalities({
+      runtimeIndex: runtime.index,
+      pinnedBaseModel,
+      compositeModel,
+      references,
+    })
     if (hasComplexMedia || Boolean(pinnedInlineGroup) || typeof input.resolveOfficialApiKey === 'function') {
       const { probed } = await probeMediaReferences(references, input, { requireAttachments: false })
       const mediaParts = packMediaParts(references, probed)
@@ -407,25 +511,17 @@ export async function executePinnedTextLane({
   // `openai-completions` profile with an explicit http(s) baseURL can carry
   // inline data URIs; every other protocol fails loudly without switching
   // models or leaking official credentials.
-  const profile = resolvePiAiProviderProfile(input.settings, pinnedTarget.provider)
-  const modelEntry = Array.isArray(profile?.models)
-    ? profile.models.find((entry) => entry && typeof entry === 'object' && entry.id === pinnedTarget.model)
-    : null
-  const api = (typeof modelEntry?.api === 'string' && modelEntry.api.trim())
-    || (typeof profile?.api === 'string' && profile.api.trim())
-    || ''
-  const providerBaseUrl = (typeof modelEntry?.baseUrl === 'string' && modelEntry.baseUrl.trim())
-    || (typeof modelEntry?.baseURL === 'string' && modelEntry.baseURL.trim())
-    || (typeof profile?.baseURL === 'string' && profile.baseURL.trim())
-    || (typeof profile?.baseUrl === 'string' && profile.baseUrl.trim())
-    || ''
-  const complexReferences = references.filter((asset) => asset.type !== 'image')
-  if (api !== 'openai-completions' || !/^https?:\/\//i.test(providerBaseUrl)) {
-    throw new OmnimuxError(
-      'omnimux-invalid-request',
-      `当前模型（${compositeModel}）不支持${describeMediaTypes(complexReferences)}输入，请切换支持多模态的模型或在插件设置中指定工具模型`,
-    )
-  }
+  const {
+    profile,
+    modelEntry,
+    providerBaseUrl,
+    complexReferences,
+  } = resolveNonOfficialComplexMediaProfile({
+    settings: input.settings,
+    pinnedTarget,
+    compositeModel,
+    references,
+  })
   const keyRef = typeof profile?.apiKeyEnv === 'string' ? profile.apiKeyEnv.trim() : ''
   if (!keyRef) {
     throw new OmnimuxError(

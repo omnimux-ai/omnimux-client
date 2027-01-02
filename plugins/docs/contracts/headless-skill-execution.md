@@ -30,6 +30,7 @@ OmniMux 的执行中心（`plugins/plugins/omnimux/`，简称 Hub）是全工作
 4. **模态分流、媒体准备与模型路由全归 Hub**
    - 业务插件不得直接调用 DSH 原生 `ctx.llm` / `llm.stream`（由 `pnpm check:boundaries` 门禁强制拦截），也不得在插件内编写供应商客户端或按聊天模型禁用后台能力。
    - 所有后台无头执行统一消费 Hub 提供的 `headlessSkill` 接缝（`ctx.get('headlessSkill')`），底层复用 Hub `textComplete`。未显式传入 `model`/渠道时按统一优先级解析：**① 插件配置 `omnimux.toolModel`（非空且非 `auto`）→ ② 用户显式设置的 `defaultAnalysisModel`（有媒体引用时）或 `defaultTextModel`（纯文本时），须为实时目录中可执行且覆盖全部输入模态的型号 → ③ 当前会话模型（`agents.get(sessionId)?.model?.current()` → `agents.currentInitiator()?.model?.current()` → `agentDefaultModel.currentSelection()`）→ ④ 实时网关快照内的目录默认型号**。若显式保存的 `defaultAnalysisModel` 或 `defaultTextModel` 已不可用或不覆盖当前输入模态，不向其派发而是回退到会话模型或兼容目录默认型号；当最终选中的目标模型（例如显式 `toolModel` 或当前会话模型）不支持对应多模态或已下架时显式报错，不做静默回退或暗中更换目标模型。
+   - 携带媒体引用时，`headlessSkill` 在读取本地视频或触发大视频压缩（`prepareHeadlessTransport`）前先经 `textComplete.preflight` 校验目标锁定模型的模态能力；不支持时立即抛出携带 `details.reason: 'model-modality-unsupported'`、`details.unsupportedModalities`、`remediation` 与 `nextAction: 'omnimux_models_list'` 的 `omnimux-invalid-request`，明确引导查看支持视频的模型后显式传入 `model` 参数或在设置中指定 `toolModel` 重试（视频场景同时提示勿退回命令行拼帧绕行），消息正文不含 `/` 且不触发媒体准备。
 5. **统一并发治理与事件推送，禁止新增前端定时盲轮询**
    - Hub 在 `headlessSkill` 内部按模态实施分类并发限流（默认 `video: 2`、`image: 4`、`text: 5`），支持 `AbortSignal` 与 `cancel(jobId)` 取消。
    - 阶段变化（`queued`、`running`、`repairing`、`done`、`failed`、`cancelled`）统一通过 Hub 单一事件总线 `hubEvents` 发出 `omnimux:headless-skill` 事件；新功能不得再新增前端定时轮询状态机。

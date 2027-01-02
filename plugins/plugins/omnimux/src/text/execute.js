@@ -22,6 +22,7 @@ import {
   executePinnedTextLane,
   resolveExplicitToolModel,
   resolveSessionModel,
+  validatePinnedTargetModalities,
 } from './pinned-lane.js'
 import { executeAgentTextLane } from './agent-lane.js'
 import { resolveRequiredModel } from './model-receipt.js'
@@ -52,6 +53,231 @@ function rowCoversReferences(row, references) {
 
 function isSelectableCatalogRow(row) {
   return Boolean(row && row.selectable !== false && row.executionStatus === 'ready')
+}
+
+function normalizeAgentAlias(input) {
+  if (input.model !== '@agent' && input.model !== '@local') return input
+  const alias = input.model.slice(1)
+  if (input.group && !['agent', 'local'].includes(input.group)) {
+    throw new OmnimuxError('omnimux-invalid-request', '本机助手与所选渠道相互冲突')
+  }
+  if (Array.isArray(input.allowedGroups) && input.allowedGroups.length
+    && !input.allowedGroups.some((group) => group === 'agent' || group === 'local')) {
+    throw new OmnimuxError('omnimux-invalid-request', '本机助手不在允许渠道范围内')
+  }
+  return { ...input, model: undefined, group: alias }
+}
+
+function resolveTextTargetState(input, references, text, gate) {
+  try { assertScenarioRequestIntent(input) }
+  catch (cause) { throw new OmnimuxError('omnimux-invalid-request', cause.message) }
+  // Capture the gateway snapshot once per call so channel intent, contract
+  // overlay, route planning, and submit guard evaluate the same view.
+  const snapshot = input.snapshot ?? resolveCurrentSnapshot().snapshot
+  const requestedIntent = resolveRequestChannelIntent(input, snapshot)
+  const explicitModel = typeof input.model === 'string' ? input.model.trim() : ''
+  const normalizedStrategy = typeof input.strategy === 'string' ? input.strategy.trim() : ''
+  const hasExplicitStrategy = ROUTING_STRATEGIES.includes(normalizedStrategy)
+  const hasExplicitAllowedGroups = Array.isArray(input.allowedGroups)
+    && input.allowedGroups.some((group) => typeof group === 'string' && group.trim() !== '')
+  const hasExplicitCallerRoute = Boolean(
+    explicitModel
+    || requestedIntent.requestedChannel
+    || requestedIntent.effectiveChannel
+    || hasExplicitStrategy
+    || hasExplicitAllowedGroups,
+  )
+  const runtimeSettings = safeReadScenarioSettings(input.settings)
+  const explicitToolTarget = resolveExplicitToolModel(input, {
+    hasExplicitCallerRoute,
+    readScenarioSettingsSafe: () => runtimeSettings,
+  })
+  const effectiveEnv = input.env ?? process.env
+  let cachedCatalog = null
+  const getCatalog = () => {
+    if (!cachedCatalog) {
+      cachedCatalog = buildModelCatalog({ text, gate, env: effectiveEnv, settingsDefaults: runtimeSettings, snapshot })
+    }
+    return cachedCatalog
+  }
+  /** @type {{ id: string, row: Record<string, any> } | null} */
+  let explicitUserDefault = null
+  let sessionTarget = null
+  if (explicitToolTarget === null && !hasExplicitCallerRoute) {
+    const rawExplicitSetting = String(
+      references.length ? (runtimeSettings.defaultAnalysisModel ?? '') : (runtimeSettings.defaultTextModel ?? ''),
+    ).trim()
+    const envOverlay = typeof effectiveEnv?.OMNIMUX_TEXT_DEFAULT_MODEL === 'string'
+      ? effectiveEnv.OMNIMUX_TEXT_DEFAULT_MODEL.trim()
+      : ''
+    const hasExplicitDefault = Boolean(
+      (rawExplicitSetting && rawExplicitSetting !== 'auto')
+      || (envOverlay && envOverlay !== 'auto' && references.length === 0),
+    )
+    if (hasExplicitDefault) {
+      const catalog = getCatalog()
+      const metaKey = references.length ? 'analysis' : 'text'
+      const meta = catalog.defaultsMeta?.[metaKey]
+      const chosenId = (meta?.source === 'user' || meta?.source === 'env') ? catalog.defaults?.[metaKey] : ''
+      const chosenRow = chosenId ? catalog.text.find((row) => row.id === chosenId) : undefined
+      if (isSelectableCatalogRow(chosenRow) && rowCoversReferences(chosenRow, references)) {
+        explicitUserDefault = { id: chosenId, row: chosenRow }
+      }
+    }
+    if (!explicitUserDefault) {
+      sessionTarget = resolveSessionModel(input)
+    }
+  }
+  return {
+    snapshot,
+    requestedIntent,
+    runtimeSettings,
+    explicitToolTarget,
+    explicitUserDefault,
+    sessionTarget,
+    effectiveEnv,
+    getCatalog,
+  }
+}
+
+function resolveOfficialDefaultText({ text, references, explicitUserDefault, getCatalog }) {
+  if (explicitUserDefault && explicitUserDefault.row.source !== 'custom') {
+    return { ...text, defaultModel: explicitUserDefault.id }
+  }
+  const catalog = getCatalog()
+  // `defaults.text` is the plain-text pick; `defaults.analysis` is already a
+  // compatibility-filtered multimodal pick (catalog/list.js), so a saved id
+  // that can't take the references degrades to it instead of an invalid call.
+  const candidate = references.length
+    ? catalog.defaults.analysis || catalog.defaults.text
+    : catalog.defaults.text
+  const compatible = catalog.text.find((row) => row.id === candidate)
+  if (compatible && rowCoversReferences(compatible, references)) {
+    return { ...text, defaultModel: candidate }
+  }
+  if (references.length > 0) {
+    const fallbackRow = catalog.text.find((row) => isSelectableCatalogRow(row) && rowCoversReferences(row, references))
+    if (fallbackRow) return { ...text, defaultModel: fallbackRow.id }
+  } else if (candidate) {
+    return { ...text, defaultModel: candidate }
+  }
+  return text
+}
+
+/**
+ * Validate whether the resolved target model accepts every requested reference
+ * modality before reading local files or compressing oversized videos.
+ * Does not touch filesystem media, credentials, or upstream providers.
+ * @param {Record<string, any>} rawInput
+ */
+export function preflightOmnimuxTextModalities(rawInput) {
+  const input = normalizeAgentAlias(rawInput)
+  const references = normalizeTextReferences(input)
+  if (references.length === 0) return undefined
+  const text = parseTextConfig(input.text)
+  const gate = input.gate ?? input.hub?.gate
+  const hasComplexMedia = references.some((asset) =>
+    asset.type === 'video' || asset.type === 'audio' || asset.type === 'document')
+  const state = resolveTextTargetState(input, references, text, gate)
+  if (state.explicitToolTarget !== null) {
+    validatePinnedTargetModalities({
+      pinnedTarget: state.explicitToolTarget,
+      references,
+      hasComplexMedia,
+      text,
+      gate,
+      input,
+      snapshot: state.snapshot,
+    })
+    return { snapshot: state.snapshot }
+  }
+  if (state.explicitUserDefault !== null) {
+    if (state.explicitUserDefault.row.source !== 'custom') {
+      const gatewayTextRows = getGatewayTextRows({
+        ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+        snapshot: state.snapshot,
+      })
+      const officialText = resolveOfficialDefaultText({
+        text,
+        references,
+        explicitUserDefault: state.explicitUserDefault,
+        getCatalog: state.getCatalog,
+      })
+      resolveTextRoute({
+        model: input.model,
+        references,
+        strategy: input.strategy,
+        group: input.group,
+        allowedGroups: input.allowedGroups,
+        snapshot: state.snapshot,
+      }, officialText, state.effectiveEnv, gate, gatewayTextRows, state.snapshot)
+    }
+    return { snapshot: state.snapshot }
+  }
+  if (state.sessionTarget !== null) {
+    validatePinnedTargetModalities({
+      pinnedTarget: state.sessionTarget,
+      references,
+      hasComplexMedia,
+      text,
+      gate,
+      input,
+      snapshot: state.snapshot,
+    })
+    return { snapshot: state.snapshot }
+  }
+
+  const gatewayTextRows = getGatewayTextRows({
+    ...(input.catalogIndex ? { localIndex: input.catalogIndex } : {}),
+    snapshot: state.snapshot,
+  })
+  const gatewayTextIds = new Set(gatewayTextRows.map((row) => row.id))
+  const scenario = 'analysis'
+  const { modelId: inputModelId } = parseModelAndGroup(input.model)
+  const channelIntent = state.requestedIntent
+  const targetChannel = String(channelIntent.requestedChannel || channelIntent.effectiveChannel || '').toLowerCase().trim()
+  const isExplicitAgent = targetChannel === 'agent' || targetChannel === 'local'
+  if (isExplicitAgent) {
+    throw new OmnimuxError('omnimux-invalid-request', '本机助手只承接纯文字，请配置素材理解服务')
+  }
+  const explicitOfficial = channelIntent.isOfficialChannel
+    || Boolean(inputModelId && (CHAT_MODEL_IDS.includes(inputModelId) || gatewayTextIds.has(inputModelId)) && !targetChannel)
+  let scenarioSettings = state.runtimeSettings
+  if (channelIntent.isByokChannel || explicitOfficial) {
+    const binding = channelIntent.isByokChannel
+      ? { channel: 'byok', provider: channelIntent.byokProvider }
+      : { channel: 'official' }
+    scenarioSettings = {
+      ...state.runtimeSettings,
+      scenarioBindings: { ...state.runtimeSettings.scenarioBindings, [scenario]: binding },
+    }
+  }
+  if (targetChannel && !channelIntent.isByokChannel && !channelIntent.isOfficialChannel) {
+    throw new OmnimuxError('unknown-group', '所选文字渠道不可用')
+  }
+  const choice = resolveScenarioChoice(scenarioSettings, scenario)
+  if (!choice.configured) {
+    if (choice.channel === 'pending') {
+      throw new OmnimuxError('analysis-service-unconfigured', '素材理解服务尚未确认，请选择分析服务')
+    }
+    throw new OmnimuxError('omnimux-unconfigured', choice.reason || '此用途尚未配置')
+  }
+  if (choice.channel === 'byok') return { snapshot: state.snapshot }
+  if (choice.channel === 'agent') {
+    throw new OmnimuxError('omnimux-invalid-request', '本机助手只承接纯文字，请配置素材理解服务')
+  }
+  const officialText = !input.model
+    ? resolveOfficialDefaultText({ text, references, explicitUserDefault: null, getCatalog: state.getCatalog })
+    : text
+  resolveTextRoute({
+    model: input.model,
+    references,
+    strategy: input.strategy,
+    group: input.group,
+    allowedGroups: input.allowedGroups,
+    snapshot: state.snapshot,
+  }, officialText, state.effectiveEnv, gate, gatewayTextRows, state.snapshot)
+  return { snapshot: state.snapshot }
 }
 
 /**
@@ -100,13 +326,7 @@ function isSelectableCatalogRow(row) {
 export async function executeOmnimuxText(input) {
   const requiredModel = resolveRequiredModel(input)
   input = { ...input, requiredModel }
-  if (input.model === '@agent' || input.model === '@local') {
-    const alias = input.model.slice(1)
-    if (input.group && !['agent', 'local'].includes(input.group)) throw new OmnimuxError('omnimux-invalid-request', '本机助手与所选渠道相互冲突')
-    if (Array.isArray(input.allowedGroups) && input.allowedGroups.length
-      && !input.allowedGroups.some((group) => group === 'agent' || group === 'local')) throw new OmnimuxError('omnimux-invalid-request', '本机助手不在允许渠道范围内')
-    input = { ...input, model: undefined, group: alias }
-  }
+  input = normalizeAgentAlias(input)
   const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : ''
   if (!prompt) {
     throw new OmnimuxError('omnimux-invalid-request', 'prompt is required')
@@ -142,29 +362,17 @@ export async function executeOmnimuxText(input) {
   // No silent fallback or implicit model switching: unsupported modalities,
   // missing providers, or upstream errors fail loudly so the user can switch
   // models or configure `toolModel`.
-  try { assertScenarioRequestIntent(input) }
-  catch (cause) { throw new OmnimuxError('omnimux-invalid-request', cause.message) }
-  // Capture the gateway snapshot once per call so channel intent, contract
-  // overlay, route planning, and submit guard evaluate the same view.
-  const snapshot = input.snapshot ?? resolveCurrentSnapshot().snapshot
-  const requestedIntent = resolveRequestChannelIntent(input, snapshot)
-  const explicitModel = typeof input.model === 'string' ? input.model.trim() : ''
-  const normalizedStrategy = typeof input.strategy === 'string' ? input.strategy.trim() : ''
-  const hasExplicitStrategy = ROUTING_STRATEGIES.includes(normalizedStrategy)
-  const hasExplicitAllowedGroups = Array.isArray(input.allowedGroups)
-    && input.allowedGroups.some((group) => typeof group === 'string' && group.trim() !== '')
-  const hasExplicitCallerRoute = Boolean(
-    explicitModel
-    || requestedIntent.requestedChannel
-    || requestedIntent.effectiveChannel
-    || hasExplicitStrategy
-    || hasExplicitAllowedGroups,
-  )
-  const runtimeSettings = safeReadScenarioSettings(input.settings)
-  const explicitToolTarget = resolveExplicitToolModel(input, {
-    hasExplicitCallerRoute,
-    readScenarioSettingsSafe: () => runtimeSettings,
-  })
+  const state = resolveTextTargetState(input, references, text, gate)
+  const {
+    snapshot,
+    requestedIntent,
+    runtimeSettings,
+    explicitToolTarget,
+    explicitUserDefault,
+    sessionTarget,
+    effectiveEnv,
+    getCatalog,
+  } = state
   if (explicitToolTarget !== null) {
     return executePinnedTextLane({
       pinnedTarget: explicitToolTarget,
@@ -178,55 +386,18 @@ export async function executeOmnimuxText(input) {
       snapshot,
     })
   }
-
-  const effectiveEnv = input.env ?? process.env
-  let cachedCatalog = null
-  const getCatalog = () => {
-    if (!cachedCatalog) {
-      cachedCatalog = buildModelCatalog({ text, gate, env: effectiveEnv, settingsDefaults: runtimeSettings, snapshot })
-    }
-    return cachedCatalog
-  }
-
-  /** @type {{ id: string, row: Record<string, any> } | null} */
-  let explicitUserDefault = null
-  if (!hasExplicitCallerRoute) {
-    const rawExplicitSetting = String(
-      references.length ? (runtimeSettings.defaultAnalysisModel ?? '') : (runtimeSettings.defaultTextModel ?? ''),
-    ).trim()
-    const envOverlay = typeof effectiveEnv?.OMNIMUX_TEXT_DEFAULT_MODEL === 'string'
-      ? effectiveEnv.OMNIMUX_TEXT_DEFAULT_MODEL.trim()
-      : ''
-    const hasExplicitDefault = Boolean(
-      (rawExplicitSetting && rawExplicitSetting !== 'auto')
-      || (envOverlay && envOverlay !== 'auto' && references.length === 0),
-    )
-    if (hasExplicitDefault) {
-      const catalog = getCatalog()
-      const metaKey = references.length ? 'analysis' : 'text'
-      const meta = catalog.defaultsMeta?.[metaKey]
-      const chosenId = (meta?.source === 'user' || meta?.source === 'env') ? catalog.defaults?.[metaKey] : ''
-      const chosenRow = chosenId ? catalog.text.find((row) => row.id === chosenId) : undefined
-      if (isSelectableCatalogRow(chosenRow) && rowCoversReferences(chosenRow, references)) {
-        explicitUserDefault = { id: chosenId, row: chosenRow }
-      }
-    }
-    if (!explicitUserDefault) {
-      const sessionTarget = resolveSessionModel(input)
-      if (sessionTarget !== null) {
-        return executePinnedTextLane({
-          pinnedTarget: sessionTarget,
-          prompt,
-          references,
-          hasComplexMedia,
-          reasoning,
-          text,
-          gate,
-          input,
-          snapshot,
-        })
-      }
-    }
+  if (!explicitUserDefault && sessionTarget !== null) {
+    return executePinnedTextLane({
+      pinnedTarget: sessionTarget,
+      prompt,
+      references,
+      hasComplexMedia,
+      reasoning,
+      text,
+      gate,
+      input,
+      snapshot,
+    })
   }
 
   const runtime = getRuntimeContractIndex({
@@ -320,28 +491,7 @@ export async function executeOmnimuxText(input) {
   // recommendation rather than silently submitting an incompatible call.
   let officialText = text
   if (isOfficialRequest && !input.model) {
-    if (explicitUserDefault && explicitUserDefault.row.source !== 'custom') {
-      officialText = { ...text, defaultModel: explicitUserDefault.id }
-    } else {
-      const catalog = getCatalog()
-      // `defaults.text` is the plain-text pick; `defaults.analysis` is already a
-      // compatibility-filtered multimodal pick (catalog/list.js), so a saved id
-      // that can't take the references degrades to it instead of an invalid call.
-      const candidate = references.length
-        ? catalog.defaults.analysis || catalog.defaults.text
-        : catalog.defaults.text
-      const compatible = catalog.text.find((row) => row.id === candidate)
-      if (compatible && rowCoversReferences(compatible, references)) {
-        officialText = { ...text, defaultModel: candidate }
-      } else if (references.length > 0) {
-        const fallbackRow = catalog.text.find((row) => isSelectableCatalogRow(row) && rowCoversReferences(row, references))
-        if (fallbackRow) {
-          officialText = { ...text, defaultModel: fallbackRow.id }
-        }
-      } else if (candidate) {
-        officialText = { ...text, defaultModel: candidate }
-      }
-    }
+    officialText = resolveOfficialDefaultText({ text, references, explicitUserDefault, getCatalog })
   }
   const route = useByok
     ? null
