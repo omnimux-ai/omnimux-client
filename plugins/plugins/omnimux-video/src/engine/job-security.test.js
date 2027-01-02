@@ -245,6 +245,109 @@ describe('omnimux-video materializeInput, FFmpeg protocol whitelist, and capabil
     )
   })
 
+  it('allows 198.18.0.0/15 fake-IP for reviewed social media CDN hosts while keeping SSRF blocks intact (#1883)', async () => {
+    const fakeIpLookup = async () => [{ address: '198.18.0.1', family: 4 }]
+    const fakeIpUpperLookup = async () => [{ address: '198.19.255.254', family: 4 }]
+
+    for (const url of [
+      'https://i.ytimg.com/vi/abc123/hqdefault.jpg',
+      'https://I.YTIMG.COM./vi/abc123/maxresdefault.jpg',
+      'https://video.twimg.com/ext_tw_video/123/pu/vid/avc1/1280x720/clip.mp4',
+      'https://pbs.twimg.com/media/demo.jpg',
+      'https://rr1---sn-x.googlevideo.com/videoplayback',
+      'https://v16-webapp.tiktokcdn.com/video.mp4',
+      'https://scontent.cdninstagram.com/clip.mp4',
+      'https://sns-webpic-qc.xhscdn.com/cover.jpg',
+    ]) {
+      const target = await assertSafeRemoteMediaUrl(url, fakeIpLookup)
+      assert.deepEqual(target.addresses, [{ address: '198.18.0.1', family: 4 }], url)
+    }
+
+    const upperTarget = await assertSafeRemoteMediaUrl('https://video.twimg.com/clip.mp4', fakeIpUpperLookup)
+    assert.deepEqual(upperTarget.addresses, [{ address: '198.19.255.254', family: 4 }])
+
+    // End-to-end materializeInput pins 198.18.0.1 and preserves TLS SNI servername.
+    const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-fakeip-'))
+    try {
+      let pinnedIp = null
+      let seenServername = null
+      const payload = Buffer.from('0000001866747970', 'hex')
+      const okImpl = makeMockRequest((_url, opts, incoming) => {
+        seenServername = opts.servername
+        opts.lookup('video.twimg.com', { all: false }, (_err, ip) => { pinnedIp = ip })
+        incoming.statusCode = 200
+        incoming.headers = { 'content-type': 'video/mp4', 'content-length': String(payload.length) }
+        incoming.end(payload)
+      })
+      const file = await materializeInput(
+        'https://video.twimg.com/ext_tw_video/123/clip.mp4',
+        dir,
+        'tw',
+        { lookup: fakeIpLookup, requestImpl: okImpl, maxBytes: 1024 },
+      )
+      assert.equal(pinnedIp, '198.18.0.1')
+      assert.equal(seenServername, 'video.twimg.com')
+      assert.deepEqual(readFileSync(file), payload)
+
+      // Redirect from an allowlisted social CDN host to a non-allowlisted fake-IP host must stay blocked.
+      let hopCount = 0
+      const redirectImpl = makeMockRequest((_url, _opts, incoming) => {
+        hopCount += 1
+        incoming.statusCode = 302
+        incoming.headers = { location: 'https://evil.example/payload.mp4' }
+        incoming.end()
+      })
+      await assert.rejects(
+        () => materializeInput('https://i.ytimg.com/vi/abc/hqdefault.jpg', dir, 'redir', { lookup: fakeIpLookup, requestImpl: redirectImpl }),
+        /non-public IP/i,
+      )
+      assert.equal(hopCount, 1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+
+    // Non-allowlisted, spoofed, malformed, and literal fake-IP hosts remain blocked.
+    for (const blockedUrl of [
+      'https://evil.example/v.mp4',
+      'https://evil-ytimg.com/vi/abc/hqdefault.jpg',
+      'https://ytimg.com.evil.com/vi/abc/hqdefault.jpg',
+      'https://evil-twimg.com/clip.mp4',
+      'https://twimg.com.attacker.com/clip.mp4',
+      'https://i..ytimg.com/vi/abc/hqdefault.jpg',
+      'https://i.ytimg.com../vi/abc/hqdefault.jpg',
+      'https://198.18.0.1/clip.mp4',
+    ]) {
+      await assert.rejects(
+        () => assertSafeRemoteMediaUrl(blockedUrl, fakeIpLookup),
+        /non-public IP|not public|not allowed/i,
+        blockedUrl,
+      )
+    }
+
+    // Even allowlisted CDN hosts remain hard-blocked on loopback, metadata, RFC1918, CGNAT, non-public IPv6, IPv4-mapped fake-IP, and mixed answers.
+    const blockedAnswers = [
+      [{ address: '127.0.0.1', family: 4 }],
+      [{ address: '169.254.169.254', family: 4 }],
+      [{ address: '10.0.0.1', family: 4 }],
+      [{ address: '100.64.0.1', family: 4 }],
+      [{ address: '172.16.0.1', family: 4 }],
+      [{ address: '192.168.1.1', family: 4 }],
+      [{ address: '::1', family: 6 }],
+      [{ address: '::ffff:198.18.0.1', family: 6 }],
+      [{ address: '198.18.0.1', family: 4 }, { address: '10.0.0.1', family: 4 }],
+      [{ address: '198.18.0.1', family: 4 }, { address: '127.0.0.1', family: 4 }],
+    ]
+    for (const host of ['i.ytimg.com', 'video.twimg.com']) {
+      for (const answers of blockedAnswers) {
+        await assert.rejects(
+          () => assertSafeRemoteMediaUrl(`https://${host}/media`, async () => answers),
+          /non-public IP/i,
+          `${host} -> ${JSON.stringify(answers)}`,
+        )
+      }
+    }
+  })
+
   it('blocks unsafe URLs across unit_split, retime, and compare secondary inputs before spawning and enforces spawnFfmpegBuffer limits', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'omnimux-video-p2-sec-'))
     try {
