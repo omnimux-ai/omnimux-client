@@ -216,6 +216,9 @@ describe('official social-seams & mount modularization', () => {
     })
     assert.equal(loopbackHit, true)
 
+    const enabled = createHarness()
+    await assert.rejects(() => enabled.provided.get('omnimuxOfficialSocial').putPresignedMedia({ uploadUrl: 'http://127.0.0.1:9999/obj', bytes: Buffer.from('x'), allowLoopbackHttp: true }))
+
     const disabledGate = createHarness(parseGateConfig({ official: { tools: { omnimux_accounts_list: false } } }))
     const disabledSeam = disabledGate.provided.get('omnimuxOfficialSocial')
     assert.throws(() => disabledSeam.setAccountMeta('101', { agent_usable: true }, { caller: 'ui' }))

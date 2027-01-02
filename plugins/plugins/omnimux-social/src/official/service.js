@@ -531,8 +531,10 @@ export function createOfficialSocialService({ getOfficialSeam, logger } = {}) {
         return { record: updated.record, nextStatus: 'uncertain', reasonCode: 'tiktok_processing_timeout', message }
       }
 
-      const profileFallback = state.nextStatus === 'published' && account.handle
-        ? `https://www.tiktok.com/${account.handle.startsWith('@') ? account.handle : `@${account.handle}`}`
+      const rawHandle = typeof account.handle === 'string' ? account.handle.trim() : ''
+      const bareHandle = rawHandle.startsWith('@') ? rawHandle.slice(1) : rawHandle
+      const profileFallback = state.nextStatus === 'published' && bareHandle
+        ? sanitizeHttpsUrl(`https://www.tiktok.com/@${encodeURIComponent(bareHandle)}`)
         : null
       const finalUrl = state.publishedUrl || profileFallback
       const finalMessage = state.nextStatus === 'published'

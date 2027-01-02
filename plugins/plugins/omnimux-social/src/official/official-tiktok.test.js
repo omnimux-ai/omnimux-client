@@ -308,6 +308,7 @@ describe('official TikTok API channel & dual view isolation', () => {
       let failGetPost = true
       let failCreatorInfo = false
       let failPublicUrl = false
+      let createPostCalls = 0
       const seam = {
         listAccounts: async () => ({
           accounts: [
@@ -347,7 +348,10 @@ describe('official TikTok API channel & dual view isolation', () => {
           headers: { 'If-None-Match': '*' },
         }),
         putPresignedMedia: async () => ({ ok: true }),
-        createPost: async () => ({ id: 'post_uncertain_1', tiktok_status: 'PROCESSING_UPLOAD' }),
+        createPost: async () => {
+          createPostCalls += 1
+          return { id: 'post_uncertain_1', tiktok_status: 'PROCESSING_UPLOAD' }
+        },
         getPost: async () => {
           if (failGetPost) throw new Error('502 Bad Gateway')
           return { id: 'post_uncertain_1', tiktok_status: 'PUBLISH_COMPLETE', published_url: 'javascript:evil()' }
@@ -453,9 +457,89 @@ describe('official TikTok API channel & dual view isolation', () => {
 
       // retryTask on failed official_api task routes through official pipeline (not browser preflight)
       agentUsableFlag = true
+      const callsBeforeRetry = createPostCalls
       await recordsStore.updateTask(rec.id, rec.tasks[0].id, { status: 'failed', ambiguousAfterSubmit: false })
       const retried = await orchestrator.retryTask({ recordId: rec.id, taskId: rec.tasks[0].id, caller: 'ui' })
+      await orchestrator.dispose()
       assert.ok(retried)
+      assert.equal(createPostCalls > callsBeforeRetry, true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed on official_api agent permission checks when lookup is signed out, errored, or missing', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'omx-official-failclosed-'))
+    try {
+      const accountsStore = createAccountsStore({ accountsFile: join(dir, 'accounts.json') })
+      const recordsStore = createPublishRecordsStore({ paths: { publishRecordsFile: join(dir, 'records.json') } })
+      const riskController = {
+        getOverview: async () => ({ accounts: [], summary: {} }),
+        recordWriteSuccess: async () => {},
+      }
+      const fakeDriver = {
+        getRuntimeStatus: async () => ({ agent: { installed: false }, core: { installed: false }, sidecar: { running: false, state: 'stopped' }, platform: {} }),
+        listProfiles: async () => ({ profiles: [] }),
+        listProxies: async () => ({ proxies: [] }),
+      }
+
+      let listResponse = { available: true, signedIn: false, accounts: [] }
+      const officialService = {
+        isAvailable: () => true,
+        isOfficialAccountId: (id) => String(id).startsWith('official:tiktok_direct:'),
+        listAccounts: async () => listResponse,
+      }
+      const orchestrator = createPublishOrchestrator({
+        accountsStore,
+        officialService,
+        driver: fakeDriver,
+        mediaStore: { resolveMediaItems: async () => [] },
+        recordsStore,
+        riskController,
+      })
+
+      const rec = await recordsStore.create({
+        platform: 'tiktok',
+        runtimeKind: 'official_api',
+        mode: 'video',
+        caption: 'fail-closed check',
+        media: [{ sha256: 'b'.repeat(64), kind: 'video', fileName: 'clip.mp4' }],
+        tiktokOptions: { privacy_level: 'PUBLIC_TO_EVERYONE', music_usage_confirmed: true },
+        accounts: [{ id: 'official:tiktok_direct:909', platform: 'tiktok', handle: '@fc', runtimeKind: 'official_api' }],
+      })
+      const taskId = rec.tasks[0].id
+      const cases = [
+        { response: { available: true, signedIn: false, accounts: [] }, expectedCode: 'needs-omnimux' },
+        { response: { available: true, signedIn: true, accounts: [], error: 'gateway 503' }, expectedCode: 'runtime-unavailable' },
+        { response: { available: true, signedIn: true, accounts: [] }, expectedCode: 'not-found' },
+      ]
+
+      for (const tc of cases) {
+        listResponse = tc.response
+        await recordsStore.updateTask(rec.id, taskId, { status: 'uncertain', ambiguousAfterSubmit: true })
+        await assert.rejects(
+          () => orchestrator.resolveUncertain({ recordId: rec.id, taskId, resolution: 'confirmed_published', confirm: true, caller: 'agent' }),
+          (err) => err?.code === tc.expectedCode,
+        )
+        await assert.rejects(
+          () => orchestrator.deleteRecord({ recordId: rec.id, confirm: true, caller: 'agent' }),
+          (err) => err?.code === tc.expectedCode,
+        )
+        await assert.rejects(
+          () => orchestrator.cancelTask({ recordId: rec.id, taskId, caller: 'agent' }),
+          (err) => err?.code === tc.expectedCode,
+        )
+
+        await recordsStore.updateTask(rec.id, taskId, { status: 'failed', ambiguousAfterSubmit: false })
+        await assert.rejects(
+          () => orchestrator.schedulePublish({ recordId: rec.id, scheduledAt: Date.now() + 3_600_000, confirm: true, caller: 'agent' }),
+          (err) => err?.code === tc.expectedCode,
+        )
+        await assert.rejects(
+          () => orchestrator.retryTask({ recordId: rec.id, taskId, caller: 'agent' }),
+          (err) => err?.code === tc.expectedCode,
+        )
+      }
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

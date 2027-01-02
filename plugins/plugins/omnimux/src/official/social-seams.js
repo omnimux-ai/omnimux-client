@@ -248,7 +248,7 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       /** @param {{ uploadUrl: string, bytes: Uint8Array | Buffer | ArrayBuffer, contentType?: string, headers?: Record<string, string>, uploadMethod?: string, signal?: AbortSignal }} args */
       putPresignedMedia: (args) => {
         assertCapabilityEnabled(gate, 'omnimux_publish_presign', 'tool')
-        return putPresignedMedia({ ...(args ?? {}), fetcher: deps.fetcher })
+        return putPresignedMedia({ ...(args ?? {}), allowLoopbackHttp: false, fetcher: deps.fetcher })
       },
       /** @param {Record<string, unknown>} args @param {{ caller?: string }} [opts] */
       createPost: (args, opts) => {

@@ -216,21 +216,64 @@ export function createPublishOrchestrator(deps) {
     logger,
   })
 
+  function isOfficialTask(task) {
+    return task?.runtimeKind === 'official_api' || Boolean(officialService?.isOfficialAccountId?.(task?.accountId))
+  }
+
+  function normalizeOfficialStatus(res, hasOfficialService) {
+    if (!hasOfficialService) {
+      return { available: false, signedIn: false, error: null }
+    }
+    return {
+      available: res?.available !== false,
+      signedIn: res?.signedIn !== false,
+      error: res?.error || null,
+    }
+  }
+
+  function assertTaskAccountAgentUsable({ task, account, officialStatus, caller }) {
+    if (caller !== 'agent') return
+    if (isOfficialTask(task)) {
+      if (!officialStatus || officialStatus.available === false) {
+        throw new SocialError('runtime-unavailable', 'Official API service is unavailable; cannot verify agent permission')
+      }
+      if (officialStatus.signedIn === false) {
+        throw new SocialError('needs-omnimux', 'Sign in to OmniMux to verify agent permission for this official TikTok account')
+      }
+      if (officialStatus.error) {
+        throw new SocialError('runtime-unavailable', `Failed to verify official TikTok account permission: ${officialStatus.error}`)
+      }
+      if (!account) {
+        throw new SocialError('not-found', `Official account "${task.accountId}" not found; cannot verify agent permission`)
+      }
+    }
+    if (account) assertAccountAgentUsable(account, caller)
+  }
+
   async function loadCombinedAccounts() {
     const localList = await accountsStore.list()
+    const hasOfficialService = Boolean(officialService && typeof officialService.listAccounts === 'function')
     let officialList = []
-    if (officialService && typeof officialService.listAccounts === 'function') {
+    let officialStatus = normalizeOfficialStatus(null, hasOfficialService)
+    if (hasOfficialService) {
       try {
         const res = await officialService.listAccounts()
         officialList = Array.isArray(res?.accounts) ? res.accounts : []
+        officialStatus = normalizeOfficialStatus(res, true)
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
         logger?.warn?.('omnimux-social: failed loading official accounts in orchestrator', {
-          error: err instanceof Error ? err.message : String(err),
+          error: message,
         })
+        officialStatus = {
+          available: true,
+          signedIn: true,
+          error: message,
+        }
       }
     }
     const list = [...localList, ...officialList]
-    return { list, byId: new Map(list.map((a) => [a.id, a])) }
+    return { list, byId: new Map(list.map((a) => [a.id, a])), officialStatus }
   }
 
   async function retryTask({ recordId, taskId, caller = 'agent' } = {}) {
@@ -248,7 +291,7 @@ export function createPublishOrchestrator(deps) {
     }
     const ctxData = await runtime.loadRuntimeContext()
     const account = ctxData.accountsById.get(task.accountId)
-    if (account) assertAccountAgentUsable(account, caller)
+    assertTaskAccountAgentUsable({ task, account, officialStatus: ctxData.officialStatus, caller })
     const devId = task.deviceId || account?.deviceId
     if (caller === 'agent' && devId) assertDevicesAgentUsable(ctxData.accounts, [devId], caller)
 
@@ -286,9 +329,24 @@ export function createPublishOrchestrator(deps) {
     }
     if (caller === 'agent') {
       let account = null
-      if (officialService?.isOfficialAccountId?.(task.accountId)) {
-        const res = await officialService.listAccounts()
-        account = (res?.accounts || []).find((a) => a.id === task.accountId) || null
+      let officialStatus = null
+      if (isOfficialTask(task)) {
+        const hasOfficialService = Boolean(officialService && typeof officialService.listAccounts === 'function')
+        if (hasOfficialService) {
+          try {
+            const res = await officialService.listAccounts()
+            officialStatus = normalizeOfficialStatus(res, true)
+            account = (Array.isArray(res?.accounts) ? res.accounts : []).find((a) => a.id === task.accountId) || null
+          } catch (err) {
+            officialStatus = {
+              available: true,
+              signedIn: true,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
+        } else {
+          officialStatus = normalizeOfficialStatus(null, false)
+        }
       } else {
         try {
           account = await accountsStore.getById(task.accountId)
@@ -296,11 +354,11 @@ export function createPublishOrchestrator(deps) {
           if (!(err instanceof SocialError && err.code === 'not-found')) throw err
         }
       }
-      if (account) assertAccountAgentUsable(account, caller)
+      assertTaskAccountAgentUsable({ task, account, officialStatus, caller })
     }
 
     const nextStatus = resolution === 'confirmed_published' ? 'published' : 'failed'
-    if (resolution === 'confirmed_published' && task.runtimeKind !== 'official_api') {
+    if (resolution === 'confirmed_published' && !isOfficialTask(task)) {
       await riskController.recordWriteSuccess({
         accountId: task.accountId,
         exitKey: task.exitKey,
@@ -359,10 +417,10 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('conflict', 'Cannot delete publish record while tasks are queued or active')
     }
     if (caller === 'agent') {
-      const { byId: accountsById } = await loadCombinedAccounts()
+      const { byId: accountsById, officialStatus } = await loadCombinedAccounts()
       for (const task of existing.tasks || []) {
         const account = accountsById.get(task.accountId)
-        if (account) assertAccountAgentUsable(account, caller)
+        assertTaskAccountAgentUsable({ task, account, officialStatus, caller })
       }
     }
     const removed = await recordsStore.remove(recordId)
@@ -382,13 +440,13 @@ export function createPublishOrchestrator(deps) {
       throw new SocialError('not-found', `Publish task "${taskId || accountId || ''}" not found`)
     }
     const explicitSingle = Boolean(taskId || accountId)
-    const { list: accountsList, byId: accountsById } = await loadCombinedAccounts()
+    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts()
     let latestRecord = record
     for (const task of targets) {
       const acc = accountsById.get(task.accountId)
       const devId = acc?.deviceId || task.deviceId
       if (caller === 'agent') {
-        if (acc) assertAccountAgentUsable(acc, caller)
+        assertTaskAccountAgentUsable({ task, account: acc, officialStatus, caller })
         if (devId) {
           assertDevicesAgentUsable(accountsList, [devId], caller)
           const lease = deviceDriver?.getLease?.(devId)
@@ -465,10 +523,10 @@ export function createPublishOrchestrator(deps) {
 
   async function assertAccountsUsableForTasks(tasks = [], caller = 'agent') {
     if (caller !== 'agent') return
-    const { list: accountsList, byId: accountsById } = await loadCombinedAccounts()
+    const { list: accountsList, byId: accountsById, officialStatus } = await loadCombinedAccounts()
     for (const task of tasks) {
       const acc = accountsById.get(task.accountId)
-      if (acc) assertAccountAgentUsable(acc, caller)
+      assertTaskAccountAgentUsable({ task, account: acc, officialStatus, caller })
       const devId = acc?.deviceId || task.deviceId
       if (devId) assertDevicesAgentUsable(accountsList, [devId], caller)
     }
