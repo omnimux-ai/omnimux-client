@@ -626,7 +626,7 @@ export function syncComposerPortaledMenus(doc = (typeof document !== 'undefined'
   let placedBelowCount = 0
 
   for (const menu of menus) {
-    if (menu.hasAttribute?.('data-context-menu')) {
+    if (menu.hasAttribute?.('data-context-menu') || menu.getAttribute?.('data-anchor-side') !== 'top') {
       clearPortaledMenuBelow(menu)
       continue
     }

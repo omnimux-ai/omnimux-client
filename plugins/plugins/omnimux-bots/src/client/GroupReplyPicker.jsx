@@ -120,7 +120,7 @@ export function computeReplyPopoverPos(triggerEl, popoverEl) {
         && seatJustify !== 'flex-end'
       if (spaceBelow >= 160 && (isTopSeated || spaceBelow > spaceAbove)) {
         const belowTop = Math.max(8, Math.round(cardBottom + 6))
-        const maxHeight = Math.min(280, Math.max(80, Math.floor(vh - belowTop - 8)))
+        const maxHeight = Math.min(280, Math.max(0, Math.floor(vh - belowTop - 8)))
         return { top: belowTop, left, width, maxHeight, placement: 'bottom' }
       }
     }
@@ -128,8 +128,8 @@ export function computeReplyPopoverPos(triggerEl, popoverEl) {
   const aboveTop = rect.top - estHeight - 6
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 80) + 6, vh - estHeight - 8))
   const maxHeight = aboveTop >= 8
-    ? Math.min(280, Math.max(80, Math.floor(rect.top - 14)))
-    : Math.min(280, Math.max(80, vh - 24))
+    ? Math.min(280, Math.max(0, Math.floor(rect.top - 14)))
+    : Math.min(280, Math.max(0, Math.floor(vh - top - 8)))
   return { top, left, width, maxHeight, placement: aboveTop >= 8 ? 'top' : 'bottom' }
 }
 
@@ -145,7 +145,7 @@ export function GroupReplyPicker({
   className = '',
 }) {
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState({ top: 320, left: 16, width: 220, placement: 'top' })
+  const [pos, setPos] = useState({ top: 320, left: 16, width: 220, maxHeight: 280, placement: 'top' })
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
   const listboxId = useId()
@@ -171,7 +171,7 @@ export function GroupReplyPicker({
     const update = () => {
       const next = computeReplyPopoverPos(triggerRef.current, popoverRef.current)
       setPos(prev => (
-        prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.placement === next.placement
+        prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.maxHeight === next.maxHeight && prev.placement === next.placement
           ? prev
           : next
       ))
