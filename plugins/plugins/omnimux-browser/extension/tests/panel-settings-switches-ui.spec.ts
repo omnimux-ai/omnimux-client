@@ -14,6 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vite
 import type { BridgeState } from '../src/background/bridge.ts'
 import type { PanelApi } from '../src/panel/api.ts'
 import { FEATURE_FLAG, FEATURE_FLAG_MESSAGE } from '../src/feature-flags.ts'
+import {
+  FAB_HIDDEN_HOSTS_KEY,
+  FAB_VISIBILITY_MESSAGE,
+  FAB_VISIBILITY_MODE_KEY,
+} from '../src/fab-visibility.ts'
 
 let panelApi: PanelApi
 
@@ -33,15 +38,25 @@ interface ChromeHarness {
 }
 
 /** Installs the extension APIs the panel reaches for while showing settings. */
-function stubChrome(stored: Record<string, unknown> = {}): ChromeHarness {
+function stubChrome(stored: Record<string, unknown> = {}, commands: Array<{ name: string; shortcut: string }> = [{ name: '_execute_action', shortcut: '⌥⇧O' }]): ChromeHarness {
   const set = vi.fn(async () => undefined)
   const sendMessage = vi.fn(async () => undefined)
   vi.stubGlobal('chrome', {
     // Chinese UI so the assertions read the copy the user sees.
     i18n: { getUILanguage: () => 'zh-CN' },
+    commands: { getAll: vi.fn(async () => commands) },
     storage: {
       local: {
-        get: vi.fn(async (key: string) => (key in stored ? { [key]: stored[key] } : {})),
+        get: vi.fn(async (key: string | string[]) => {
+          if (Array.isArray(key)) {
+            const out: Record<string, unknown> = {}
+            for (const k of key) {
+              if (k in stored) out[k] = stored[k]
+            }
+            return out
+          }
+          return key in stored ? { [key]: stored[key] } : {}
+        }),
         set,
       },
       onChanged: { addListener: vi.fn(), removeListener: vi.fn() },
@@ -51,7 +66,7 @@ function stubChrome(stored: Record<string, unknown> = {}): ChromeHarness {
       sendMessage: vi.fn(async () => undefined),
       onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
     },
-    tabs: { query: vi.fn(async () => [{ id: TAB_ID }]), sendMessage },
+    tabs: { query: vi.fn(async () => [{ id: TAB_ID }]), sendMessage, create: vi.fn(async () => undefined) },
     windows: { getCurrent: vi.fn(async () => ({ id: 1 })) },
   })
   return { set, sendMessage }
@@ -119,12 +134,16 @@ describe('the page-surface switches in the settings view', () => {
     await vi.waitFor(() => { expect(document.querySelectorAll('.settings .feature-switch').length).toBeGreaterThanOrEqual(2) })
   }
 
-  /** The switch input of one card, in the order the view renders them. */
-  function switchAt(index: number): HTMLInputElement {
-    const cards = document.querySelectorAll('.settings .feature-switch')
-    const input = cards[index]?.querySelector<HTMLInputElement>('.setting-toggle-input')
-    if (input === null || input === undefined) throw new Error(`switch not found at index ${index}`)
+  function mediaHoverSwitch(): HTMLInputElement {
+    const input = document.querySelector<HTMLInputElement>('#omnimux-media-hover-setting .setting-toggle-input')
+    if (!input) throw new Error('media hover switch not found')
     return input
+  }
+
+  function fabModeButton(mode: 'supported' | 'all' | 'off'): HTMLButtonElement {
+    const button = document.querySelector<HTMLButtonElement>(`#omnimux-fab-setting .fab-mode-option[data-mode="${mode}"]`)
+    if (!button) throw new Error(`fab mode button not found: ${mode}`)
+    return button
   }
 
   it('shows a floating-ball card and an image-toolbar card, both switched on', async () => {
@@ -133,41 +152,45 @@ describe('the page-surface switches in the settings view', () => {
     const group = document.querySelector('.settings .feature-switch-group')
     expect(group?.querySelector('.settings-card-heading')?.textContent).toBe('页面功能')
 
-    const cards = document.querySelectorAll('.settings .feature-switch')
-    expect(cards[0]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('悬浮球')
-    expect(cards[0]?.querySelector('.setting-toggle-copy small')?.textContent).toBe('控制网页右下角全局悬浮球是否显示')
+    expect(document.querySelector('#omnimux-fab-setting .setting-toggle-copy strong')?.textContent).toBe('悬浮球')
+    expect(fabModeButton('supported').getAttribute('aria-checked')).toBe('true')
+    expect(fabModeButton('all').getAttribute('aria-checked')).toBe('false')
+    expect(fabModeButton('off').getAttribute('aria-checked')).toBe('false')
 
-    expect(cards[1]?.querySelector('.setting-toggle-copy strong')?.textContent).toBe('图片悬浮栏')
-    expect(cards[1]?.querySelector('.setting-toggle-copy small')?.textContent).toMatch(/工具栏/)
+    await vi.waitFor(() => {
+      expect(document.querySelector('#omnimux-shortcut-setting .shortcut-kbd')?.textContent).toBe('⌥⇧O')
+    })
 
-    expect(switchAt(0).checked).toBe(true)
-    expect(switchAt(1).checked).toBe(true)
+    expect(document.querySelector('#omnimux-media-hover-setting .setting-toggle-copy strong')?.textContent).toBe('图片悬浮栏')
+    expect(document.querySelector('#omnimux-media-hover-setting .setting-toggle-copy small')?.textContent).toMatch(/工具栏/)
+    expect(mediaHoverSwitch().checked).toBe(true)
   })
 
   it('persists the switch and tells the active tab when the floating ball is turned off', async () => {
     await openSettings()
 
-    await act(async () => { switchAt(0).click() })
+    await act(async () => { fabModeButton('off').click() })
 
-    expect(switchAt(0).checked).toBe(false)
-    expect(chromeHarness.set).toHaveBeenCalledWith({ [FEATURE_FLAG.fab]: false })
+    expect(fabModeButton('off').getAttribute('aria-checked')).toBe('true')
+    expect(chromeHarness.set).toHaveBeenCalledWith({
+      [FAB_VISIBILITY_MODE_KEY]: 'off',
+      [FEATURE_FLAG.fab]: false,
+    })
     await vi.waitFor(() => {
       expect(chromeHarness.sendMessage).toHaveBeenCalledWith(TAB_ID, {
-        action: FEATURE_FLAG_MESSAGE,
-        key: FEATURE_FLAG.fab,
-        enabled: false,
+        action: FAB_VISIBILITY_MESSAGE,
+        mode: 'off',
       })
     })
-    // The other switch is untouched: the two are independent features.
-    expect(switchAt(1).checked).toBe(true)
+    expect(mediaHoverSwitch().checked).toBe(true)
   })
 
   it('persists the switch and tells the active tab when the image toolbar is turned off', async () => {
     await openSettings()
 
-    await act(async () => { switchAt(1).click() })
+    await act(async () => { mediaHoverSwitch().click() })
 
-    expect(switchAt(1).checked).toBe(false)
+    expect(mediaHoverSwitch().checked).toBe(false)
     expect(chromeHarness.set).toHaveBeenCalledWith({ [FEATURE_FLAG.mediaHover]: false })
     await vi.waitFor(() => {
       expect(chromeHarness.sendMessage).toHaveBeenCalledWith(TAB_ID, {
@@ -179,10 +202,18 @@ describe('the page-surface switches in the settings view', () => {
   })
 
   it('opens on the stored decision rather than the default', async () => {
-    chromeHarness = stubChrome({ [FEATURE_FLAG.mediaHover]: false })
+    chromeHarness = stubChrome({
+      [FEATURE_FLAG.mediaHover]: false,
+      [FEATURE_FLAG.fab]: false,
+      [FAB_HIDDEN_HOSTS_KEY]: ['x.com'],
+    }, [{ name: '_execute_action', shortcut: '' }])
     await openSettings()
 
-    await vi.waitFor(() => { expect(switchAt(1).checked).toBe(false) })
-    expect(switchAt(0).checked).toBe(true)
+    await vi.waitFor(() => { expect(mediaHoverSwitch().checked).toBe(false) })
+    await vi.waitFor(() => { expect(fabModeButton('off').getAttribute('aria-checked')).toBe('true') })
+    await vi.waitFor(() => {
+      expect(document.querySelector('#omnimux-shortcut-setting .shortcut-kbd')?.textContent).toBe('未设置')
+    })
+    expect(document.querySelector('#omnimux-fab-setting .fab-host-chip > span')?.textContent).toBe('x.com')
   })
 })

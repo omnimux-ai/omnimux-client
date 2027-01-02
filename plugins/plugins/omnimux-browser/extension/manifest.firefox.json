@@ -54,6 +54,15 @@
       "48": "assets/icons/icon48.png"
     }
   },
+  "commands": {
+    "_execute_sidebar_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+O",
+        "mac": "Alt+Shift+O"
+      },
+      "description": "__MSG_commandOpenPanel__"
+    }
+  },
   "content_scripts": [
     {
       "matches": [

@@ -7,5 +7,8 @@
   },
   "actionTitle": {
     "message": "打开 OmniMux 浏览器助手"
+  },
+  "commandOpenPanel": {
+    "message": "打开或收起 OmniMux 侧边栏"
   }
 }

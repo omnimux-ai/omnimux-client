@@ -19,6 +19,8 @@ const UI_TEXT_FILES = [
   'extension/src/platform/registry.ts',
   'extension/src/content/page-sensor.ts',
   'extension/src/content/index.ts',
+  'extension/src/fab-visibility.ts',
+  'extension/src/content/fab-companion.ts',
   'extension/src/content/twitter-velocity/badge.ts',
   'extension/src/content/twitter-velocity/panel.ts',
   'extension/src/content/twitter-poster/modal.ts',

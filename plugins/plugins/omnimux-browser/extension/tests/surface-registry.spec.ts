@@ -67,9 +67,14 @@ describe('TikTok 消费矩阵', () => {
   })
 
   it('其他平台只有悬浮球', () => {
-    for (const platform of ['twitter', 'zhihu', 'wechat', 'generic']) {
+    const twitterFacts: SurfacePageFacts = { platform: 'twitter', pageType: 'home', pathname: '/' }
+    expect(surfaceAllowanceFor(twitterFacts).kinds, 'twitter').toEqual(['brand-fab'])
+    expect(mediaTriggerFor(twitterFacts), 'twitter').toBeNull()
+    expect(sceneTriggerFor(twitterFacts), 'twitter').toBeNull()
+
+    for (const platform of ['zhihu', 'wechat', 'generic']) {
       const facts: SurfacePageFacts = { platform, pageType: 'home', pathname: '/' }
-      expect(surfaceAllowanceFor(facts).kinds, platform).toEqual(['brand-fab'])
+      expect(surfaceAllowanceFor(facts).kinds, platform).toEqual([])
       expect(mediaTriggerFor(facts), platform).toBeNull()
       expect(sceneTriggerFor(facts), platform).toBeNull()
     }

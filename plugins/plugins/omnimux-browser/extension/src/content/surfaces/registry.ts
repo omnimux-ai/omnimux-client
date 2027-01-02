@@ -85,36 +85,39 @@ const TIKTOK_BY_PAGE_TYPE: Readonly<Partial<Record<PageType, SurfaceAllowance>>>
   unknown: { kinds: ['brand-fab'] },
 }
 
-/** Platforms whose pages get the ball and nothing else. */
-const BRAND_ONLY_PLATFORMS: readonly string[] = ['twitter', 'zhihu', 'wechat', 'generic']
+/** Platforms whose pages get the floating ball and nothing else by default. */
+const BRAND_ONLY_PLATFORMS: readonly string[] = ['twitter']
 
-/** Platforms the extension adapts to at all; anything else is `generic`. */
+/** Platforms the extension adapts to at all; anything else gets no default surface. */
 const ALLOWANCE_BY_PLATFORM: Readonly<Record<string, Readonly<Partial<Record<PageType, SurfaceAllowance>>>>> = {
   tiktok: TIKTOK_BY_PAGE_TYPE,
 }
 
-/** Every page gets the ball. Nothing else is implicit. */
-const BRAND_BASELINE: SurfaceAllowance = { kinds: ['brand-fab'] }
+/** Deeply adapted brand-only sites get the floating ball by default. */
+const BRAND_ONLY_ALLOWANCE: SurfaceAllowance = { kinds: ['brand-fab'] }
+
+/** Ordinary websites get no default page-level surface to avoid covering page controls. */
+const EMPTY_ALLOWANCE: SurfaceAllowance = { kinds: [] }
 
 /**
  * The surfaces that belong on one page.
  *
- * Unknown platforms answer with the ball alone rather than with a guess: a
- * surface that appears where nobody asked for it is worse than one that is
- * missing, because the user cannot turn it off.
+ * Unknown and non-adapted platforms receive no floating surface by default so
+ * normal web browsing stays unobstructed. Users can still opt into showing the
+ * floating ball on all sites or open the native side panel anytime.
  *
  * @param facts the page's platform, page type, and (optionally) path
  */
 export function surfaceAllowanceFor(facts: SurfacePageFacts): SurfaceAllowance {
-  if (BRAND_ONLY_PLATFORMS.includes(facts.platform)) return BRAND_BASELINE
+  if (BRAND_ONLY_PLATFORMS.includes(facts.platform)) return BRAND_ONLY_ALLOWANCE
   const byPage = ALLOWANCE_BY_PLATFORM[facts.platform]
-  if (byPage === undefined) return BRAND_BASELINE
+  if (byPage === undefined) return EMPTY_ALLOWANCE
   if (facts.platform === 'tiktok') {
     const path = (facts.pathname ?? '').toLowerCase()
     const rule = TIKTOK_PATH_RULES.find((candidate) => candidate.matches(path))
     if (rule !== undefined) return rule.allowance
   }
-  return byPage[facts.pageType] ?? BRAND_BASELINE
+  return byPage[facts.pageType] ?? EMPTY_ALLOWANCE
 }
 
 /** Whether one kind belongs on this page. */

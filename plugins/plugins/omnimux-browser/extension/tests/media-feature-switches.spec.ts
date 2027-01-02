@@ -10,6 +10,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { FEATURE_FLAG, FEATURE_FLAG_MESSAGE } from '../src/feature-flags.ts'
+import { FAB_VISIBILITY_MODE_KEY } from '../src/fab-visibility.ts'
 import { MEDIA_OVERLAY_HOST_ID, MediaOverlay, initMediaHoverOverlay } from '../src/content/media-hover/overlay.ts'
 import { initFabCompanion } from '../src/content/fab-companion.ts'
 
@@ -250,9 +251,35 @@ describe('the hover capsule switch', () => {
   })
 })
 
+function setHost(hostname: string): void {
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    writable: true,
+    value: {
+      href: `https://${hostname}/`,
+      hostname,
+      pathname: '/',
+      origin: `https://${hostname}`,
+    },
+  })
+}
+
 describe('the floating ball switch', () => {
   it('shows the ball by default', async () => {
     stubChrome()
+    setHost('x.com')
+    initFabCompanion()
+    await settle()
+    expect(fabElement().style.display).toBe('')
+
+    stopCompanion()
+    setHost('example.com')
+    initFabCompanion()
+    await settle()
+    expect(fabElement().style.display).toBe('none')
+
+    stopCompanion()
+    stubChrome({ [FAB_VISIBILITY_MODE_KEY]: 'all' })
     initFabCompanion()
     await settle()
     expect(fabElement().style.display).toBe('')
@@ -260,6 +287,7 @@ describe('the floating ball switch', () => {
 
   it('takes the ball off screen when the stored switch is off', async () => {
     stubChrome({ [FEATURE_FLAG.fab]: false })
+    setHost('x.com')
     initFabCompanion()
     await settle()
     expect(fabElement().style.display).toBe('none')
@@ -267,6 +295,7 @@ describe('the floating ball switch', () => {
 
   it('takes the ball off screen on a storage change and brings it back', async () => {
     const stub = stubChrome()
+    setHost('x.com')
     initFabCompanion()
     await settle()
     const fab = fabElement()
@@ -280,6 +309,7 @@ describe('the floating ball switch', () => {
 
   it('ignores a switch change that belongs to another feature', async () => {
     const stub = stubChrome()
+    setHost('x.com')
     initFabCompanion()
     await settle()
 
@@ -289,8 +319,8 @@ describe('the floating ball switch', () => {
   })
 
   it('keeps the ball on where the extension offers no switch channel', async () => {
-    // A context with no `chrome.storage` still gets the default, so the switch
-    // can only ever be turned off on purpose.
+    // A context with no `chrome.storage` still gets the default on supported sites.
+    setHost('x.com')
     vi.stubGlobal('chrome', {
       runtime: {
         getURL: (path: string) => `chrome-extension://test/${path}`,

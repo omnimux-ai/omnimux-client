@@ -44,6 +44,22 @@ import {
   writeFlag,
   type FeatureFlagKey,
 } from '../feature-flags.ts'
+import {
+  DEFAULT_PANEL_SHORTCUT,
+  FAB_VISIBILITY_MODES,
+  clearFabHiddenHosts,
+  fabVisibilityMessage,
+  readFabHiddenHosts,
+  readFabHiddenHostsSync,
+  readFabVisibilityMode,
+  readFabVisibilityModeSync,
+  removeFabHiddenHost,
+  resolvePanelShortcutFromCommands,
+  subscribeFabVisibility,
+  writeFabVisibilityMode,
+  type FabVisibilityMode,
+  type FabVisibilityUpdate,
+} from '../fab-visibility.ts'
 import { PANEL_COPY, type PanelCopy } from './strings.ts'
 import {
   COPILOT_KEYWORDS_STORAGE_KEY as COPILOT_KEYWORDS_KEY,
@@ -913,7 +929,9 @@ export function App(): React.JSX.Element {
   const [toastMessage, setToastMessage] = useState<string | null>(null)
 
   const [manualLocale, setManualLocale] = useState<string>(() => safeGetStorage('omnimux_manual_locale') || 'auto')
-  const [fabEnabled, setFabEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.fab))
+  const [fabVisibilityMode, setFabVisibilityMode] = useState<FabVisibilityMode>(() => readFabVisibilityModeSync())
+  const [fabHiddenHosts, setFabHiddenHosts] = useState<string[]>(() => readFabHiddenHostsSync())
+  const [panelShortcut, setPanelShortcut] = useState<string>(DEFAULT_PANEL_SHORTCUT)
   const [mediaHoverEnabled, setMediaHoverEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.mediaHover))
   const [velocityEnabled, setVelocityEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.velocity))
   const [posterEnabled, setPosterEnabled] = useState<boolean>(() => readFlagSync(FEATURE_FLAG.poster))
@@ -1824,8 +1842,7 @@ export function App(): React.JSX.Element {
    * waiting for the storage event.
    */
   function updateFeatureFlag(key: FeatureFlagKey, enabled: boolean): void {
-    if (key === FEATURE_FLAG.fab) setFabEnabled(enabled)
-    else if (key === FEATURE_FLAG.mediaHover) setMediaHoverEnabled(enabled)
+    if (key === FEATURE_FLAG.mediaHover) setMediaHoverEnabled(enabled)
     else if (key === FEATURE_FLAG.velocity) setVelocityEnabled(enabled)
     else setPosterEnabled(enabled)
     void writeFlag(key, enabled)
@@ -1848,17 +1865,65 @@ export function App(): React.JSX.Element {
     }
   }
 
+  async function notifyFabVisibility(update: FabVisibilityUpdate): Promise<void> {
+    if (isFloatMode) return
+    if (chrome.tabs?.query === undefined || chrome.tabs.sendMessage === undefined) return
+    try {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true })
+      const tabId = tabs?.[0]?.id
+      if (tabId === undefined) return
+      await chrome.tabs.sendMessage(tabId, fabVisibilityMessage(update))
+    } catch {
+      // No receiving content script is a normal outcome, not a failed save.
+    }
+  }
+
+  function updateFabVisibilityMode(mode: FabVisibilityMode): void {
+    setFabVisibilityMode(mode)
+    void writeFabVisibilityMode(mode)
+    void notifyFabVisibility({ mode })
+  }
+
+  function restoreFabHiddenHost(host: string): void {
+    const next = fabHiddenHosts.filter((item) => item !== host)
+    setFabHiddenHosts(next)
+    void removeFabHiddenHost(host).then((stored) => {
+      setFabHiddenHosts(stored)
+      void notifyFabVisibility({ hiddenHosts: stored })
+    })
+  }
+
+  function restoreAllFabHiddenHosts(): void {
+    setFabHiddenHosts([])
+    void clearFabHiddenHosts().then((stored) => {
+      setFabHiddenHosts(stored)
+      void notifyFabVisibility({ hiddenHosts: stored })
+    })
+  }
+
+  function openShortcutSettings(): void {
+    try {
+      void chrome.tabs?.create?.({ url: 'chrome://extensions/shortcuts' })
+    } catch {
+      // Browser rejected navigation; user can open extensions shortcuts manually.
+    }
+  }
+
   // Switches read back from the authoritative store on mount, then follow
   // changes: the side panel and the floating workstation can be open at once.
   useEffect(() => {
     let live = true
     const unsubscribes = [
-      subscribeFlag(FEATURE_FLAG.fab, setFabEnabled),
+      subscribeFabVisibility((update) => {
+        if (update.mode !== undefined) setFabVisibilityMode(update.mode)
+        if (update.hiddenHosts !== undefined) setFabHiddenHosts(update.hiddenHosts)
+      }),
       subscribeFlag(FEATURE_FLAG.mediaHover, setMediaHoverEnabled),
       subscribeFlag(FEATURE_FLAG.velocity, setVelocityEnabled),
       subscribeFlag(FEATURE_FLAG.poster, setPosterEnabled),
     ]
-    void readFlag(FEATURE_FLAG.fab).then((enabled) => { if (live) setFabEnabled(enabled) })
+    void readFabVisibilityMode().then((mode) => { if (live) setFabVisibilityMode(mode) })
+    void readFabHiddenHosts().then((hosts) => { if (live) setFabHiddenHosts(hosts) })
     void readFlag(FEATURE_FLAG.mediaHover).then((enabled) => { if (live) setMediaHoverEnabled(enabled) })
     void readFlag(FEATURE_FLAG.velocity).then((enabled) => { if (live) setVelocityEnabled(enabled) })
     void readFlag(FEATURE_FLAG.poster).then((enabled) => { if (live) setPosterEnabled(enabled) })
@@ -1867,6 +1932,38 @@ export function App(): React.JSX.Element {
       for (const unsubscribe of unsubscribes) unsubscribe()
     }
   }, [])
+
+  useEffect(() => {
+    if (!showSettings) return
+    let live = true
+    const refreshShortcut = () => {
+      const getAll = chrome.commands?.getAll
+      if (typeof getAll !== 'function') {
+        if (live) setPanelShortcut(DEFAULT_PANEL_SHORTCUT)
+        return
+      }
+      try {
+        void Promise.resolve(getAll()).then((commands) => {
+          if (live) setPanelShortcut(resolvePanelShortcutFromCommands(commands))
+        }).catch(() => {
+          if (live) setPanelShortcut('')
+        })
+      } catch {
+        if (live) setPanelShortcut('')
+      }
+    }
+    refreshShortcut()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') refreshShortcut()
+    }
+    window.addEventListener('focus', refreshShortcut)
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      live = false
+      window.removeEventListener('focus', refreshShortcut)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
+  }, [showSettings])
 
   useEffect(() => {
     if (caps?.locale && (caps.locale === 'zh' || caps.locale === 'en')) {
@@ -4057,19 +4154,86 @@ export function App(): React.JSX.Element {
         <section className="settings-panel feature-switch-group" aria-labelledby="omnimux-page-features-setting">
           <div id="omnimux-page-features-setting" className="settings-card-heading">{copy.settings.pageFeaturesSection}</div>
           <div className="feature-switch" id="omnimux-fab-setting">
-            <label className="setting-toggle">
-              <span className="setting-toggle-copy">
-                <strong>{copy.settings.fabToggle}</strong>
-                <small>{copy.settings.fabToggleHelp}</small>
-              </span>
-              <input
-                className="setting-toggle-input"
-                type="checkbox"
-                checked={fabEnabled}
-                onChange={(event) => updateFeatureFlag(FEATURE_FLAG.fab, event.target.checked)}
-              />
-              <span className="setting-toggle-control" aria-hidden="true"><span /></span>
-            </label>
+            <div className="fab-visibility-row">
+              <div className="setting-toggle-copy">
+                <strong id="omnimux-fab-setting-title">{copy.settings.fabToggle}</strong>
+                <small>{copy.settings.fabModeHelp[fabVisibilityMode]}</small>
+              </div>
+              <div
+                className="fab-mode-group"
+                role="radiogroup"
+                aria-labelledby="omnimux-fab-setting-title"
+              >
+                {FAB_VISIBILITY_MODES.map((mode) => {
+                  const selected = fabVisibilityMode === mode
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      className="fab-mode-option"
+                      data-mode={mode}
+                      onClick={() => updateFabVisibilityMode(mode)}
+                    >
+                      {copy.settings.fabModeLabels[mode]}
+                    </button>
+                  )
+                })}
+              </div>
+              {fabHiddenHosts.length > 0 && (
+                <div className="fab-hidden-hosts">
+                  <div className="fab-hidden-hosts-head">
+                    <span>{copy.settings.fabHiddenSitesLabel}</span>
+                    <button
+                      type="button"
+                      className="fab-restore-all"
+                      onClick={restoreAllFabHiddenHosts}
+                    >
+                      {copy.settings.fabHiddenSitesRestoreAll}
+                    </button>
+                  </div>
+                  <div className="fab-hidden-chips">
+                    {fabHiddenHosts.map((host) => (
+                      <span className="fab-host-chip" key={host}>
+                        <span>{host}</span>
+                        <button
+                          type="button"
+                          aria-label={copy.settings.fabHiddenSiteRemove(host)}
+                          onClick={() => restoreFabHiddenHost(host)}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="feature-switch" id="omnimux-shortcut-setting">
+            <div className="shortcut-row">
+              <div className="setting-toggle-copy">
+                <strong>{copy.settings.shortcutTitle}</strong>
+                <small>{copy.settings.shortcutHelp}</small>
+              </div>
+              <div className="shortcut-controls">
+                <kbd className="shortcut-kbd">
+                  {panelShortcut !== '' ? panelShortcut : copy.settings.shortcutUnset}
+                </kbd>
+                {import.meta.env.EXT_TARGET === 'firefox' ? (
+                  <small className="shortcut-firefox-hint">{copy.settings.shortcutFirefoxHint}</small>
+                ) : (
+                  <button
+                    type="button"
+                    className="shortcut-edit-btn"
+                    onClick={openShortcutSettings}
+                  >
+                    {copy.settings.shortcutCustomize}
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
           <div className="feature-switch" id="omnimux-media-hover-setting">
             <label className="setting-toggle">

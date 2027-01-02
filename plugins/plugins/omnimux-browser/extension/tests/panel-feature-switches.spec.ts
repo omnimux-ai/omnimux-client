@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { FEATURE_FLAG, readFlagSync } from '../src/feature-flags.ts'
+import { readFabVisibilityModeSync } from '../src/fab-visibility.ts'
 import { PANEL_COPY } from '../src/panel/strings.ts'
 
 const root = process.cwd()
@@ -55,7 +56,13 @@ describe('the two page-surface switches', () => {
   it('titles both cards and labels both switches in the user\'s language', () => {
     expect(PANEL_COPY.zh.settings.pageFeaturesSection).toBe('页面功能')
     expect(PANEL_COPY.zh.settings.fabToggle).toBe('悬浮球')
-    expect(PANEL_COPY.zh.settings.fabToggleHelp).toBe('控制网页右下角全局悬浮球是否显示')
+    expect(PANEL_COPY.zh.settings.fabModeLabels).toEqual({
+      supported: '支持网站',
+      all: '所有网站',
+      off: '始终隐藏',
+    })
+    expect(PANEL_COPY.zh.settings.fabModeHelp.supported).toMatch(/X 和 TikTok/)
+    expect(PANEL_COPY.zh.settings.shortcutTitle).toBe('呼出侧边栏快捷键')
 
     expect(PANEL_COPY.zh.settings.mediaHoverToggle).toBe('图片悬浮栏')
     expect(PANEL_COPY.zh.settings.mediaHoverToggleHelp).toMatch(/悬停/)
@@ -63,7 +70,8 @@ describe('the two page-surface switches', () => {
 
     expect(PANEL_COPY.en.settings.pageFeaturesSection).toBe('Page features')
     expect(PANEL_COPY.en.settings.fabToggle).not.toBe('')
-    expect(PANEL_COPY.en.settings.fabToggleHelp).toMatch(/bottom-right/)
+    expect(PANEL_COPY.en.settings.fabModeHelp.supported).toMatch(/X and TikTok/)
+    expect(PANEL_COPY.en.settings.shortcutTitle).not.toBe('')
     expect(PANEL_COPY.en.settings.mediaHoverToggle).not.toBe('')
     expect(PANEL_COPY.en.settings.mediaHoverToggleHelp).toMatch(/hover/i)
   })
@@ -73,12 +81,11 @@ describe('the two page-surface switches', () => {
     expect(APP).toContain('copy.settings.pageFeaturesSection')
     const card = cardOf(APP, 'omnimux-fab-setting')
     expect(card).toContain('copy.settings.fabToggle')
-    expect(card).toContain('copy.settings.fabToggleHelp')
-    expect(card).toContain('className="setting-toggle"')
-    expect(card).toContain('type="checkbox"')
-    expect(card).toContain('checked={fabEnabled}')
-    expect(card).toContain('updateFeatureFlag(FEATURE_FLAG.fab, event.target.checked)')
-    expect(card).toContain('setting-toggle-control')
+    expect(card).toContain('copy.settings.fabModeHelp[fabVisibilityMode]')
+    expect(card).toContain('role="radiogroup"')
+    expect(card).toContain('role="radio"')
+    expect(card).toContain('aria-checked={selected}')
+    expect(card).toContain('updateFabVisibilityMode(mode)')
   })
 
   it('renders an image-toolbar card bound to the hover-capsule switch', () => {
@@ -103,30 +110,36 @@ describe('the two page-surface switches', () => {
   })
 
   it('starts both switches from the stored value, which defaults to on', () => {
-    expect(APP).toContain(`useState<boolean>(() => readFlagSync(FEATURE_FLAG.fab))`)
+    expect(APP).toContain(`useState<FabVisibilityMode>(() => readFabVisibilityModeSync())`)
     expect(APP).toContain(`useState<boolean>(() => readFlagSync(FEATURE_FLAG.mediaHover))`)
-    // A user who never touched a switch has nothing stored, and an absent value
-    // has to read as on — a feature must not disappear on its own.
-    expect(readFlagSync(FEATURE_FLAG.fab)).toBe(true)
+    expect(readFabVisibilityModeSync()).toBe('supported')
     expect(readFlagSync(FEATURE_FLAG.mediaHover)).toBe(true)
   })
 
   it('persists a toggle and tells the active tab about it', () => {
+    const updateFab = functionBodyOf(APP, 'updateFabVisibilityMode')
+    expect(updateFab).toContain('void writeFabVisibilityMode(mode)')
+    expect(updateFab).toContain('void notifyFabVisibility({ mode })')
+
     const update = functionBodyOf(APP, 'updateFeatureFlag')
     expect(update).toContain('void writeFlag(key, enabled)')
     expect(update).toContain('void notifyFeatureFlag(key, enabled)')
-    expect(update).toContain('setFabEnabled(enabled)')
     expect(update).toContain('setMediaHoverEnabled(enabled)')
 
     const notify = functionBodyOf(APP, 'notifyFeatureFlag')
     expect(notify).toContain('chrome.tabs.query({ active: true, currentWindow: true })')
     expect(notify).toContain('chrome.tabs.sendMessage(tabId, featureFlagMessage(key, enabled))')
+
+    const notifyFab = functionBodyOf(APP, 'notifyFabVisibility')
+    expect(notifyFab).toContain('chrome.tabs.query({ active: true, currentWindow: true })')
+    expect(notifyFab).toContain('chrome.tabs.sendMessage(tabId, fabVisibilityMessage(update))')
   })
 
   it('reads both switches back from storage and follows changes made elsewhere', () => {
-    expect(APP).toContain('readFlag(FEATURE_FLAG.fab)')
+    expect(APP).toContain('readFabVisibilityMode()')
+    expect(APP).toContain('readFabHiddenHosts()')
+    expect(APP).toContain('subscribeFabVisibility(')
     expect(APP).toContain('readFlag(FEATURE_FLAG.mediaHover)')
-    expect(APP).toContain('subscribeFlag(FEATURE_FLAG.fab, setFabEnabled)')
     expect(APP).toContain('subscribeFlag(FEATURE_FLAG.mediaHover, setMediaHoverEnabled)')
   })
 })
