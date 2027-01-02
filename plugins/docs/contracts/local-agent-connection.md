@@ -68,32 +68,29 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 
 ## 有状态本地 ACP 模型通道契约
 
-本节为走官方本机 CLI 协议（ACP）的主聊天模型通道（`antigravity`、`cursor`、`grok`、`qwen`）的唯一权威契约。演化背景、对标证据与隔离 Dev 真机验收清单见 [有状态本地 CLI（ACP）模型通道第 0 步治理基线](../../../specs/acp-stateful-channel-governance.spec.md)。
+本节为走官方本机 CLI 协议（ACP）的主聊天模型通道（`antigravity`、`cursor`、`grok`、`qwen`）的唯一权威契约。演化背景、对标证据与隔离 Dev 真机验收清单见 [有状态本地 CLI（ACP）模型通道第 0 步治理基线](../../../specs/acp-stateful-channel-governance.spec.md) 与 [第 1 期规格](../../../specs/acp-stateful-channel-phase1.spec.md)。
 
-### 当前已实现（第 0 步治理基线）
+### 当前已实现（第 0 步治理基线 + 第 1 期有状态连续对话与防截断）
 
-- **统一声明式注册表**：[cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 为每个 ACP 品牌声明以下只读治理字段（零运行时行为变更，当前 `sessionMode` 均为 `stateless-replay`）：
+- **统一声明式注册表**：[cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 为每个 ACP 品牌声明以下只读治理字段（4 个品牌已统一切换为 `stateful-delta`，品牌差异全部收口在注册表内）：
 
 | 品牌 ID | providerId | 当前会话模式 | `defaultContextWindow` | `maxPromptBytes` | 闲置回收与进程组清理 | 原生能力与安全模式 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `qwen` | `qwen-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
-| `cursor` | `cursor-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，强制安全模式 |
-| `antigravity` | `antigravity-cli` | `stateless-replay` | `110000` | `184320`（180 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
-| `grok` | `grok-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
+| `qwen` | `qwen-cli` | `stateful-delta` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal；保留 `--chat-recording=false`，运行期复用，重启/回收后走受控交接摘要 |
+| `cursor` | `cursor-cli` | `stateful-delta` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，`requireSafeMode: true` 强制安全模式 |
+| `antigravity` | `antigravity-cli` | `stateful-delta` | `110000` | `184320`（180 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal；优先 `session/resume`，首次 `session/new` 通过 `_meta` 附加系统指令，启用安全模式 |
+| `grok` | `grok-cli` | `stateful-delta` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启动沙箱/计划参数，上报模式即锁定不回退 |
 
-- **Antigravity 180 KiB 护栏依据**：Antigravity 官方 CLI 在单条输入超过约 192 KiB 时会从末尾静默截断，多轮刷新全量技能目录时容易丢失用户最新提问；注册表强制将 `antigravity`（含 `antigravity-cli`）的 `maxPromptBytes` 封顶在 `184320` 字节（180 KiB），并声明保守上下文容量 `110000` 供后续自动压缩提前介入。当前 `security.safeModeEnforced: true` 表示品牌契约要求启用安全模式约束（其中 `cursor` 已在运行时设置 `requireSafeMode: true`，其余品牌是否升级为缺模式即拒将在第 1 期收口）。
-- **静态门禁**：[verify-local-cli-acp-contract.mjs](../../scripts/verify-local-cli-acp-contract.mjs) 已接入本地推前预检与云端必过流水线，校验注册表必填字段与数值范围、Antigravity `<= 180 KiB` 封顶、本文档覆盖全部已登记品牌及状态标注、适配器禁止声明原生 `fs`/`terminal` 能力并保留 `MAX_PROTOCOL_BYTES` 与进程组清理、以及契约测试零 `skip` 且动态遍历 `KNOWN_AGENTS`。
-- **可执行契约测试**：[acp-channel-contract.test.js](../../plugins/omnimux/src/agents/acp-channel-contract.test.js) 内置 192 KiB 静默尾部截断模拟夹具（复现 229 → 197 → 183 多轮技能目录刷新场景），验证品牌元数据完整性、敌对原生能力拒绝、正常完成与中途取消后的进程及临时目录清理，并按 `sessionMode === 'stateful-delta'` 预留第 1 期增量与容量断言入口。
-
-### 规划中（第 1 期：有状态连续对话与防截断）
-
-1. **进程与会话所有权**：同一会话复用常驻 ACP 进程与外部 `sessionId`，按 `cleanupPolicy.idleTimeoutMs` 闲置回收；禁止每轮新建并丢弃临时会话；退出或异常时按进程组清理整个子进程树，禁止孤儿进程。
-2. **只发增量与快照去重**：维护 Turn-1/Turn-N 发送游标，后续轮次仅投递新增消息；系统指令仅在 `session/new` 时附加一次并在恢复时跳过，重复刷新的技能目录与环境快照去重。
-3. **上下文容量上报与前置保护**：适配器向 DSH 上报有效 `contextWindow`（以注册表 `defaultContextWindow` 为兜底基线）以触发自动压缩；发送前校验 `maxPromptBytes`，超限时优先压缩或裁剪最老完整轮次，严禁截断用户最新提问。
-4. **持久化恢复与失败回滚**：按会话持久化外部 `sessionId`，重启或回收后优先轻量恢复（`session/resume` / `session/load`），失联时自动降级为受控交接摘要 + `session/new`；模型尚未输出即取消或失败时必须回滚发送游标，避免丢消息或重复投递。
-5. **跨模型切换与撤回同步**：同一会话在云端模型与本地 ACP 代理之间切换或撤回历史重试时，必须识别历史分叉并作废旧外部会话，使用受控摘要重新对齐。
-6. **主机边界与零敏感日志**：Host 主线程禁止同步文件 I/O，异步交接带作用域与代际取消，凭据与令牌不得写入日志或错误消息。
-7. **统一注册表扩展**：新增同类本地 ACP 品牌只允许在 [cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 补齐声明字段，禁止在业务层散落品牌特判。
+- **Antigravity 180 KiB 护栏依据**：Antigravity 官方 CLI 在单条输入超过约 192 KiB 时会从末尾静默截断，多轮刷新全量技能目录时容易丢失用户最新提问；注册表强制将 `antigravity`（含 `antigravity-cli`）的 `maxPromptBytes` 封顶在 `184320` 字节（180 KiB），并声明保守上下文容量 `110000`（经嵌套 `context: { contextWindow }` 上报给 DSH `LlmRuntime`）供自动压缩提前介入。安全模式策略：`cursor` 维持 `requireSafeMode: true`（未提供安全模式即拒发）；`qwen`、`grok`、`antigravity` 维持启动沙箱/只读参数 + 上报 `mode` 选项即锁定并核验不被回退 + 无条件拒绝全部 `fs/*`、`terminal/*` 与 `session/request_permission`。
+- **第 1 期已落地的 7 项运行时不变量**（模块：[acp-prompt-budget.js](../../plugins/omnimux/src/agents/acp-prompt-budget.js)、[acp-session-store.js](../../plugins/omnimux/src/agents/acp-session-store.js)、[acp-session-pool.js](../../plugins/omnimux/src/agents/acp-session-pool.js)、[acp-cli.js](../../plugins/omnimux/src/agents/acp-cli.js)）：
+  1. **进程与会话所有权**：同一会话复用常驻 ACP 进程与外部 `sessionId`，按 `cleanupPolicy.idleTimeoutMs` 闲置回收，受并发上限 `maxWorkers` LRU 约束；退出、异常、闲置、`session/disposed` 或插件卸载时按进程组清理整个子进程树。
+  2. **只发增量与快照去重**：以 `${role}:${sha256(text)}` 维护 Turn-1/Turn-N 发送游标（不依赖未知的未来 DSH `MessageId`），后续轮次仅投递新增消息；系统指令在 Antigravity 仅于 `session/new` 通过 `_meta` 附加一次并在恢复时跳过，重复刷新的技能目录与环境快照去重。
+  3. **上下文容量上报、自动压缩隔离与前置保护**：`resolveModel()` 返回嵌套 `context: { contextWindow }`（优先取模型上报值，兜底取注册表 `defaultContextWindow`）；`options.purpose === 'compaction'` 路由至隔离一次性临时会话且仅在该用途放行 `maxTokens`（普通请求继续拒绝 `maxTokens`），超限抛出 `CONTEXT_WINDOW_EXCEEDED` 驱动自动压缩；发送前按 `maxPromptBytes` 执行阶梯裁剪，严禁截断用户最新提问。
+  4. **持久化恢复与失败回滚**：按会话通过 `node:fs/promises` 原子落盘最小无敏感状态（无凭据、无原始对话文本），重启或回收后优先 `session/resume` / `session/load`（静默排空重放通知），失联时自动降级为受控交接摘要（历史轮次封顶 36,000 字符）+ `session/new`；模型尚未输出即取消或失败时回滚发送游标，必要时强杀进程组防脏态。
+  5. **跨模型切换与撤回同步**：同一会话在云端模型（含历史 `tool-call` / `tool` 结果受控文本投影）与本地 ACP 代理之间互切，或撤回分叉（新子会话 `sessionId` 配合销毁旧会话 / 同会话前缀不匹配）时，自动作废旧外部会话并用受控摘要重新对齐。
+  6. **主机边界与零敏感日志**：Host 运行时全部文件操作使用 `node:fs/promises`（严禁同步 `fs.*Sync`），常驻传输按单帧与单轮重置 `MAX_PROTOCOL_BYTES` 与取消标记，凭据与令牌不落盘也不进日志。
+  7. **统一注册表扩展**：新增同类本地 ACP 品牌只允许在 [cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 补齐声明字段，禁止在业务层散落品牌特判。
+- **静态门禁与可执行契约测试**：[verify-local-cli-acp-contract.mjs](../../scripts/verify-local-cli-acp-contract.mjs) 校验注册表必填字段与 Antigravity `<= 180 KiB` 封顶、本文档覆盖、适配器与常驻池零原生 `fs`/`terminal` 能力声明、`session/request_permission` 拒绝、零 `fs.*Sync`、`MAX_PROTOCOL_BYTES` 与进程组清理，以及契约测试零 `skip`/`only`/`todo`；[acp-channel-contract.test.js](../../plugins/omnimux/src/agents/acp-channel-contract.test.js) 覆盖全部 8 类契约测试矩阵（含真实 `@deepseek-ai/dsh-llm` `LlmRuntime` 集成校验）。
 
 ### 规划中（第 2 期：主聊天本地工具桥与多模态）
 
@@ -101,13 +98,13 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 
 ### 契约测试矩阵（8 类必测项）
 
-1. 品牌元数据与 Antigravity 180 KiB 封顶校验（第 0 步已落地）。
-2. 192 KiB 尾部静默截断反向对照复现（第 0 步已落地）。
-3. 敌对 `fs/*`、`terminal/*` 与越权 `session/request_permission` 拒绝（第 0 步已落地）。
-4. 正常完成与中途取消后的进程树与临时目录清理（第 0 步已落地）。
-5. 多轮增量投递与技能目录刷新去重（第 1 期切换 `stateful-delta` 后强制激活）。
-6. 真实 DSH 会话与自动压缩联调，验证不再跳过压缩（第 1 期）。
-7. 进程崩溃、闲置回收、重启恢复与失联降级，以及未输出取消的游标回滚（第 1 期）。
-8. 云端模型与 ACP 代理往返切换、撤回分叉重对齐与 MCP 审批回流（第 1/2 期）。
+1. 品牌元数据与 Antigravity 180 KiB 封顶校验（已落地）。
+2. 192 KiB 尾部静默截断反向对照复现（已落地，显式以 `stateless-replay` 对照验证崖壁存在）。
+3. 敌对 `fs/*`、`terminal/*` 与越权 `session/request_permission` 拒绝（已覆盖一次性与常驻多轮会话）。
+4. 正常完成、中途取消、闲置回收、`disposeSession` 与 `dispose` 后的进程树与临时目录清理（已落地）。
+5. 多轮增量投递、技能目录刷新去重与 Antigravity `_meta` 系统指令仅首轮附加（第 1 期已落地）。
+6. 真实 `@deepseek-ai/dsh-llm` `LlmRuntime` 联调：嵌套 `context.contextWindow`、`purpose: 'compaction'` 隔离执行与超限 `CONTEXT_WINDOW_EXCEEDED`（第 1 期已落地）。
+7. 进程崩溃、闲置回收、重启 `session/resume` / `session/load` 恢复、失联降级与未输出取消/失败游标回滚（第 1 期已落地）。
+8. 云端模型（含工具调用历史）与 ACP 代理往返切换、撤回分叉重对齐（第 1 期已落地；MCP 审批回流待第 2 期）。
 
 验证命令：从仓库根运行 `node plugins/scripts/verify-local-cli-acp-contract.mjs` 与 `node --test plugins/scripts/verify-local-cli-acp-contract.test.mjs plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js`。

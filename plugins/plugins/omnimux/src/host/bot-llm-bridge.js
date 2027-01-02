@@ -469,7 +469,7 @@ export function createBotLlmBridge(ctx, deps = {}) {
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       ...(effectiveEffort !== undefined ? { reasoningEffort: effectiveEffort } : {}),
       ...(effectiveSessionId !== undefined ? { sessionId: effectiveSessionId } : {}),
-      ...(purpose ? { purpose } : {}),
+      purpose: purpose || 'auxiliary',
       ...(signal ? { signal } : {}),
     }
 

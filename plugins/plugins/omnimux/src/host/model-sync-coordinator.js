@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 import { AcpCliAdapter } from '../agents/acp-cli.js'
+import { hubHomeDir } from './paths.js'
 import { probeAgentAuth } from '../agents/auth.js'
 import { ACP_CHAT_AGENTS, hasAcpChatAuthorization, isCliChatEnabled } from '../agents/cli-chat-settings.js'
 import { agentIdForSubscriptionProvider } from '../agents/cli-credential-import.js'
@@ -44,6 +46,7 @@ const RETRY_DELAYS_MS = [300, 1000, 2500]
  *   modelKeys: any,
  *   accountCatalog: any,
  *   hubEvents: any,
+ *   homeDir?: string,
  *   onOmnimuxSettingsChanged?: () => void,
  *   composerSync?: { sync: Function },
  *   cloudChatSync?: { sync: Function, syncIfPending: Function, clear: Function },
@@ -59,8 +62,35 @@ export function createModelSyncCoordinator(ctx, deps) {
     modelKeys,
     accountCatalog,
     hubEvents,
+    homeDir,
     onOmnimuxSettingsChanged,
   } = deps
+
+  const acpStateDir = join(homeDir || hubHomeDir(), 'omnimux', 'acp-sessions')
+  const acpAdapters = new Set()
+  const disposeAcpAdapters = () => {
+    const adapters = [...acpAdapters]
+    acpAdapters.clear()
+    for (const adapter of adapters) {
+      void adapter.dispose().catch((error) => {
+        ctx.logger?.warn?.('omnimux: acp adapter dispose failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+  }
+  const stopAcpSession = (sessionId) => {
+    if (typeof sessionId !== 'string' || !sessionId.trim()) return
+    for (const adapter of acpAdapters) {
+      // DSH emits `session/disposed` on normal detach/shutdown too; stop the live worker
+      // without deleting durable on-disk resume metadata.
+      void adapter.stopSession(sessionId).catch((error) => {
+        ctx.logger?.warn?.('omnimux: acp session stop failed', {
+          message: error instanceof Error ? error.message : String(error),
+        })
+      })
+    }
+  }
 
   let disposed = false
   let liveLlmModelSnapshot = []
@@ -153,14 +183,25 @@ export function createModelSyncCoordinator(ctx, deps) {
         const auth = spec.allowUnverifiedAuth ? undefined : await probeAgentAuth(spec.id)
         return hasAcpChatAuthorization(spec, auth)
       }
-      child.llm.registerAdapter([spec.providerId], new AcpCliAdapter({
+      const adapter = new AcpCliAdapter({
         spec,
+        stateDir: acpStateDir,
         listModels: async () => (await canUseChat()) ? getAgentCliCatalog(spec.id) : [],
         async resolveCommand() {
           if (!(await canUseChat())) throw new Error(`${spec.name} chat is unavailable. Reconnect the CLI in Settings.`)
           return resolveVerifiedAgentCliCommand(spec.id)
         },
-      }))
+      })
+      acpAdapters.add(adapter)
+      child.effect?.(() => () => {
+        acpAdapters.delete(adapter)
+        void adapter.dispose().catch((error) => {
+          ctx.logger?.warn?.('omnimux: acp adapter dispose failed', {
+            message: error instanceof Error ? error.message : String(error),
+          })
+        })
+      }, `omnimux: acp adapter ${spec.id}`)
+      child.llm.registerAdapter([spec.providerId], adapter)
     }
   })
 
@@ -548,6 +589,7 @@ export function createModelSyncCoordinator(ctx, deps) {
     pendingExternalPiAiUpdate = false
     inFlightCliGrantSyncs.clear()
     sessionDispatchRevs.clear()
+    disposeAcpAdapters()
     const currentSettings = getSettings()
     unmarkSettingsEventBacked(currentSettings)
     invalidateDescribeCache(currentSettings)
@@ -612,6 +654,16 @@ export function createModelSyncCoordinator(ctx, deps) {
     // Subscription route lifecycle, cloud chat route sync, & live ctx.llm model snapshot
     // work across both legacy settings.register hosts and DSH 0.2.2-rc.5 schema-backed hosts.
     if (typeof ctx.on === 'function') {
+      ctx.on('session/disposed', (session) => {
+        if (disposed) return
+        const sid = typeof session === 'string' ? session : (session?.id ?? session?.sessionId ?? '')
+        stopAcpSession(sid)
+      })
+      ctx.on('session/event', (event) => {
+        if (disposed || event?.type !== 'session/disposed') return
+        const sid = event?.sessionId || event?.session?.id
+        stopAcpSession(sid)
+      })
       ctx.on('llm/adapters-updated', () => {
         invalidateCatalogCache()
         // Cordis emits once per provider, including while tearing down the app.
