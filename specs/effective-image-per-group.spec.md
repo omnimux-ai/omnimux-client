@@ -28,3 +28,24 @@
 4. `omnimux-viewer` 正确识别带 `effectiveOperations` 的图像模型并在图生图/切线路时收窄比例与清晰度选项。
 5. `omnimux-workflow` 在 `gpt-image-2.6` 从 `标准版` 切到 `经济版`（或经济版连接参考图进入图生图）时隐藏 `自适应` 并自愈 `auto` -> `1:1`，切回 `标准版` 恢复 `自适应`。
 6. 全量构建、受影响包测试、`prepush:check` 及真实浏览器校验通过。
+
+## 回归验证
+
+### 畸形 `effective_image`、版本漂移、多组冲突与隐式操作自愈
+
+- 输入范围：
+  1. `effective_image` 缺失/非法 `groups` 或 `version: 'invalid'`，以及运行态索引与快照 `effectiveImage.version` 不一致；
+  2. 多组 `allowedGroups`（同时包含宽松组与严格组）、冲突的 `group` / `allowedGroups` / `@group` 选择器，以及被排除的显式 `default_group`；
+  3. 仅声明像素 `output.sizes` 或仅声明语义 K 档 `output.sizes` 的有效图像变体；
+  4. 省略 `params.operation` 但存在活跃 `slotBindings`（隐式 `image_to_image`）时的切线路与提交推导。
+- 性质：
+  - 畸形契约、版本漂移、冲突选择器与被排除的显式 `default_group` 均必须 fail-closed，不得回退到顶层宽泛 `contract`；
+  - 多组 `allowedGroups` 须逐一校验所有已声明分组，任一组拒绝即拒收；
+  - `effective: true` 下仅语义 K 档 `output.sizes` 推导 `resolution`，不得从像素列表伪造 `1K`；
+  - 切线路与 `resolveExecutorSubmission` 须基于窄化后的操作集与隐式 `image_to_image` 执行参数自愈与拒收。
+- 属性用例：
+  - `plugins/plugins/omnimux/src/catalog/effective-image.test.js`
+  - `plugins/plugins/omnimux-workflow/src/shared/validation/effectiveImage.test.mjs`
+- 撤回后失败：在提交 `39a1091ab`（修复前）上，`projectChannelGroups` 与 `guardSubmit` 会对缺失 `groups` / `version: 'invalid'` / 版本漂移及多组 `allowedGroups` 回退到宽泛模型契约放行 `aspectRatio: 'auto'`，像素 `output.sizes` 会误合成 `resolution: '1K'`，且 `switchLinePlan` 会回退 `effectiveOps[0]` 漏掉隐式图生图自愈（独立审查 `REQUEST_CHANGES` 复现）。
+- 恢复后通过：应用提交 `61cee485d` 后，实跑 `node --test plugins/plugins/omnimux/src/catalog/effective-image.test.js`（5/5 PASS）、`node --import ./test-setup.mjs --test src/shared/validation/effectiveImage.test.mjs`（7/7 PASS）、`omnimux` 全量测试与 `omnimux-workflow` 全量测试（4680/4680 PASS），均退出码 0。
+- 边界备注：`ConfigPanel` 隐式操作参数自愈 `useEffect` 与 `effectiveImageVersion` 全链路透传的边界由代码审阅与真实浏览器交互验证覆盖，未单独新增 JSDOM 渲染回归。
