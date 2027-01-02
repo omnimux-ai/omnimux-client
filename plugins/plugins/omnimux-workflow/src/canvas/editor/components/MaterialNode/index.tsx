@@ -106,7 +106,7 @@ import { STT_NODE_ORIGIN } from '../../utils/planSpeechToTextDownstream.ts';
 import { readNodeExecutionProgress } from '../intermediateFrame.ts';
 import { captureVideoFrame, convertVideoToDepth, extractAudioFromVideo, extractVideoFromUrl } from '../../../bridge/apiClient.ts';
 import { planSelectAndPatchNode } from '../../utils/planSelectAndPatchNode';
-import { panViewportForTool, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
+import { findCanvasNodeElement, panViewportForTool, type RevealToolTarget } from '../../utils/runToolViewportPan.ts';
 import { useExecutionStore } from '../../../store/executionStore';
 import { useCanvasStore, useIsMultiSelected } from '../../../store/canvasStore';
 import { useTextStageStore } from '../../../store/textStageStore';
@@ -1557,6 +1557,106 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
         || imageTools.inlineHostSlots.bottomPanelContent,
       )
     );
+
+  const showConfigPanel = Boolean(panelVisible && !isSrtSubtitle && !hasImageInlineSlots);
+  const draggingRef = useRef(Boolean(dragging));
+  draggingRef.current = Boolean(dragging);
+  const configPanelWidthRef = useRef(DEFAULT_ORIGIN_PANEL_SHELL_WIDTH);
+  configPanelWidthRef.current = resolveConfigPanelShellWidth(nodeData);
+  const revealedPanelNodeIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!showConfigPanel) {
+      revealedPanelNodeIdRef.current = null;
+      return undefined;
+    }
+    if (dragging) return undefined;
+    if (typeof document === 'undefined' || typeof requestAnimationFrame !== 'function') return undefined;
+    let cancelled = false;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+    let resizeRaf: number | null = null;
+    let observer: ResizeObserver | null = null;
+    let panelEl: HTMLElement | null = null;
+    let primaryPointerDown = false;
+    let lastHeight = 0;
+
+    const onPanelPointerDown = (event: PointerEvent) => {
+      if (event.button === 0) primaryPointerDown = true;
+    };
+    const onWindowPointerEnd = () => {
+      if (!primaryPointerDown) return;
+      primaryPointerDown = false;
+      if (panelEl) {
+        lastHeight = panelEl.getBoundingClientRect().height;
+      }
+    };
+
+    raf1 = requestAnimationFrame(() => {
+      raf1 = null;
+      if (cancelled || draggingRef.current) return;
+      raf2 = requestAnimationFrame(() => {
+        raf2 = null;
+        if (cancelled || draggingRef.current) return;
+        if (revealedPanelNodeIdRef.current !== id) {
+          revealedPanelNodeIdRef.current = id;
+          handleRevealNodeForTool({
+            nodeId: id,
+            carrier: 'downstream',
+            panelWidthPx: configPanelWidthRef.current,
+          });
+        }
+        if (typeof ResizeObserver === 'undefined') return;
+        panelEl = findCanvasNodeElement(id)?.querySelector<HTMLElement>('.wf-panel-shell') ?? null;
+        if (!panelEl) return;
+        lastHeight = panelEl.getBoundingClientRect().height;
+        panelEl.addEventListener('pointerdown', onPanelPointerDown);
+        window.addEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.addEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.addEventListener('blur', onWindowPointerEnd);
+        observer = new ResizeObserver(() => {
+          if (cancelled || !panelEl) return;
+          const nextHeight = panelEl.getBoundingClientRect().height;
+          if (nextHeight < lastHeight || primaryPointerDown || draggingRef.current) {
+            lastHeight = nextHeight;
+            return;
+          }
+          if (nextHeight > lastHeight + 24) {
+            lastHeight = nextHeight;
+            if (resizeRaf !== null && typeof cancelAnimationFrame === 'function') {
+              cancelAnimationFrame(resizeRaf);
+            }
+            resizeRaf = requestAnimationFrame(() => {
+              resizeRaf = null;
+              if (cancelled || draggingRef.current) return;
+              handleRevealNodeForTool({
+                nodeId: id,
+                carrier: 'downstream',
+                panelWidthPx: configPanelWidthRef.current,
+              });
+            });
+          }
+        });
+        observer.observe(panelEl);
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      if (typeof cancelAnimationFrame === 'function') {
+        if (raf1 !== null) cancelAnimationFrame(raf1);
+        if (raf2 !== null) cancelAnimationFrame(raf2);
+        if (resizeRaf !== null) cancelAnimationFrame(resizeRaf);
+      }
+      observer?.disconnect();
+      if (panelEl) {
+        panelEl.removeEventListener('pointerdown', onPanelPointerDown);
+        window.removeEventListener('pointerup', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('pointercancel', onWindowPointerEnd, { capture: true });
+        window.removeEventListener('blur', onWindowPointerEnd);
+      }
+    };
+  }, [showConfigPanel, dragging, id, handleRevealNodeForTool]);
 
   const handleOpenAudioLipSync = useCallback(() => {
     if (materialType !== 'audio' || effectiveOffline || isGenerating) return;
@@ -3690,7 +3790,7 @@ const MaterialNode: React.FC<NodeProps> = ({ id, data, selected, dragging }) => 
       )}
 
       {/* 配置面板（SRT 字幕节点防御性不渲染，闸门见 isConfigPanelVisible） */}
-      {panelVisible && !isSrtSubtitle && !hasImageInlineSlots && (
+      {showConfigPanel && (
         <ConfigPanelShell width={resolveConfigPanelShellWidth(nodeData)}>
           <ConfigPanel
             nodeId={id}

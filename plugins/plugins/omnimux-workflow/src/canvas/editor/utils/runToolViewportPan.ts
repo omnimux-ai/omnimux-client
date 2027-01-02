@@ -7,7 +7,6 @@
 import type { ImageToolMode } from '../../../shared/imageTools/types.ts';
 import {
   DEFAULT_HEADER_CLEARANCE_PX,
-  DEFAULT_SAFE_BOTTOM_DOCK_PX,
   DEFAULT_SAFE_BOTTOM_INLINE_PX,
   estimateInlineImageToolVerticalAllowances,
   planToolViewportPan,
@@ -71,6 +70,7 @@ export function panViewportForTool(opts: {
   const nodeBounds = resolveAbsoluteNodeBounds(nodes, target.nodeId);
   if (!nodeBounds) return false;
 
+  const viewport = getViewport();
   const nodeEl = findCanvasNodeElement(target.nodeId);
   const editorEl =
     nodeEl?.closest<HTMLElement>('.wf-canvas-editor')
@@ -80,15 +80,34 @@ export function panViewportForTool(opts: {
   const containerRect = editorEl.getBoundingClientRect();
   if (containerRect.width <= 0 || containerRect.height <= 0) return false;
 
-  const viewport = getViewport();
-  const nodeExpectedTop = nodeBounds.y * viewport.zoom + viewport.y + containerRect.top;
-  const nodeExpectedBottom = (nodeBounds.y + nodeBounds.height) * viewport.zoom + viewport.y + containerRect.top;
-
   const nodeRect = rectIfVisible(nodeEl);
   const topBarRect = rectIfVisible(nodeEl?.querySelector('[data-image-inline-top-bar]'));
   const bottomPanelRect = rectIfVisible(nodeEl?.querySelector('[data-image-inline-bottom-panel]'));
   const videoBarRect = rectIfVisible(nodeEl?.querySelector('[data-video-inline-bar]'));
   const configPanelRect = rectIfVisible(nodeEl?.querySelector('.wf-panel-shell'));
+
+  const targetNode = Array.isArray(nodes) ? nodes.find((node) => node.id === target.nodeId) : undefined;
+  const hasExplicitWidth = Boolean(
+    (typeof targetNode?.measured?.width === 'number' && Number.isFinite(targetNode.measured.width) && targetNode.measured.width > 0)
+    || (typeof targetNode?.width === 'number' && Number.isFinite(targetNode.width) && targetNode.width > 0)
+    || (typeof targetNode?.data?.nodeWidth === 'number' && Number.isFinite(targetNode.data.nodeWidth) && targetNode.data.nodeWidth > 0),
+  );
+  const hasExplicitHeight = Boolean(
+    (typeof targetNode?.measured?.height === 'number' && Number.isFinite(targetNode.measured.height) && targetNode.measured.height > 0)
+    || (typeof targetNode?.height === 'number' && Number.isFinite(targetNode.height) && targetNode.height > 0)
+    || (typeof targetNode?.data?.nodeHeight === 'number' && Number.isFinite(targetNode.data.nodeHeight) && targetNode.data.nodeHeight > 0),
+  );
+  const effectiveNodeBounds =
+    target.carrier === 'downstream' && !videoBarRect && nodeRect && Number.isFinite(viewport.zoom) && viewport.zoom > 0
+      ? {
+          ...nodeBounds,
+          width: !hasExplicitWidth && nodeRect.width > 0 ? nodeRect.width / viewport.zoom : nodeBounds.width,
+          height: !hasExplicitHeight && nodeRect.height > 0 ? nodeRect.height / viewport.zoom : nodeBounds.height,
+        }
+      : nodeBounds;
+
+  const nodeExpectedTop = effectiveNodeBounds.y * viewport.zoom + viewport.y + containerRect.top;
+  const nodeExpectedBottom = (effectiveNodeBounds.y + effectiveNodeBounds.height) * viewport.zoom + viewport.y + containerRect.top;
 
   const topEdges = [nodeRect?.top, topBarRect?.top].filter((v): v is number => typeof v === 'number');
   const bottomEdges = [
@@ -140,17 +159,15 @@ export function panViewportForTool(opts: {
   );
 
   const plan = planToolViewportPan({
-    nodeBounds,
+    nodeBounds: effectiveNodeBounds,
     viewport,
     containerWidth: containerRect.width,
     containerHeight: containerRect.height,
     topAllowancePx,
     bottomAllowancePx,
     panelWidthPx,
-    safeBottomPx:
-      target.carrier === 'inline'
-        ? DEFAULT_SAFE_BOTTOM_INLINE_PX
-        : DEFAULT_SAFE_BOTTOM_DOCK_PX,
+    preferBottomVisible: target.carrier === 'downstream' || Boolean(configPanelRect),
+    safeBottomPx: DEFAULT_SAFE_BOTTOM_INLINE_PX,
   });
 
   if (!plan.pan) return false;
