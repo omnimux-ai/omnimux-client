@@ -89,6 +89,38 @@ export function formatPersonaLabel(personaId) {
 }
 
 export function buildAccountCardMenuItems({ account, t, isBusy }) {
+  const isOfficial = account?.runtimeKind === 'official_api'
+  if (isOfficial) {
+    return [
+      {
+        id: 'probe_login',
+        label: t('refresh'),
+        icon: <IconRefreshOutline16 size={14} />,
+        disabled: isBusy,
+      },
+      {
+        id: 'relogin',
+        label: t('officialReconnectBtn'),
+        icon: <IconPlayOutline16 size={14} />,
+        disabled: isBusy,
+      },
+      { type: 'separator', id: 'sep_env' },
+      {
+        id: 'details',
+        label: t('inspectorTitle'),
+        icon: <IconEditOutline16 size={14} />,
+        disabled: isBusy,
+      },
+      { type: 'separator', id: 'sep_danger' },
+      {
+        id: 'delete',
+        label: t('officialDisconnectBtn'),
+        icon: <IconTrashOutline16 size={14} />,
+        danger: true,
+        disabled: isBusy,
+      },
+    ]
+  }
   const isDevice = account?.runtimeKind === 'device'
   const hasProfile = Boolean(account?.profileId)
   const hasDevice = Boolean(account?.deviceId)
@@ -234,6 +266,7 @@ export function AccountCard({
 }) {
   const [menuOpen, setMenuOpen] = useState(false)
   const triggerRef = useRef(null)
+  const isOfficial = account?.runtimeKind === 'official_api'
   const isDevice = account?.runtimeKind === 'device'
   const isDeviceRunning = Boolean(isDevice && account?.deviceId && account?.deviceLeaseAccountId === account?.id)
   const plat = resolvePlatformInfo(account.platform)
@@ -353,7 +386,18 @@ export function AccountCard({
       </div>
 
       <div className="omnimux-social-acc-meta">
-        {isDevice ? (
+        {isOfficial ? (
+          <div className="omnimux-social-acc-meta-row">
+            <Badge variant="info">{t('runtimeOfficialApi')}</Badge>
+            {account.capabilities?.publish_direct && (
+              <Badge variant="neutral">{t('officialCapDirectPost')}</Badge>
+            )}
+            {account.capabilities?.upload_draft !== false && (
+              <Badge variant="neutral">{t('officialCapInboxDraft')}</Badge>
+            )}
+            <Badge variant="neutral">{t('officialCapBasicProfile')}</Badge>
+          </div>
+        ) : isDevice ? (
           <>
             <div className="omnimux-social-acc-meta-row">
               <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
@@ -475,7 +519,7 @@ export function AccountCard({
           </span>
         </div>
 
-        {cons.level !== 'pass' && (
+        {!isOfficial && cons.level !== 'pass' && (
           <div className="omnimux-social-acc-meta-row">
             <span className="omnimux-social-acc-meta-icon" aria-hidden="true">
               <ShieldIcon size={14} />
@@ -494,15 +538,39 @@ export function AccountCard({
       >
         <div className="omnimux-social-acc-actions">
           <span className="omnimux-social-acc-launch-wrap">
-            <Button
-              variant="secondary"
-              size="xs"
-              className="omnimux-social-acc-launch-btn"
-              disabled={isBusy || (isDevice ? !account.deviceId : !account.profileId)}
-              onClick={() => onLaunchBrowser(account)}
-            >
-              {isDevice ? t('deviceOpenScreenBtn') : t('openBrowser')}
-            </Button>
+            {isOfficial ? (
+              account.loginState === 'expired' ? (
+                <Button
+                  variant="primary"
+                  size="xs"
+                  className="omnimux-social-acc-launch-btn"
+                  disabled={isBusy}
+                  onClick={() => onRelogin?.(account)}
+                >
+                  {t('officialReconnectBtn')}
+                </Button>
+              ) : (
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  className="omnimux-social-acc-launch-btn"
+                  disabled={isBusy}
+                  onClick={() => onProbeLogin?.(account)}
+                >
+                  {t('refresh')}
+                </Button>
+              )
+            ) : (
+              <Button
+                variant="secondary"
+                size="xs"
+                className="omnimux-social-acc-launch-btn"
+                disabled={isBusy || (isDevice ? !account.deviceId : !account.profileId)}
+                onClick={() => onLaunchBrowser(account)}
+              >
+                {isDevice ? t('deviceOpenScreenBtn') : t('openBrowser')}
+              </Button>
+            )}
           </span>
           <Menu
             open={effectiveMenuOpen}

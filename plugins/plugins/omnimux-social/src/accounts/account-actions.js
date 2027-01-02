@@ -36,6 +36,7 @@ export function createAccountActions({
   devicesStore = null,
   deviceDriver = null,
   accountsStore,
+  officialService = null,
   loginFlow,
   analyticsService,
   sessionPool,
@@ -212,17 +213,39 @@ export function createAccountActions({
   }
 
   async function listAccounts(filter = {}) {
-    const filtered = await accountsStore.list(filter)
-    const enriched = await enrichAccounts(filtered)
-    const groups = [...new Set((await accountsStore.list()).map((a) => a.group).filter(Boolean))].sort()
+    const [filteredLocal, allLocal, officialRes] = await Promise.all([
+      filter.runtimeKind === 'official_api' ? Promise.resolve([]) : accountsStore.list(filter),
+      accountsStore.list(),
+      officialService && typeof officialService.listAccounts === 'function'
+        ? officialService.listAccounts(filter)
+        : Promise.resolve({ available: false, signedIn: false, accounts: [] }),
+    ])
+    const enrichedLocal = await enrichAccounts(filteredLocal)
+    const officialAccounts = Array.isArray(officialRes?.accounts) ? officialRes.accounts : []
+    const accounts = [...officialAccounts, ...enrichedLocal]
+    const groups = [...new Set([
+      ...allLocal.map((a) => a.group),
+      ...officialAccounts.map((a) => a.group),
+    ].filter(Boolean))].sort()
     return {
       ok: true,
-      accounts: enriched,
+      accounts,
       groups,
+      officialStatus: {
+        available: Boolean(officialRes?.available),
+        signedIn: Boolean(officialRes?.signedIn),
+        ...(officialRes?.error ? { error: officialRes.error } : {}),
+      },
     }
   }
 
   async function getAccount(id) {
+    if (officialService?.isOfficialAccountId?.(id)) {
+      const res = await officialService.listAccounts()
+      const found = (res.accounts || []).find((a) => a.id === id)
+      if (!found) throw new SocialError('not-found', `Official account "${id}" not found`)
+      return { ok: true, account: found }
+    }
     const acc = await accountsStore.getById(id)
     const [enriched] = await enrichAccounts([acc])
     return { ok: true, account: enriched }
@@ -257,6 +280,48 @@ export function createAccountActions({
         'account-permission-owner-only',
         'Only direct owner clicks in the UI can toggle agent_usable',
       )
+    }
+
+    const officialTargetId = params.accountId || params.id
+    if (officialService?.isOfficialAccountId?.(officialTargetId)) {
+      const requireOfficialAgentUsable = async () => {
+        if (caller !== 'agent') return null
+        const listed = await officialService.listAccounts()
+        const target = (listed.accounts || []).find((a) => a.id === officialTargetId)
+        if (!target) {
+          throw new SocialError('not-found', `Official account "${officialTargetId}" not found`)
+        }
+        assertAccountAgentUsable(target, caller)
+        return target
+      }
+      if (action === 'update') {
+        if (Object.hasOwn(params, 'agent_usable') || Object.hasOwn(params, 'agentUsable')) {
+          return officialService.setAgentUsable({
+            accountId: officialTargetId,
+            agentUsable: Boolean(params.agent_usable ?? params.agentUsable),
+            caller,
+          })
+        }
+        throw new SocialError('invalid-input', 'Official API accounts are managed via TikTok OAuth authorization')
+      }
+      if (action === 'delete') {
+        await requireOfficialAgentUsable()
+        const guard = requireConfirm(params.confirm, 'delete_account')
+        if (guard) return guard
+        const res = await officialService.disconnectAccount({ accountId: officialTargetId })
+        return { ok: true, deleted: { id: officialTargetId, runtimeKind: 'official_api' }, ...res }
+      }
+      if (action === 'probe_login') {
+        await requireOfficialAgentUsable()
+        const infoRes = await officialService.getCreatorInfo({ accountId: officialTargetId })
+        const listed = await officialService.listAccounts()
+        const acc = (listed.accounts || []).find((a) => a.id === officialTargetId) || null
+        return { ok: true, runtimeKind: 'official_api', probe: infoRes, account: acc }
+      }
+      if (['launch_browser', 'stop_browser', 'stop_environment', 'check_network', 'bind_profile'].includes(action)) {
+        throw new SocialError('invalid-input', 'Official API accounts do not use local browser profiles or proxies')
+      }
+      throw new SocialError('invalid-input', `Action "${action}" is not supported for official API accounts`)
     }
 
     switch (action) {

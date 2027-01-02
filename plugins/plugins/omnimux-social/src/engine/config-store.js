@@ -7,6 +7,7 @@ const DEFAULT_CONFIG = Object.freeze({
   autoStartSidecar: false,
   autoRegisterMcp: true,
   rememberOrgKey: false,
+  localMatrixEnabled: null,
   residentSessions: true,
   sessionIdleSeconds: 1800,
   maxLiveProfiles: 4,
@@ -80,6 +81,7 @@ function normalizeConfigDoc(raw = {}) {
   return {
     ...DEFAULT_CONFIG,
     ...src,
+    localMatrixEnabled: typeof src.localMatrixEnabled === 'boolean' ? src.localMatrixEnabled : null,
     residentSessions: src.residentSessions !== false,
     sessionIdleSeconds,
     maxLiveProfiles,

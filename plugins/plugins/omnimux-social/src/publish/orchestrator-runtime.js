@@ -154,6 +154,7 @@ export function getSummaryFromRecords(records = []) {
  */
 export function createPublishRuntime({
   accountsStore,
+  officialService = null,
   driver,
   devicesStore = null,
   deviceDriver = null,
@@ -388,7 +389,26 @@ export function createPublishRuntime({
   }
 
   async function loadRuntimeContext() {
-    const accounts = await accountsStore.list()
+    const localAccounts = await accountsStore.list()
+    const hasOfficialService = Boolean(officialService && typeof officialService.listAccounts === 'function')
+    let officialAccounts = []
+    let officialStatus = { available: false, signedIn: false, error: null }
+    if (hasOfficialService) {
+      try {
+        const officialRes = await officialService.listAccounts()
+        officialAccounts = Array.isArray(officialRes?.accounts) ? officialRes.accounts : []
+        officialStatus = {
+          available: officialRes?.available !== false,
+          signedIn: officialRes?.signedIn !== false,
+          error: officialRes?.error || null,
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        logger?.warn?.('omnimux-social: official accounts unavailable during publish context', { error: message })
+        officialStatus = { available: true, signedIn: true, error: message }
+      }
+    }
+    const accounts = [...localAccounts, ...officialAccounts]
     let profiles = []
     let proxies = []
     let devices = []
@@ -426,6 +446,7 @@ export function createPublishRuntime({
     return {
       accounts,
       accountsById: new Map(accounts.map((a) => [a.id, a])),
+      officialStatus,
       profilesById: new Map(profiles.map((p) => [p.id, p])),
       proxiesById: new Map(proxies.map((p) => [p.id, p])),
       devicesById: new Map(devices.map((d) => [d.id, d])),

@@ -69,6 +69,7 @@ export function createSocialDispatcher(deps) {
     devicesStore = null,
     deviceDriver = null,
     accountsStore,
+    officialService = null,
     loginFlow,
     teamClient,
     configStore,
@@ -92,6 +93,7 @@ export function createSocialDispatcher(deps) {
     devicesStore,
     deviceDriver,
     accountsStore,
+    officialService,
     loginFlow,
     analyticsService,
     sessionPool,
@@ -175,16 +177,31 @@ export function createSocialDispatcher(deps) {
   }
 
   async function getOverview() {
-    const [runtime, accounts, team, driverCtx, devices, records, deviceHostStatus] = await Promise.all([
+    const [runtime, accounts, localAccounts, team, driverCtx, devices, records, deviceHostStatus, cfg, plansRes] = await Promise.all([
       driver.getRuntimeStatus(),
       accountActions.listAccounts(),
+      accountsStore.list().catch(() => []),
       teamClient.getStatus(),
       riskController ? ctx.safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [] }),
       ctx.safeLoadDevices(),
       publishOrchestrator ? publishOrchestrator.listRecords() : Promise.resolve([]),
       deviceDriver?.getHostStatus?.().catch(() => null) ?? Promise.resolve(null),
+      configStore && typeof configStore.load === 'function' ? configStore.load().catch(() => ({})) : Promise.resolve({}),
+      automation && typeof automation.listPlans === 'function'
+        ? automation.listPlans().catch(() => ({ plans: [] }))
+        : Promise.resolve({ plans: [] }),
     ])
     const rows = accounts.accounts || []
+    const localRows = Array.isArray(localAccounts) ? localAccounts : []
+    const plansList = Array.isArray(plansRes?.plans) ? plansRes.plans : (Array.isArray(plansRes) ? plansRes : [])
+    const hasLocalMatrixEntities = Boolean(
+      localRows.some((a) => a && a.runtimeKind !== 'official_api') ||
+      devices.length > 0 ||
+      (Array.isArray(driverCtx?.proxies) && driverCtx.proxies.length > 0) ||
+      plansList.length > 0,
+    )
+    const localMatrixPreference = typeof cfg?.localMatrixEnabled === 'boolean' ? cfg.localMatrixEnabled : null
+    const localMatrixEnabled = localMatrixPreference !== null ? localMatrixPreference : hasLocalMatrixEntities
     const summary = {
       accountsTotal: rows.length,
       activeAccounts: rows.filter((a) => a.status === 'active').length,
@@ -193,6 +210,7 @@ export function createSocialDispatcher(deps) {
       highRiskAccounts: rows.filter((a) => a.consistency?.level === 'high').length,
       warnAccounts: rows.filter((a) => a.consistency?.level === 'warn').length,
       deviceAccounts: rows.filter((a) => a.runtimeKind === 'device').length,
+      officialAccounts: rows.filter((a) => a.runtimeKind === 'official_api').length,
     }
     const riskOverview = riskController
       ? await riskController.getOverview({ accounts: rows, proxies: driverCtx.proxies, profiles: driverCtx.profiles, devices })
@@ -203,6 +221,13 @@ export function createSocialDispatcher(deps) {
     return {
       ...runtime,
       team,
+      workspace: {
+        localMatrixEnabled,
+        localMatrixPreference,
+        hasLocalMatrixEntities,
+        officialApiAvailable: Boolean(officialService?.isAvailable?.()),
+        officialSignedIn: Boolean(accounts.officialStatus?.signedIn),
+      },
       residentSessions: getResidentSessions(),
       accountStats: summary,
       devicesSummary: {
@@ -900,8 +925,53 @@ export function createSocialDispatcher(deps) {
     }
   }
 
+  async function updateWorkspaceSettings(patch = {}) {
+    if (!configStore || typeof configStore.update !== 'function') {
+      throw new SocialError('runtime-unavailable', 'Config store is unavailable')
+    }
+    const nextPatch = {}
+    if (Object.hasOwn(patch, 'localMatrixEnabled')) {
+      if (patch.localMatrixEnabled !== null && typeof patch.localMatrixEnabled !== 'boolean') {
+        throw new SocialError('invalid-input', 'localMatrixEnabled must be a boolean or null')
+      }
+      nextPatch.localMatrixEnabled = patch.localMatrixEnabled
+    }
+    await configStore.update(nextPatch)
+    const overview = await getOverview()
+    return { ok: true, workspace: overview.workspace }
+  }
+
+  async function startOfficialConnect(params = {}) {
+    if (!officialService) {
+      throw new SocialError('runtime-unavailable', 'Official TikTok integration service is unavailable')
+    }
+    return officialService.startConnect({
+      platform: params.platform || 'tiktok',
+      redirectUrl: params.redirectUrl || params.redirect_url,
+    })
+  }
+
+  async function refreshOfficialAccounts() {
+    if (!officialService) {
+      return { ok: true, available: false, signedIn: false, accounts: [] }
+    }
+    const res = await officialService.listAccounts()
+    return { ok: true, ...res }
+  }
+
+  async function getOfficialCreatorInfo({ accountId } = {}) {
+    if (!officialService) {
+      throw new SocialError('runtime-unavailable', 'Official TikTok integration service is unavailable')
+    }
+    return officialService.getCreatorInfo({ accountId })
+  }
+
   return {
     getOverview,
+    updateWorkspaceSettings,
+    startOfficialConnect,
+    refreshOfficialAccounts,
+    getOfficialCreatorInfo,
     listAccounts: accountActions.listAccounts,
     getAccount: accountActions.getAccount,
     manageAccount: accountActions.manageAccount,

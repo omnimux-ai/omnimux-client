@@ -220,6 +220,22 @@ export function createHttpHandler(dispatcher, logger) {
       if (method === 'GET' && (pathname === '/overview' || pathname === '/status')) {
         return { status: 200, body: await dispatcher.getOverview() }
       }
+      if (method === 'POST' && pathname === '/workspace/settings') {
+        return { status: 200, body: await dispatcher.updateWorkspaceSettings(body) }
+      }
+      if (method === 'POST' && pathname === '/official/connect') {
+        return { status: 200, body: await dispatcher.startOfficialConnect(body) }
+      }
+      if (method === 'POST' && pathname === '/official/accounts/refresh') {
+        return { status: 200, body: await dispatcher.refreshOfficialAccounts() }
+      }
+      const officialCreatorMatch = /^\/official\/accounts\/([^/]+)\/creator-info$/.exec(pathname)
+      if (method === 'GET' && officialCreatorMatch) {
+        return {
+          status: 200,
+          body: await dispatcher.getOfficialCreatorInfo({ accountId: decodeURIComponent(officialCreatorMatch[1]) }),
+        }
+      }
       if (method === 'POST' && pathname === '/runtime') {
         return withConfirmStatus(await dispatcher.manageRuntime(body, { caller: 'ui' }))
       }

@@ -239,6 +239,7 @@ describe('End-to-end Devices workbench UI & real backend integration', () => {
       await applied.publishOrchestrator.dispose({ waitMs: 500 })
     })
 
+    await applied.dispatcher.updateWorkspaceSettings({ localMatrixEnabled: true })
     const http = createHttpHandler(applied.dispatcher, ctx.logger)
     let sawProbe = false
     let sawBatch202 = false

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Badge, Button, DropdownSelect, InputField, ModalDialog, Tabs } from 'dsh-ui-kit'
+import { api } from './api.js'
 import { LocalDeviceConnectModal } from './LocalDeviceConnectModal.jsx'
 import { buildPlatformSelectOptions, formatProxyOptionLabel, resolvePlatformInfo } from './platforms.js'
 import { LOGIN_STATUS_KEYS, loginBadgeVariant, useLoginSession } from './use-login-session.js'
@@ -14,17 +15,30 @@ export function AddAccountModal({
   devices = [],
   accounts = [],
   deviceToolchain = null,
+  localMatrixEnabled = true,
+  officialSignedIn = true,
   initialRuntimeKind = 'browser',
   initialDeviceId = '',
   onReloadDevices,
   onOpenDeviceScreen,
+  onOfficialConnected,
   t,
   submitting,
   loginPollIntervalMs = 900,
 }) {
   const baseId = useId()
   const [mode, setMode] = useState('login')
-  const [runtimeKind, setRuntimeKind] = useState('browser')
+  const [runtimeKind, setRuntimeKind] = useState(() => (!localMatrixEnabled ? 'official_api' : 'browser'))
+  const [officialStarting, setOfficialStarting] = useState(false)
+  const [officialWaiting, setOfficialWaiting] = useState(false)
+  const [officialChecking, setOfficialChecking] = useState(false)
+  const [officialAuthUrl, setOfficialAuthUrl] = useState('')
+  const [officialError, setOfficialError] = useState('')
+  const officialBaselineStatesRef = useRef(new Map())
+  const officialPollRef = useRef(null)
+  const officialPollEpochRef = useRef(0)
+  const officialCheckInFlightRef = useRef(false)
+  const mountedRef = useRef(true)
   const [deviceId, setDeviceId] = useState('')
   const [connectModalOpen, setConnectModalOpen] = useState(false)
   const [platform, setPlatform] = useState('tiktok')
@@ -66,7 +80,7 @@ export function AddAccountModal({
   useEffect(() => {
     if (open) {
       setMode('login')
-      setRuntimeKind(initialRuntimeKind === 'device' ? 'device' : 'browser')
+      setRuntimeKind(!localMatrixEnabled ? 'official_api' : (initialRuntimeKind === 'device' ? 'device' : initialRuntimeKind === 'official_api' ? 'official_api' : 'browser'))
       setDeviceId(initialDeviceId || devices[0]?.id || '')
       setConnectModalOpen(false)
       setPlatform('tiktok')
@@ -78,15 +92,115 @@ export function AddAccountModal({
       setCloseWarn(false)
       setCancellingLogin(false)
       setBusyConflict(null)
+      setOfficialStarting(false)
+      setOfficialWaiting(false)
+      setOfficialChecking(false)
+      setOfficialAuthUrl('')
+      setOfficialError('')
       loginWatcher.reset()
     } else {
+      stopOfficialPoll()
       setConnectModalOpen(false)
       setCloseWarn(false)
       setCancellingLogin(false)
       setBusyConflict(null)
+      setOfficialWaiting(false)
       loginWatcher.reset({ cancelActive: true })
     }
-  }, [open])
+  }, [open, localMatrixEnabled])
+
+  const stopOfficialPoll = () => {
+    officialPollEpochRef.current += 1
+    if (officialPollRef.current) {
+      clearTimeout(officialPollRef.current)
+      officialPollRef.current = null
+    }
+  }
+
+  const checkOfficialAuthorized = async (expectedEpoch = officialPollEpochRef.current) => {
+    if (officialCheckInFlightRef.current || !mountedRef.current || expectedEpoch !== officialPollEpochRef.current) {
+      return false
+    }
+    officialCheckInFlightRef.current = true
+    setOfficialChecking(true)
+    try {
+      const res = await api.refreshOfficialAccounts()
+      if (!mountedRef.current || expectedEpoch !== officialPollEpochRef.current) return false
+      const list = Array.isArray(res?.accounts) ? res.accounts : []
+      const baseline = officialBaselineStatesRef.current
+      const matched = list.find((acc) => {
+        if (!acc?.id) return false
+        if (!baseline.has(acc.id)) return true
+        return baseline.get(acc.id) !== 'logged_in' && acc.loginState === 'logged_in'
+      })
+      if (matched) {
+        stopOfficialPoll()
+        setOfficialWaiting(false)
+        if (onOfficialConnected) await onOfficialConnected(matched)
+        else onLoggedIn?.({ account: matched })
+        return true
+      }
+      if (res?.error) setOfficialError(res.error)
+      return false
+    } catch (err) {
+      if (mountedRef.current && expectedEpoch === officialPollEpochRef.current) {
+        setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      }
+      return false
+    } finally {
+      officialCheckInFlightRef.current = false
+      if (mountedRef.current && expectedEpoch === officialPollEpochRef.current) {
+        setOfficialChecking(false)
+      }
+    }
+  }
+
+  const scheduleOfficialPoll = (epoch) => {
+    if (!mountedRef.current || epoch !== officialPollEpochRef.current) return
+    officialPollRef.current = setTimeout(async () => {
+      officialPollRef.current = null
+      const done = await checkOfficialAuthorized(epoch)
+      if (!done && mountedRef.current && epoch === officialPollEpochRef.current) {
+        scheduleOfficialPoll(epoch)
+      }
+    }, 2500)
+  }
+
+  const handleStartOfficialOAuth = async () => {
+    setOfficialStarting(true)
+    setOfficialError('')
+    const epoch = officialPollEpochRef.current
+    try {
+      const currentOfficial = (accounts || []).filter((a) => a?.runtimeKind === 'official_api')
+      officialBaselineStatesRef.current = new Map(currentOfficial.map((a) => [a.id, a.loginState]))
+      const res = await api.startOfficialConnect({ platform: 'tiktok' })
+      if (!mountedRef.current || epoch !== officialPollEpochRef.current) return
+      if (!res?.authUrl) throw new Error(t('errorOperation'))
+      setOfficialAuthUrl(res.authUrl)
+      setOfficialWaiting(true)
+      if (typeof window !== 'undefined' && typeof window.open === 'function') {
+        window.open(res.authUrl, '_blank', 'noopener,noreferrer')
+      }
+      stopOfficialPoll()
+      scheduleOfficialPoll(officialPollEpochRef.current)
+    } catch (err) {
+      if (mountedRef.current && epoch === officialPollEpochRef.current) {
+        setOfficialError(err instanceof Error ? err.message : t('errorOperation'))
+      }
+    } finally {
+      if (mountedRef.current && epoch === officialPollEpochRef.current) {
+        setOfficialStarting(false)
+      }
+    }
+  }
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      stopOfficialPoll()
+    }
+  }, [])
 
   useEffect(() => {
     if (runtimeKind === 'device' && !deviceId && devices.length > 0) {
@@ -258,13 +372,29 @@ export function AddAccountModal({
       <ModalDialog
         open={open}
         onClose={handleClose}
-        title={t('modalAddAccountTitle')}
+        title={runtimeKind === 'official_api' && !localMatrixEnabled ? t('officialOnboardingTitle') : t('modalAddAccountTitle')}
         footer={
           <div className="omnimux-social-row">
             <Button variant="secondary" disabled={submitting} onClick={handleClose}>
               {t('cancel')}
             </Button>
-            {mode === 'manual' ? (
+            {runtimeKind === 'official_api' ? (
+              officialWaiting ? (
+                <Button variant="primary" loading={officialChecking} onClick={() => void checkOfficialAuthorized()}>
+                  {t('officialCheckDoneBtn')}
+                </Button>
+              ) : (
+                <Button
+                  variant="primary"
+                  loading={officialStarting}
+                  disabled={!officialSignedIn}
+                  data-official-connect-btn="true"
+                  onClick={() => void handleStartOfficialOAuth()}
+                >
+                  {t('officialConnectBtn')}
+                </Button>
+              )
+            ) : mode === 'manual' ? (
               <Button variant="primary" loading={submitting} disabled={!canSaveManual} onClick={handleSaveManual}>
                 {t('submitAdd')}
               </Button>
@@ -300,6 +430,94 @@ export function AddAccountModal({
         }
       >
         <div className="omnimux-social-kv-list">
+          {localMatrixEnabled && (
+            <div className="omnimux-social-field-group">
+              <span className="omnimux-social-field-label">{t('fieldRuntimeEnv')}</span>
+              <div className="omnimux-social-seg-group" role="group" aria-label={t('fieldRuntimeEnv')}>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-runtime-option="official_api"
+                  data-active={runtimeKind === 'official_api' ? 'true' : 'false'}
+                  aria-pressed={runtimeKind === 'official_api'}
+                  disabled={loginBusy || submitting}
+                  onClick={() => {
+                    setRuntimeKind('official_api')
+                    setBusyConflict(null)
+                  }}
+                >
+                  {t('runtimeOfficialApi')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-runtime-option="browser"
+                  data-active={runtimeKind === 'browser' ? 'true' : 'false'}
+                  aria-pressed={runtimeKind === 'browser'}
+                  disabled={loginBusy || submitting}
+                  onClick={() => {
+                    setRuntimeKind('browser')
+                    setBusyConflict(null)
+                  }}
+                >
+                  {t('runtimeBrowser')}
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  staticScale
+                  className="omnimux-social-seg-btn"
+                  data-runtime-option="device"
+                  data-active={runtimeKind === 'device' ? 'true' : 'false'}
+                  aria-pressed={runtimeKind === 'device'}
+                  disabled={loginBusy || submitting}
+                  onClick={() => {
+                    setRuntimeKind('device')
+                    setBusyConflict(null)
+                  }}
+                >
+                  {t('runtimeDevice')}
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {runtimeKind === 'official_api' ? (
+            <div className="omnimux-social-kv-list" data-official-connect-panel="true">
+              <span className="omnimux-social-subline">{t('officialOnboardingDesc')}</span>
+              <div className="omnimux-social-official-cap-row">
+                <Badge variant="neutral">{t('officialCapDirectPost')}</Badge>
+                <Badge variant="neutral">{t('officialCapInboxDraft')}</Badge>
+                <Badge variant="neutral">{t('officialCapBasicProfile')}</Badge>
+              </div>
+              <span className="omnimux-social-official-attribution">{t('officialAttribution')}</span>
+              {!officialSignedIn && (
+                <div className="omnimux-social-notice" data-tone="warn" role="status">
+                  <span>{t('ttSignInFirstHint')}</span>
+                </div>
+              )}
+              {officialWaiting && (
+                <div className="omnimux-social-notice" data-tone="info" role="status">
+                  <span>{t('officialConnectingHint')}</span>
+                  {officialAuthUrl && (
+                    <a href={officialAuthUrl} target="_blank" rel="noopener noreferrer" className="omnimux-social-tt-link">
+                      {t('officialConnectBtn')}
+                    </a>
+                  )}
+                </div>
+              )}
+              {officialError && (
+                <div className="omnimux-social-notice" data-tone="error" role="alert">
+                  <span>{officialError}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <>
           <Tabs
             items={[
               { id: 'login', label: t('tabLoginImport') },
@@ -320,42 +538,6 @@ export function AddAccountModal({
               <span>{t('loginActiveCloseWarn')}</span>
             </div>
           )}
-
-          <div className="omnimux-social-field-group">
-            <span className="omnimux-social-field-label">{t('fieldRuntimeEnv')}</span>
-            <div className="omnimux-social-seg-group" role="group" aria-label={t('fieldRuntimeEnv')}>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-active={runtimeKind === 'browser' ? 'true' : 'false'}
-                aria-pressed={runtimeKind === 'browser'}
-                disabled={loginBusy || submitting}
-                onClick={() => {
-                  setRuntimeKind('browser')
-                  setBusyConflict(null)
-                }}
-              >
-                {t('runtimeBrowser')}
-              </Button>
-              <Button
-                variant="ghost"
-                size="xs"
-                staticScale
-                className="omnimux-social-seg-btn"
-                data-active={runtimeKind === 'device' ? 'true' : 'false'}
-                aria-pressed={runtimeKind === 'device'}
-                disabled={loginBusy || submitting}
-                onClick={() => {
-                  setRuntimeKind('device')
-                  setBusyConflict(null)
-                }}
-              >
-                {t('runtimeDevice')}
-              </Button>
-            </div>
-          </div>
 
           {runtimeKind === 'device' && (
             <>
@@ -585,6 +767,8 @@ export function AddAccountModal({
                   <span>{loginSession.reason}</span>
                 </div>
               )}
+            </>
+          )}
             </>
           )}
         </div>

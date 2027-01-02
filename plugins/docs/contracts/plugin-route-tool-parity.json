@@ -303,6 +303,18 @@
         "kind": "legacy-ratchet",
         "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
       },
+      "POST /official/accounts/refresh": {
+        "kind": "tool",
+        "tools": [
+          "omnimux_accounts_list"
+        ]
+      },
+      "POST /official/connect": {
+        "kind": "tool",
+        "tools": [
+          "omnimux_accounts_connect"
+        ]
+      },
       "POST /profiles": {
         "kind": "legacy-ratchet",
         "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
@@ -446,6 +458,10 @@
       "POST /warmup/stop": {
         "kind": "legacy-ratchet",
         "reason": "存量未审计 HTTP 写/动作路由，后续按单插件逐批补齐工具或登记 ui-only 豁免"
+      },
+      "POST /workspace/settings": {
+        "kind": "ui-only",
+        "reason": "工作区界面显示模式偏好切换（纯净官方模式与完整本地矩阵模式），仅由前端设置开关控制"
       }
     },
     "omnimux-tiktok-selection": {

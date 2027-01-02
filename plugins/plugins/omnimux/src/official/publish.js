@@ -1,22 +1,126 @@
+import {
+  isAllowedPublicPort,
+  isAlternativeNumericIpv4,
+  isPrivateHostname,
+  normalizeHostname,
+} from '../../lib/host-kit.js'
 import { listAccounts } from './accounts.js'
 import { OmnimuxError } from '../errors/omnimux-error.js'
 import { assertSocialSuccess, requireSocialProvider } from './provider.js'
 /**
  * @param {{ withPat: Function }} client
- * @param {{ filename?: string, content_type?: string }} args
+ * @param {{ filename?: string, content_type?: string, size_bytes?: number }} args
  */
 export function presignMedia(client, args) {
   const filename = String(args?.filename ?? '').trim()
   if (!filename) {
     throw new OmnimuxError('omnimux-invalid-request', 'filename is required', { status: 400 })
   }
+  /** @type {Record<string, unknown>} */
+  const body = {
+    filename,
+    content_type: args.content_type,
+  }
+  if (typeof args?.size_bytes === 'number' && Number.isInteger(args.size_bytes) && args.size_bytes > 0) {
+    body.size_bytes = args.size_bytes
+  }
   return client.withPat('/api/social/v1/media/presign', {
     method: 'POST',
-    body: {
-      filename,
-      content_type: args.content_type,
-    },
+    body,
   })
+}
+
+/**
+ * Validate a presigned object-storage upload URL and forward all returned
+ * signed headers verbatim (including `If-None-Match`) without attaching any
+ * OmniMux auth credentials.
+ * @param {{
+ *   uploadUrl: string,
+ *   bytes: Uint8Array | Buffer | ArrayBuffer,
+ *   contentType?: string,
+ *   headers?: Record<string, string>,
+ *   uploadMethod?: string,
+ *   fetcher?: typeof fetch,
+ *   signal?: AbortSignal,
+ * }} args
+ */
+export async function putPresignedMedia(args) {
+  const rawUrl = String(args?.uploadUrl ?? '').trim()
+  let parsed
+  try {
+    parsed = new URL(rawUrl)
+  } catch (err) {
+    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url is invalid', {
+      status: 400,
+      cause: err,
+    })
+  }
+  if (parsed.username || parsed.password) {
+    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url must not contain credentials', { status: 400 })
+  }
+  const hostname = normalizeHostname(parsed.hostname)
+  const isLoopbackHttpAllowed = args?.allowLoopbackHttp === true
+    && parsed.protocol === 'http:'
+    && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]')
+  if (!isLoopbackHttpAllowed) {
+    if (parsed.protocol !== 'https:') {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url must use https', { status: 400 })
+    }
+    const isSingleLabelHost = !hostname.includes('.') && !hostname.includes(':')
+    if (
+      !hostname
+      || isSingleLabelHost
+      || isAlternativeNumericIpv4(hostname)
+      || isPrivateHostname(hostname, { allowPublicIpv6Literal: true })
+    ) {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url host is not allowed', { status: 400 })
+    }
+    const port = parsed.port ? Number.parseInt(parsed.port, 10) : 443
+    if (!isAllowedPublicPort(parsed.protocol, port)) {
+      throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_url port is not allowed', { status: 400 })
+    }
+  }
+  /** @type {Record<string, string>} */
+  const forwardHeaders = {}
+  let hasContentType = false
+  if (args?.headers && typeof args.headers === 'object' && !Array.isArray(args.headers)) {
+    for (const [key, value] of Object.entries(args.headers)) {
+      if (typeof value !== 'string') continue
+      const lower = key.toLowerCase()
+      if (lower === 'authorization' || lower === 'new-api-user' || lower === 'cookie') continue
+      if (lower === 'content-type') hasContentType = true
+      forwardHeaders[key] = value
+    }
+  }
+  if (!hasContentType && typeof args?.contentType === 'string' && args.contentType.trim() !== '') {
+    forwardHeaders['Content-Type'] = args.contentType.trim()
+  }
+  const method = String(args?.uploadMethod || 'PUT').trim().toUpperCase() || 'PUT'
+  if (method !== 'PUT' && method !== 'POST') {
+    throw new OmnimuxError('omnimux-invalid-request', 'presigned upload_method must be PUT or POST', { status: 400 })
+  }
+  const fetcher = args?.fetcher ?? fetch
+  const response = await fetcher(parsed.toString(), {
+    method,
+    headers: forwardHeaders,
+    body: args.bytes,
+    redirect: 'error',
+    ...(args?.signal ? { signal: args.signal } : {}),
+  })
+  if (!response.ok) {
+    let detail = ''
+    try {
+      detail = (await response.text()).slice(0, 240).trim()
+    } catch (readErr) {
+      detail = readErr instanceof Error ? readErr.message : ''
+    }
+    throw new OmnimuxError(
+      'omnimux-upload-failed',
+      detail ? `media upload failed (HTTP ${response.status}): ${detail}` : `media upload failed (HTTP ${response.status})`,
+      { status: response.status },
+    )
+  }
+  return { ok: true, status: response.status }
 }
 
 /**
@@ -100,8 +204,10 @@ function collectPublishPreflightIssues({ args, provider, accountIds, available, 
  * @param {{ withPat: Function }} client
  * @param {Record<string, unknown>} args
  * @param {{ readForAuthorization: () => Record<string, Record<string, unknown>> }} accountMetaStore
+ * @param {{ skipAgentPermissionCheck?: boolean }} [opts]
  */
-export async function createPost(client, args, accountMetaStore) {
+export async function createPost(client, args, accountMetaStore, opts = {}) {
+  const skipAgentPermissionCheck = opts?.skipAgentPermissionCheck === true
   const provider = requireSocialProvider(args.provider)
   if (!Array.isArray(args.account_ids) || args.account_ids.length === 0 || args.account_ids.some((id) => typeof id !== 'string' || id.trim() === '')) {
     throw new OmnimuxError('invalid-account-ids', 'explicit account IDs are required', {
@@ -118,8 +224,8 @@ export async function createPost(client, args, accountMetaStore) {
   const isDryRun = args.dry_run === true || args.dryRun === true
 
   if (isDryRun) {
-    const metaUnavailable = typeof accountMetaStore?.readForAuthorization !== 'function'
-    const meta = metaUnavailable ? {} : accountMetaStore.readForAuthorization()
+    const metaUnavailable = !skipAgentPermissionCheck && typeof accountMetaStore?.readForAuthorization !== 'function'
+    const meta = (skipAgentPermissionCheck || metaUnavailable) ? {} : accountMetaStore.readForAuthorization()
     const issues = collectPublishPreflightIssues({ args, provider, accountIds, available, meta, metaUnavailable })
     return {
       mode: 'dry_run',
@@ -140,7 +246,7 @@ export async function createPost(client, args, accountMetaStore) {
       missingPrerequisite: 'matching-provider-account',
     })
   }
-  if (typeof accountMetaStore?.readForAuthorization !== 'function') {
+  if (!skipAgentPermissionCheck && typeof accountMetaStore?.readForAuthorization !== 'function') {
     throw new OmnimuxError('account-policy-unavailable', 'account permissions are unavailable', {
       status: 503,
       retryable: false,
@@ -148,18 +254,20 @@ export async function createPost(client, args, accountMetaStore) {
       missingPrerequisite: 'account-policy-store',
     })
   }
-  const assertPermission = () => {
-    const meta = accountMetaStore.readForAuthorization()
-    if (accountIds.some((id) => Object.hasOwn(meta, id) && meta[id].agent_usable === false)) {
-      throw new OmnimuxError('account-agent-disabled', 'account does not allow Agent invocation', {
-        status: 403,
-        retryable: false,
-        remediation: 'Ask the user to enable AI/Agent permission for this account in the OmniMux UI.',
-        missingPrerequisite: 'agent-usable-permission',
-      })
-    }
-  }
-  assertPermission()
+  const assertPermission = skipAgentPermissionCheck
+    ? undefined
+    : () => {
+        const meta = accountMetaStore.readForAuthorization()
+        if (accountIds.some((id) => Object.hasOwn(meta, id) && meta[id].agent_usable === false)) {
+          throw new OmnimuxError('account-agent-disabled', 'account does not allow Agent invocation', {
+            status: 403,
+            retryable: false,
+            remediation: 'Ask the user to enable AI/Agent permission for this account in the OmniMux UI.',
+            missingPrerequisite: 'agent-usable-permission',
+          })
+        }
+      }
+  assertPermission?.()
   const { dry_run: _dryRunSnake, dryRun: _dryRunCamel, ...wireArgs } = args
   return assertSocialSuccess(await client.withPat('/api/social/v1/posts', {
     method: 'POST',

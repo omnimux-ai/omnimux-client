@@ -1,10 +1,14 @@
 import { assertCapabilityEnabled, isToolEnabled } from '../gate/guard.js'
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
-import { getSeats, listAccounts } from './accounts.js'
+import { OmnimuxError } from '../errors/omnimux-error.js'
+import { mergeMeta } from './account-meta.js'
+import { connectAccount, disconnectAccount, getSeats, listAccounts } from './accounts.js'
 import { getDailyMetrics, getPostAnalytics } from './analytics.js'
 import { createInspirationCatalogApi } from './inspiration.js'
 import { createInspirationShareApi } from './inspiration-share.js'
 import { createInfluencerApi } from './influencer.js'
+import { computeStatus, pickConnectView } from './public-account.js'
+import { createPost, creatorInfo, getPost, presignMedia, putPresignedMedia } from './publish.js'
 
 /**
  * Normalize a string or parameter-bag lookup into `{ url, id, ...extras }`
@@ -203,6 +207,79 @@ export function provideOfficialSeams(ctx, { client, gate, deps, env, guardedSoci
       seats: () => {
         assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
         return getSeats(client)
+      },
+    })
+    ctx.provide('omnimuxOfficialSocial', {
+      /** @param {{ provider?: unknown }} args */
+      listAccounts: async (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
+        const res = await listAccounts(client, args ?? {})
+        if (typeof deps.accountMetaStore?.readForAuthorization !== 'function') {
+          throw new OmnimuxError('account-policy-unavailable', 'account permissions are unavailable', { status: 503 })
+        }
+        const meta = deps.accountMetaStore.readForAuthorization()
+        const now = Date.now()
+        return {
+          accounts: res.accounts.map((row) => {
+            const id = row?.id != null ? String(row.id) : ''
+            const merged = id && Object.hasOwn(meta, id) ? mergeMeta(row, meta[id]) : { ...row }
+            merged.status = computeStatus(merged, now)
+            return merged
+          }),
+        }
+      },
+      /** @param {{ provider?: unknown, platform?: string, redirect_url?: string }} args */
+      connectAccount: async (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_connect', 'tool')
+        const raw = await connectAccount(client, args ?? {})
+        return pickConnectView(raw)
+      },
+      /** @param {{ id?: string, provider?: unknown }} args */
+      disconnectAccount: (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_disconnect', 'tool')
+        return disconnectAccount(client, args ?? {})
+      },
+      /** @param {{ id?: string, provider?: unknown }} args */
+      creatorInfo: (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_creator_info', 'tool')
+        return creatorInfo(client, args ?? {})
+      },
+      /** @param {{ filename?: string, content_type?: string, size_bytes?: number }} args */
+      presignMedia: (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_publish_presign', 'tool')
+        return presignMedia(client, args ?? {})
+      },
+      /** @param {{ uploadUrl: string, bytes: Uint8Array | Buffer | ArrayBuffer, contentType?: string, headers?: Record<string, string>, uploadMethod?: string, signal?: AbortSignal }} args */
+      putPresignedMedia: (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_publish_presign', 'tool')
+        return putPresignedMedia({ ...(args ?? {}), allowLoopbackHttp: false, fetcher: deps.fetcher })
+      },
+      /** @param {Record<string, unknown>} args @param {{ caller?: string }} [opts] */
+      createPost: (args, opts) => {
+        assertCapabilityEnabled(gate, 'omnimux_publish_create', 'tool')
+        return createPost(client, args ?? {}, deps.accountMetaStore, {
+          skipAgentPermissionCheck: opts?.caller === 'ui',
+        })
+      },
+      /** @param {{ id?: string, provider?: unknown }} args */
+      getPost: (args) => {
+        assertCapabilityEnabled(gate, 'omnimux_publish_get', 'tool')
+        return getPost(client, args ?? {})
+      },
+      getSeats: () => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
+        return getSeats(client)
+      },
+      /** @param {string} accountId @param {Record<string, unknown>} patch @param {{ caller?: string }} [opts] */
+      setAccountMeta: (accountId, patch, opts) => {
+        assertCapabilityEnabled(gate, 'omnimux_accounts_list', 'tool')
+        if (opts?.caller !== 'ui') {
+          throw new OmnimuxError('account-permission-owner-only', 'Only direct UI owner actions may update account metadata', { status: 403 })
+        }
+        if (typeof deps.accountMetaStore?.update !== 'function') {
+          throw new OmnimuxError('account-policy-unavailable', 'account metadata store is unavailable', { status: 503 })
+        }
+        return deps.accountMetaStore.update(String(accountId ?? ''), patch ?? {})
       },
     })
   }

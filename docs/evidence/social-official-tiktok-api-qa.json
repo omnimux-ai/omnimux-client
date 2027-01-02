@@ -1,0 +1,61 @@
+{
+  "spec": "specs/social-official-tiktok-api.spec.md",
+  "issue": 1840,
+  "mode": "isolated-browser-qa-with-real-SocialStage-and-mocked-hub-routes",
+  "timestamp": "2027-01-02T03:22:00Z",
+  "scenarios": {
+    "clean_onboarding_1440x900_dark_en": {
+      "pass": true,
+      "tabs": ["Publishing", "Accounts", "Analytics"],
+      "subTabs": ["Compose", "Records"],
+      "hasEnvButton": false,
+      "hasAutoOps": false,
+      "hasRawScopes": false,
+      "hasTwinspaceAttribution": true,
+      "headerTitleHeightPx": 28
+    },
+    "workspace_settings_popover_toggle": {
+      "pass": true,
+      "opaquePanelAboveStickyTabs": true,
+      "toggledOnTabs": ["Schedule", "Analytics", "Accounts", "Warmup"],
+      "toggledOnHasEnvButton": true,
+      "toggledOffTabs": ["Publishing", "Accounts", "Analytics"],
+      "toggledOffHasEnvButton": false
+    },
+    "official_video_composer_1440x900_dark_en": {
+      "pass": true,
+      "singleAccountRailCollapsed": true,
+      "publishBtnVisibleIn900Fold": true,
+      "publishBtnRectPx": { "top": 832, "bottom": 864 },
+      "consentBottomPx": 805,
+      "footerTopPx": 819,
+      "hasControls": true,
+      "videoReadyState": 4,
+      "sameVideoNodeAcrossToggles": true,
+      "hasExtraConsentCheckbox": false,
+      "privacyDefaultEmpty": true,
+      "stitchDisabledByCreator": true,
+      "brandedSelfOnlyDisabled": true,
+      "brandedTooltipOverlapsMenu": false,
+      "menuRightPx": 297,
+      "tooltipLeftPx": 300,
+      "consentSwitchesToBrandedPolicyLink": true,
+      "horizontalOverflow": false
+    },
+    "official_video_composer_1100x900_light_zh": {
+      "pass": true,
+      "horizontalOverflow": false,
+      "scrollWidth": 1100,
+      "clientWidth": 1100
+    },
+    "official_photo_composer_1440x900_dark_en": {
+      "pass": true,
+      "hasTitleInput": true,
+      "hasCaptionInput": true,
+      "hasCoverPickers": true,
+      "duetHidden": true,
+      "stitchHidden": true,
+      "commentVisible": true
+    }
+  }
+}
