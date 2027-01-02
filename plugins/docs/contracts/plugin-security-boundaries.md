@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-27"
-updated: "2026-12-27"
+updated: "2027-01-02"
 ---
 
 # 插件与宿主运行时安全边界契约
@@ -64,7 +64,8 @@ updated: "2026-12-27"
 
 ## 7. 宿主 `tools/pre-execute` 运行时硬护栏与高危操作审批
 
-- 执行中枢（`plugins/plugins/omnimux/src/tools/runtime-guard.js`）在 `tools/pre-execute` 最前置（`prepend: true`）挂载三类运行时策略，不新增宿主服务名，`homeDir` 与 `dshHomeDir`（`hubHomeDir()`）保持独立：
+- 执行中枢（`plugins/plugins/omnimux/src/tools/runtime-guard.js`）在 `tools/pre-execute` 最前置（`prepend: true`）挂载四类运行时策略，不新增宿主服务名，`homeDir` 与 `dshHomeDir`（`hubHomeDir()`）保持独立：
   1. **敏感凭据路径与命令硬拒（`kind: 'deny'`）**：对路径/命令参数（含 `pathOrUrl`、`mediaPaths`、`coverPath`、`sourcePaths`、`filePaths` 等，跳过 `content`/`old_string`/`new_string`/`prompt` 等正文/代码字段）执行去混淆与规范化（含 `~`、`$HOME`、`$DSH_HOME`、`%USERPROFILE%`、`%DSH_HOME%`、PowerShell `$env:*` 与 `..` 路径穿越），拒绝访问 `.ssh`、`.aws`、`.gnupg`、`.kube`、`.docker/config.json`、`.netrc`、`.npmrc`、`.pypirc`、`.git-credentials`、`Library/Keychains`、私钥材料（`.pem`/`.p12`/`.pfx`/`.p8`/`.jks`/`.keystore`/`.ppk`/`.kdbx`/`.key`/`id_rsa`/`id_ed25519_sk` 等，豁免模板后缀）、非模板 `.env*` / `*.env` 以及 `$DSH_HOME` 下的凭据/令牌/Cookie 文件，并拦截 `printenv`、`env` dump、`export -p`、`/proc/*/environ`、带参数 `op read` 与 `security find-*-password` 命令。
   2. **外部发布审批门禁（`kind: 'ask'`）**：对非 `dry_run` 的 `omnimux_publish_create`（`dry_run: true` 已由 `createPost` 实现无副作用预检）与 `social_publish_manage` 实时发布动作（`confirm_publish`、`publish_now`、`schedule_publish`、`reschedule`，尚未实现 `dry_run` 不予豁免）返回 `{ kind: 'ask', reason, displayReason: { en, zh } }`，交由宿主 `ToolsService.serviceAsk()` 路由 `ctx.approval.request()` 并按 fail-closed 语义仅放行 `'allowed-once'`。
   3. **高额/批量/未知价格媒体提交审批门禁（`kind: 'ask'`）**：对非 `dry_run` 且非 `task_id`/`task_ref` 续查的 `omnimux_{image,video,audio}_submit`，通过 `evaluateCatalogMediaCost` 正确解包 `accountCatalog.resolve().snapshot`、拆分内联 `model@group` 与 BYOK 渠道组；在批量数 `>= 4`、`max_points > 50`、非有限数量/上限（如 `Infinity`）、快照预估点数 `> 50`、价格未知/快照或默认模型不可解析且未显式 `allow_unknown_cost`/`max_points` 或费用评估失败时返回 `{ kind: 'ask' }`。
+  4. **工作流运行审批门禁（`workflow_run`）**：对非 `dry_run` 且未传 `execution_id` 的 `workflow_run`，经现有 `omnimux-workflow` 服务的只读 `estimateRunCost(args, exec)` 评估目标子图；豁免 `dry_run: true`、`execution_id` 续查、无媒体生成节点的纯免费画布（`status: 'free'`）及非法/未就绪/未绑定项目画布（`status: 'invalid'`，保留工具自身结构化自愈报错）。对其余执行路径复用同一阈值：非法/非有限 `max_points` 或 `max_points > 50`、存在未知报价节点（恒定 `allowRemember: false`，不得被 `allow_unknown_cost` 或 `max_points` 绕过）、媒体节点或按 `n` 展开的多图任务数 `>= 4`（含 BYOK 节点）、预估总点数 `> 50`，以及评估器缺失、抛错或返回非法/非有限载荷时均 fail-closed 返回 `{ kind: 'ask' }`（或经交互确认卡拦截）。

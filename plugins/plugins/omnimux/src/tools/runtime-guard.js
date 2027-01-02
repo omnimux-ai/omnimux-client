@@ -571,6 +571,7 @@ export function evaluateCatalogMediaCost({ catalogView, capability, args = {}, s
  *   costThresholdPoints?: number,
  *   batchThreshold?: number,
  *   evaluateMediaCost?: (exec: object, capability: string) => unknown | Promise<unknown>,
+ *   evaluateWorkflowRunCost?: (exec: object) => unknown | Promise<unknown>,
  *   interactiveConfirm?: {
  *     canPrompt?: (sessionId: string) => boolean,
  *     requestConfirmation?: (request: object, opts?: { signal?: AbortSignal }) => Promise<{ decision: string, guidance?: string, remembered?: boolean }>,
@@ -588,6 +589,7 @@ export function createRuntimeSecurityGuard(options = {}) {
     ? Math.floor(options.batchThreshold)
     : DEFAULT_BATCH_THRESHOLD
   const evaluateMediaCost = typeof options.evaluateMediaCost === 'function' ? options.evaluateMediaCost : null
+  const evaluateWorkflowRunCost = typeof options.evaluateWorkflowRunCost === 'function' ? options.evaluateWorkflowRunCost : null
   const interactiveConfirm = options.interactiveConfirm ?? null
 
   async function maybeAskInteractive(exec, confirmMeta) {
@@ -910,6 +912,224 @@ export function createRuntimeSecurityGuard(options = {}) {
             },
           })
         }
+      }
+    }
+
+    if (toolName === 'workflow_run' && args.dry_run !== true && args.execution_id === undefined) {
+      const maxPointsRaw = args.max_points
+      const hasMaxPointsArg = maxPointsRaw !== undefined && maxPointsRaw !== null
+      let highMaxPoints = null
+      if (hasMaxPointsArg) {
+        if (typeof maxPointsRaw !== 'number' || !Number.isFinite(maxPointsRaw) || maxPointsRaw < 0) {
+          return maybeAskInteractive(exec, {
+            riskKind: 'media-unknown-cost',
+            tone: 'warn',
+            title: '确认工作流运行预算',
+            subtitle: '点数上限无效或非有限值',
+            specs: [
+              { label: '点数上限', value: String(maxPointsRaw), tone: 'warn' },
+              { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+            ],
+            riskNote: '上限参数异常无法核验费用，已关闭会话记住选项',
+            allowRemember: false,
+            approveLabel: '知晓并继续',
+            placeholder: '例如：设置合理的积分上限或先执行 dry_run 预估',
+            fallbackReason: `Workflow run via ${toolName} specified an invalid or non-finite max_points (${String(maxPointsRaw)}); explicit user approval required.`,
+            fallbackDisplayReason: {
+              en: `Approve workflow run with invalid/non-finite max_points (${String(maxPointsRaw)})`,
+              zh: `本次工作流运行点数上限无效或非有限值（${String(maxPointsRaw)}），需人工确认`,
+            },
+          })
+        }
+        if (maxPointsRaw > costThresholdPoints) {
+          highMaxPoints = maxPointsRaw
+        }
+      }
+
+      const askWorkflowCostUnknown = (detailReason, extraSpecs = []) => maybeAskInteractive(exec, {
+        riskKind: 'media-unknown-cost',
+        tone: 'warn',
+        title: '未获取到工作流实时报价',
+        subtitle: '继续执行将按画布内实际媒体生成节点计费',
+        specs: [
+          ...extraSpecs,
+          { label: '预估消耗', value: '未获取实时报价', tone: 'warn' },
+        ],
+        riskNote: '无法在运行前核验准确积分消耗，已关闭会话记住选项',
+        allowRemember: false,
+        priceStatus: 'unknown',
+        approveLabel: '知晓并继续',
+        placeholder: '例如：先使用 dry_run 检查节点配置或改用已标价模型',
+        fallbackReason: detailReason,
+        fallbackDisplayReason: {
+          en: 'Unable to verify estimated cost for workflow_run; approval required',
+          zh: '无法核验本次工作流运行预估费用，需人工确认后执行',
+        },
+      })
+
+      if (!evaluateWorkflowRunCost) {
+        return askWorkflowCostUnknown('Unable to verify estimated cost for workflow_run (estimator unavailable); explicit user approval required (fail-closed).')
+      }
+
+      let quote
+      try {
+        quote = await evaluateWorkflowRunCost(exec)
+      } catch (error) {
+        options.logger?.warn?.('omnimux: workflow cost evaluation failed during pre-execute guard', {
+          tool: toolName,
+          message: error instanceof Error ? error.message : String(error),
+        })
+        return askWorkflowCostUnknown('Unable to verify estimated cost for workflow_run; explicit user approval required (fail-closed).')
+      }
+      if (exec?.signal?.aborted) return { kind: 'cancel' }
+      if (!quote || typeof quote !== 'object' || typeof quote.status !== 'string') {
+        return askWorkflowCostUnknown('Workflow cost estimator returned an invalid payload; explicit user approval required (fail-closed).')
+      }
+      if (quote.status === 'exempt' || quote.status === 'invalid' || quote.status === 'free') {
+        return null
+      }
+      if (quote.status !== 'quoted' && quote.status !== 'unknown') {
+        return askWorkflowCostUnknown(`Workflow cost estimator returned unrecognized status "${quote.status}"; explicit user approval required (fail-closed).`)
+      }
+
+      const mediaNodeCount = quote.mediaNodeCount
+      const mediaUnitCount = quote.mediaUnitCount === undefined ? mediaNodeCount : quote.mediaUnitCount
+      const totalKnownPoints = quote.totalKnownPoints
+      const unknownCostNodes = quote.unknownCostNodes
+      if (
+        !Number.isInteger(mediaNodeCount) || mediaNodeCount < 0
+        || (quote.status === 'quoted' && mediaNodeCount === 0)
+        || !Number.isInteger(mediaUnitCount) || mediaUnitCount < mediaNodeCount
+        || typeof totalKnownPoints !== 'number' || !Number.isFinite(totalKnownPoints) || totalKnownPoints < 0
+        || !Array.isArray(unknownCostNodes)
+      ) {
+        return askWorkflowCostUnknown('Workflow cost estimate fields were incomplete or non-finite; explicit user approval required (fail-closed).')
+      }
+
+      const effectiveBatchSize = Math.max(mediaNodeCount, mediaUnitCount)
+      const workspaceLabel = typeof quote.workspaceName === 'string' && quote.workspaceName.trim() ? quote.workspaceName.trim() : ''
+      const mediaCountLabel = mediaUnitCount > mediaNodeCount
+        ? `${mediaNodeCount} 个媒体节点（共 ${mediaUnitCount} 项输出）`
+        : `${mediaNodeCount} 个媒体节点`
+      const baseSpecs = [
+        ...(workspaceLabel ? [{ label: '画布', value: workspaceLabel }] : []),
+        { label: '媒体任务', value: mediaCountLabel },
+      ]
+      const hasUnknownCost = quote.status === 'unknown' || quote.priceStatus === 'unknown' || unknownCostNodes.length > 0
+      if (hasUnknownCost) {
+        const unknownCount = unknownCostNodes.length
+        return maybeAskInteractive(exec, {
+          riskKind: 'media-unknown-cost',
+          tone: 'warn',
+          title: '未获取到工作流实时报价',
+          subtitle: '继续执行将按画布内实际媒体生成节点计费',
+          specs: [
+            ...baseSpecs,
+            { label: '未标价节点', value: `${unknownCount} 个`, tone: 'warn' },
+            {
+              label: '预估消耗',
+              value: totalKnownPoints > 0 ? `已知 ${totalKnownPoints} 积分 + 未获取实时报价` : '未获取实时报价',
+              tone: 'warn',
+            },
+          ],
+          riskNote: '无法在运行前核验准确积分消耗，已关闭会话记住选项',
+          allowRemember: false,
+          priceStatus: 'unknown',
+          approveLabel: '知晓并继续',
+          placeholder: '例如：先使用 dry_run 检查节点配置或改用已标价模型',
+          fallbackReason: `Workflow run via ${toolName} has ${unknownCount} node(s) with unknown pricing (known subtotal: ${totalKnownPoints} pts, media items: ${effectiveBatchSize}); explicit user approval required.`,
+          fallbackDisplayReason: {
+            en: `Approve workflow run with ${unknownCount} unknown-price media node(s)`,
+            zh: `本次工作流含 ${unknownCount} 个价格未知的媒体节点，需人工确认后执行`,
+          },
+        })
+      }
+
+      if (highMaxPoints !== null) {
+        return maybeAskInteractive(exec, {
+          riskKind: 'media-cost',
+          tone: 'warn',
+          title: '确认高额工作流预算上限',
+          subtitle: `本次允许最高消耗 ${highMaxPoints} 积分`,
+          specs: [
+            ...baseSpecs,
+            {
+              label: '预估消耗',
+              value: quote.priceStatus === 'byok' ? '外部 BYOK 通道计费' : `${totalKnownPoints} 积分`,
+              ...(totalKnownPoints > costThresholdPoints ? { tone: 'warn' } : {}),
+            },
+            { label: '积分上限', value: `${highMaxPoints} 积分`, tone: 'warn' },
+            { label: '自动放行阈值', value: `${costThresholdPoints} 积分` },
+          ],
+          riskNote: `本次预算上限超过会话阈值 ${costThresholdPoints} 积分`,
+          allowRemember: true,
+          grantKey: 'workflow-run',
+          estimatedPoints: Math.max(highMaxPoints, totalKnownPoints),
+          priceStatus: quote.priceStatus || 'quoted',
+          approveLabel: '批准执行',
+          placeholder: '例如：先调低预算上限或仅运行单个节点',
+          fallbackReason: `Workflow run via ${toolName} allows max_points=${highMaxPoints} above approval threshold ${costThresholdPoints} (estimated ${totalKnownPoints} pts, ${effectiveBatchSize} media item(s)).`,
+          fallbackDisplayReason: {
+            en: `Approve high workflow budget limit (${highMaxPoints} pts, threshold ${costThresholdPoints} pts)`,
+            zh: `确认高额工作流预算上限（${highMaxPoints} 点，阈值 ${costThresholdPoints} 点）`,
+          },
+        })
+      }
+
+      if (effectiveBatchSize >= batchThreshold) {
+        return maybeAskInteractive(exec, {
+          riskKind: 'media-cost',
+          tone: 'warn',
+          title: '确认批量运行工作流',
+          subtitle: `本次画布将发起 ${effectiveBatchSize} 项付费媒体生成`,
+          specs: [
+            ...baseSpecs,
+            {
+              label: '预估消耗',
+              value: quote.priceStatus === 'byok' ? '外部 BYOK 通道计费' : `${totalKnownPoints} 积分`,
+              ...(totalKnownPoints > costThresholdPoints ? { tone: 'warn' } : {}),
+            },
+            { label: '自动放行阈值', value: `${batchThreshold} 项 / ${costThresholdPoints} 积分` },
+          ],
+          riskNote: `本次媒体生成数量达到批量确认阈值 ${batchThreshold} 项`,
+          allowRemember: true,
+          grantKey: 'workflow-run',
+          estimatedPoints: totalKnownPoints,
+          priceStatus: quote.priceStatus || 'quoted',
+          approveLabel: '批准执行',
+          placeholder: '例如：先仅运行第 1 个商品分支看效果，确认后再批量执行',
+          fallbackReason: `Batch workflow run via ${toolName} (${effectiveBatchSize} media item(s) >= threshold ${batchThreshold}, estimated ${totalKnownPoints} pts) requires explicit user approval.`,
+          fallbackDisplayReason: {
+            en: `Approve batch workflow run (${effectiveBatchSize} media items, ~${totalKnownPoints} pts)`,
+            zh: `确认批量运行工作流（${effectiveBatchSize} 项媒体任务，预估 ${totalKnownPoints} 点）`,
+          },
+        })
+      }
+
+      if (totalKnownPoints > costThresholdPoints) {
+        return maybeAskInteractive(exec, {
+          riskKind: 'media-cost',
+          tone: 'warn',
+          title: '确认工作流运行费用',
+          subtitle: `本次画布将发起 ${effectiveBatchSize} 项付费媒体生成`,
+          specs: [
+            ...baseSpecs,
+            { label: '预估消耗', value: `${totalKnownPoints} 积分`, tone: 'warn' },
+            { label: '自动放行阈值', value: `${costThresholdPoints} 积分` },
+          ],
+          riskNote: `本次费用超过会话自动放行阈值 ${costThresholdPoints} 积分`,
+          allowRemember: true,
+          grantKey: 'workflow-run',
+          estimatedPoints: totalKnownPoints,
+          priceStatus: 'quoted',
+          approveLabel: '批准执行',
+          placeholder: '例如：先只跑单个节点或换低成本模型',
+          fallbackReason: `Workflow run via ${toolName} estimated at ${totalKnownPoints} points (above threshold ${costThresholdPoints}) requires explicit user approval.`,
+          fallbackDisplayReason: {
+            en: `Approve high-cost workflow run (~${totalKnownPoints} pts, threshold ${costThresholdPoints} pts)`,
+            zh: `确认高额工作流运行（预估 ${totalKnownPoints} 点，阈值 ${costThresholdPoints} 点）`,
+          },
+        })
       }
     }
 

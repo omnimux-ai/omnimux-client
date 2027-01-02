@@ -407,3 +407,198 @@ test('blocks sensitive paths in media keys, new DSH secret filenames, wrapped lo
     assert.equal(res?.kind, 'ask', action)
   }
 })
+
+test('workflow_run guard enforces exemptions, max_points, batch/cost thresholds, unknown-cost allowRemember=false, fail-closed, and abort', async () => {
+  const interactiveRequests = []
+  const interactiveConfirm = {
+    canPrompt: (sid) => sid === 'sess-ui',
+    requestConfirmation: async (req) => {
+      interactiveRequests.push(req)
+      return { decision: 'deny', guidance: '先改为 dry_run' }
+    },
+  }
+
+  let estimatorCalls = 0
+  let nextQuote = null
+  let shouldThrow = false
+  const guard = createGuard({
+    interactiveConfirm,
+    evaluateWorkflowRunCost: async () => {
+      estimatorCalls += 1
+      if (shouldThrow) throw new Error('boom')
+      return nextQuote
+    },
+  })
+
+  // Only snake_case dry_run=true exempts workflow_run; camelCase dryRun=true is NOT accepted by createWorkflowRunTool
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    arguments: { workspace_id: 'ws_1', dry_run: true },
+  }), null)
+  assert.equal(await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    arguments: { workspace_id: 'ws_1', execution_id: 'exec_1' },
+  }), null)
+  assert.equal(estimatorCalls, 0)
+
+  // camelCase dryRun=true must NOT bypass the guard
+  interactiveRequests.length = 0
+  nextQuote = { status: 'quoted', workspaceName: '防晒画布', mediaNodeCount: 5, mediaUnitCount: 5, totalKnownPoints: 12.5, unknownCostNodes: [], priceStatus: 'quoted' }
+  const camelDryRun = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1', dryRun: true },
+  })
+  assert.equal(camelDryRun?.kind, 'deny')
+  assert.equal(interactiveRequests[0].riskKind, 'media-cost')
+  assert.equal(estimatorCalls, 1)
+
+  // Invalid / non-finite / non-number max_points asks with allowRemember=false
+  for (const bad of [Infinity, -1, Number.NaN, '', false, '80']) {
+    interactiveRequests.length = 0
+    const res = await guard.evaluatePreExecute({
+      name: 'workflow_run',
+      agent: { session: { id: 'sess-ui' } },
+      arguments: { workspace_id: 'ws_1', max_points: bad },
+    })
+    assert.equal(res?.kind, 'deny', `bad max_points=${String(bad)}`)
+    assert.equal(interactiveRequests.length, 1)
+    assert.equal(interactiveRequests[0].allowRemember, false)
+    assert.equal(interactiveRequests[0].riskKind, 'media-unknown-cost')
+  }
+
+  // High max_points > 50 with quoted small canvas asks with allowRemember=true and grantKey='workflow-run'
+  interactiveRequests.length = 0
+  nextQuote = { status: 'quoted', workspaceName: '小额画布', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 5, unknownCostNodes: [], priceStatus: 'quoted' }
+  const highMax = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1', max_points: 80 },
+  })
+  assert.equal(highMax?.kind, 'deny')
+  assert.equal(interactiveRequests[0].allowRemember, true)
+  assert.equal(interactiveRequests[0].grantKey, 'workflow-run')
+  assert.equal(interactiveRequests[0].estimatedPoints, 80)
+
+  // High max_points > 50 + allow_unknown_cost + unknown-cost node MUST still evaluate quote and force allowRemember=false
+  interactiveRequests.length = 0
+  nextQuote = { status: 'unknown', workspaceName: '未知价画布', mediaNodeCount: 2, mediaUnitCount: 2, totalKnownPoints: 10, unknownCostNodes: ['vid-1'], priceStatus: 'unknown' }
+  const highMaxUnknown = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1', max_points: 80, allow_unknown_cost: true },
+  })
+  assert.equal(highMaxUnknown?.kind, 'deny')
+  assert.equal(interactiveRequests[0].riskKind, 'media-unknown-cost')
+  assert.equal(interactiveRequests[0].allowRemember, false)
+
+  // Missing estimator fails closed
+  const noEstimatorGuard = createGuard({ interactiveConfirm })
+  interactiveRequests.length = 0
+  const missingEstRes = await noEstimatorGuard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1' },
+  })
+  assert.equal(missingEstRes?.kind, 'deny')
+  assert.equal(interactiveRequests[0].allowRemember, false)
+
+  // Throwing, null, unrecognized status, malformed quote fail closed
+  shouldThrow = true
+  const throwRes = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    arguments: { workspace_id: 'ws_1' },
+  })
+  assert.equal(throwRes?.kind, 'ask')
+  shouldThrow = false
+
+  for (const badQuote of [
+    null,
+    { status: 'weird' },
+    { status: 'quoted', mediaNodeCount: 0, mediaUnitCount: 0, totalKnownPoints: 0, unknownCostNodes: [] },
+    { status: 'quoted', mediaNodeCount: -1, totalKnownPoints: 1, unknownCostNodes: [] },
+    { status: 'quoted', mediaNodeCount: 2, mediaUnitCount: 1, totalKnownPoints: 5, unknownCostNodes: [] },
+    { status: 'quoted', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: Infinity, unknownCostNodes: [] },
+    { status: 'quoted', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 5, unknownCostNodes: 'bad' },
+  ]) {
+    nextQuote = badQuote
+    const res = await guard.evaluatePreExecute({
+      name: 'workflow_run',
+      arguments: { workspace_id: 'ws_1' },
+    })
+    assert.equal(res?.kind, 'ask', `bad quote ${JSON.stringify(badQuote)}`)
+  }
+
+  // invalid and free passthrough
+  for (const passthrough of [
+    { status: 'invalid', reason: 'configuration-error' },
+    { status: 'free', mediaNodeCount: 0, mediaUnitCount: 0, totalKnownPoints: 0, unknownCostNodes: [] },
+    { status: 'quoted', mediaNodeCount: 2, mediaUnitCount: 2, totalKnownPoints: 12.5, unknownCostNodes: [], priceStatus: 'quoted' },
+    { status: 'quoted', mediaNodeCount: 1, mediaUnitCount: 1, totalKnownPoints: 0, unknownCostNodes: [], priceStatus: 'byok' },
+  ]) {
+    nextQuote = passthrough
+    assert.equal(await guard.evaluatePreExecute({
+      name: 'workflow_run',
+      arguments: { workspace_id: 'ws_1' },
+    }), null, JSON.stringify(passthrough))
+  }
+
+  // Batch media nodes >= 4 and multi-image unit count >= 4 trigger ask (including BYOK)
+  for (const batchQuote of [
+    { status: 'quoted', workspaceName: '防晒画布', mediaNodeCount: 5, mediaUnitCount: 5, totalKnownPoints: 12.5, unknownCostNodes: [], priceStatus: 'quoted' },
+    { status: 'quoted', workspaceName: '多图画布', mediaNodeCount: 1, mediaUnitCount: 4, totalKnownPoints: 10, unknownCostNodes: [], priceStatus: 'quoted' },
+    { status: 'quoted', workspaceName: 'BYOK批量', mediaNodeCount: 5, mediaUnitCount: 5, totalKnownPoints: 0, unknownCostNodes: [], priceStatus: 'byok' },
+  ]) {
+    interactiveRequests.length = 0
+    const res = await (async () => {
+      nextQuote = batchQuote
+      return guard.evaluatePreExecute({
+        name: 'workflow_run',
+        agent: { session: { id: 'sess-ui' } },
+        arguments: { workspace_id: 'ws_1' },
+      })
+    })()
+    assert.equal(res?.kind, 'deny')
+    assert.equal(interactiveRequests[0].riskKind, 'media-cost')
+    assert.equal(interactiveRequests[0].allowRemember, true)
+    assert.equal(interactiveRequests[0].grantKey, 'workflow-run')
+  }
+
+  // High cost > 50 pts with < 4 media nodes
+  interactiveRequests.length = 0
+  nextQuote = { status: 'quoted', workspaceName: '高额画布', mediaNodeCount: 2, mediaUnitCount: 2, totalKnownPoints: 60, unknownCostNodes: [], priceStatus: 'quoted' }
+  const costAsk = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1' },
+  })
+  assert.equal(costAsk?.kind, 'deny')
+  assert.equal(interactiveRequests[0].estimatedPoints, 60)
+  assert.equal(interactiveRequests[0].grantKey, 'workflow-run')
+
+  // Unknown cost ALWAYS forces allowRemember=false even with allow_unknown_cost, max_points, and batch >= 4
+  interactiveRequests.length = 0
+  nextQuote = { status: 'unknown', workspaceName: '未知价画布', mediaNodeCount: 5, mediaUnitCount: 5, totalKnownPoints: 20, unknownCostNodes: ['vid-1'], priceStatus: 'unknown' }
+  const unknownAsk = await guard.evaluatePreExecute({
+    name: 'workflow_run',
+    agent: { session: { id: 'sess-ui' } },
+    arguments: { workspace_id: 'ws_1', allow_unknown_cost: true, max_points: 20 },
+  })
+  assert.equal(unknownAsk?.kind, 'deny')
+  assert.equal(interactiveRequests[0].riskKind, 'media-unknown-cost')
+  assert.equal(interactiveRequests[0].allowRemember, false)
+
+  // Abort after async quote returns cancel
+  const controller = new AbortController()
+  const abortGuard = createGuard({
+    evaluateWorkflowRunCost: async () => {
+      controller.abort()
+      return { status: 'quoted', mediaNodeCount: 10, mediaUnitCount: 10, totalKnownPoints: 100, unknownCostNodes: [], priceStatus: 'quoted' }
+    },
+  })
+  assert.deepEqual(await abortGuard.evaluatePreExecute({
+    name: 'workflow_run',
+    arguments: { workspace_id: 'ws_1' },
+    signal: controller.signal,
+  }), { kind: 'cancel' })
+})

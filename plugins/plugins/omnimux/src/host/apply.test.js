@@ -900,4 +900,44 @@ describe('DSH 0.2.2-rc.5 SettingsForms + configEditor route convergence', () => 
       off()
     }
   })
+
+  it('wires runtime security guard lazily to omnimux-workflow estimateRunCost and fails closed when unavailable', async () => {
+    const preHooks = []
+    let workflowSeam = {
+      estimateRunCost: async () => ({
+        status: 'quoted',
+        workspaceName: 'Sunscreen Batch',
+        mediaNodeCount: 10,
+        mediaUnitCount: 10,
+        totalKnownPoints: 62.5,
+        unknownCostNodes: [],
+        priceStatus: 'quoted',
+      }),
+    }
+    apply({
+      tools: { register() {} },
+      provide() {},
+      get: (name) => (name === 'omnimux-workflow' ? workflowSeam : undefined),
+      on: (event, fn) => {
+        if (event === 'tools/pre-execute') preHooks.push(fn)
+        return () => {}
+      },
+    }, { official: { mount: false }, catalog: { remote: false } })
+
+    assert.ok(preHooks.length >= 1)
+    const wiredBatch = await preHooks[0](
+      { name: 'workflow_run', arguments: { workspace_id: 'ws_1' } },
+      async () => ({ kind: 'allow' }),
+    )
+    assert.equal(wiredBatch?.kind, 'ask')
+    assert.match(wiredBatch.reason, /10 media item/)
+
+    workflowSeam = undefined
+    const wiredMissing = await preHooks[0](
+      { name: 'workflow_run', arguments: { workspace_id: 'ws_1' } },
+      async () => ({ kind: 'allow' }),
+    )
+    assert.equal(wiredMissing?.kind, 'ask')
+    assert.match(wiredMissing.reason, /fail-closed/)
+  })
 })
