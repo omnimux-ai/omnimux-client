@@ -104,7 +104,11 @@ export function buildCanvasErrorLineSwitchPatch(
     model.id,
     targetGroup,
     undefined,
-    deriveChannelBaseConstraints(model, typeof currentParams.operation === 'string' ? currentParams.operation : undefined),
+    deriveChannelBaseConstraints(
+      model,
+      typeof currentParams.operation === 'string' ? currentParams.operation : undefined,
+      targetGroup,
+    ),
   );
   const reconciled = reconcileParamsWithContract(nextParams, contract).nextParams;
 

@@ -29,7 +29,7 @@ import { mapValidatedPlanToVendor, resolveProfilePayloadContract } from './map.j
 import { validateVendorResult } from './output.js'
 import { resolveCurrentSnapshot } from '../../cloud/current.js'
 import { findSnapshotModel, hasUsableGatewayGroups } from '../../cloud/view.js'
-import { effectiveVideoRequestedGroup, getModelChannelGroups } from '../../serving/channel-groups.js'
+import { effectiveVideoRequestedGroup, getModelChannelGroups, resolveSnapshotDefaultGroup } from '../../serving/channel-groups.js'
 
 /**
  * @typedef {object} GuardRejection
@@ -310,6 +310,93 @@ export function guardSubmit(request, opts = {}) {
       modelId: modelAdmit.modelId,
       operationId,
     })
+  }
+
+  const effectiveImage = snapshotModel?.effectiveImage
+  if (request.effectiveImageVersion !== undefined && request.effectiveImageVersion !== effectiveImage?.version) {
+    return reject({
+      code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+      message: '图像线路规则已更新，请核对当前选择',
+      modelId: modelAdmit.modelId,
+      extra: { reason: 'effective_image_version_changed' },
+    })
+  }
+  if (effectiveImage || modelAdmit.model.effectiveImageVersion !== undefined) {
+    const enabledGroups = getModelChannelGroups(modelAdmit.modelId, snapshot).filter((line) => line.enabled)
+    const requestedGroup = effectiveVideoRequestedGroup(request)
+      || resolveSnapshotDefaultGroup(modelAdmit.modelId, snapshot)
+      || enabledGroups[0]?.wireGroup
+    const wireGroup = requestedGroup
+      ? enabledGroups.find((line) => line.wireGroup.toLowerCase() === requestedGroup.toLowerCase())?.wireGroup
+      : undefined
+    const effectiveMap = modelAdmit.model.effectiveImageOperations ?? {}
+    const hasEntry = Boolean(wireGroup && Object.hasOwn(effectiveMap, wireGroup))
+    if (hasEntry) {
+      const variants = Array.isArray(effectiveMap[wireGroup]) ? effectiveMap[wireGroup] : []
+      if (variants.length === 0) {
+        return reject({
+          code: GUARD_CODES.OPERATION_INCOMPATIBLE,
+          message: '所选图像线路已不可用，请重新选择',
+          modelId: modelAdmit.modelId,
+          extra: { reason: 'effective_image_group_unavailable' },
+        })
+      }
+      // Clear flat model-level parameters so narrowed per-group rules (e.g.
+      // dropped "auto" aspect_ratio) are never widened by the top-level schema.
+      const narrowedModel = { ...modelAdmit.model, operations: variants, parameters: undefined }
+      const narrowedModelAdmit = { ...modelAdmit, model: narrowedModel }
+      const narrowedSuggestionCtx = { ...suggestionCtx, model: narrowedModel }
+      let operationId = normalized.operation
+      let operationInferred = false
+      if (!operationId) {
+        const inferred = inferUniqueOperation(narrowedModel, normalized.assets, {
+          prompt: normalized.prompt,
+          seam: opts.seam || normalized.seam || normalized.capability,
+          profiles,
+          outputType: opts.outputType,
+        })
+        if (!inferred.ok) {
+          const rejection = reject({ ...inferred, modelId: modelAdmit.modelId })
+          return (!inferred.candidates || inferred.candidates.length === 0)
+            ? withSameFamilySuggestions(rejection, narrowedSuggestionCtx)
+            : rejection
+        }
+        operationId = inferred.operationId
+        operationInferred = true
+        diagnostics.push({
+          code: 'legacy_operation_inferred',
+          level: 'warning',
+          message: `legacy request missing operation; inferred "${operationId}" (deprecated — pass operation explicitly)`,
+          operationId,
+          modelId: modelAdmit.modelId,
+        })
+      } else {
+        operationId = mapLegacyOperation(operationId)
+      }
+      const opAdmit = admitOperation(narrowedModel, operationId, profiles, {
+        requireListed: opts.requireListed !== false,
+        gateAllows: opts.gateAllows,
+        seam: opts.seam || normalized.seam || normalized.capability,
+      })
+      if (!opAdmit.ok) {
+        const rejection = reject({ ...opAdmit, modelId: modelAdmit.modelId })
+        return OP_SUGGESTION_CODES.has(opAdmit.code)
+          ? withSameFamilySuggestions(rejection, { ...narrowedSuggestionCtx, operationId })
+          : rejection
+      }
+      return validateAndMapSubmission({
+        request,
+        opts,
+        normalized,
+        modelAdmit: narrowedModelAdmit,
+        opAdmit,
+        disp,
+        operationInferred,
+        diagnostics,
+        managed: false,
+        suggestionCtx: { ...narrowedSuggestionCtx, operationId },
+      })
+    }
   }
 
   let operationId = normalized.operation

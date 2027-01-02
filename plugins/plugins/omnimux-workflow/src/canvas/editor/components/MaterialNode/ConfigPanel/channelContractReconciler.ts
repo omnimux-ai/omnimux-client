@@ -17,7 +17,7 @@ import {
   type ChannelGroupItem,
   type RuntimeByokChannelSettings,
 } from './channelGroups';
-import type { CapabilityModelItem, CatalogChannelGroupDto, CatalogModelDto, ModelParameterSchema } from '../../../../../shared/api.ts';
+import type { CapabilityModelItem, CatalogChannelGroupDto, CatalogModelDto, ModelParameterSchema, OperationContractDto } from '../../../../../shared/api.ts';
 import type { LineConstraints } from '../../../../../shared/validation/lineConstraints.ts';
 
 /**
@@ -423,16 +423,30 @@ function isParamSupportedInModel(raw: unknown): boolean {
 export function deriveChannelBaseConstraints(
   model?: CatalogModelDto | CapabilityModelItem | null,
   operationId?: string,
+  group?: CatalogChannelGroupDto | null,
 ): Partial<ChannelConstraints> {
-  if (!model || typeof model !== 'object') return {};
-  const operations = 'operations' in model && Array.isArray(model.operations) ? model.operations : [];
-  const op = operationId
-    ? operations.find((candidate) => candidate.id === operationId)
-    : (operations.length === 1 ? operations[0] : undefined);
-  const mergedParams: Record<string, unknown> = {
-    ...((model.parameters && typeof model.parameters === 'object' ? model.parameters : {}) as ModelParameterSchema & Record<string, unknown>),
-    ...((op?.parameters && typeof op.parameters === 'object' ? op.parameters : {}) as Record<string, unknown>),
-  };
+  const effectiveOps = Array.isArray(group?.effectiveOperations) && group.effectiveOperations.length > 0
+    ? group.effectiveOperations.filter((candidate) => candidate && candidate.listed !== false)
+    : [];
+  let op: OperationContractDto | undefined;
+  let mergedParams: Record<string, unknown>;
+  if (effectiveOps.length > 0) {
+    op = (operationId
+      ? effectiveOps.find((candidate) => candidate.id === operationId
+        || (Array.isArray(candidate.aliases) && candidate.aliases.includes(operationId)))
+      : undefined) ?? effectiveOps[0];
+    mergedParams = (op?.parameters && typeof op.parameters === 'object' ? op.parameters : {}) as Record<string, unknown>;
+  } else {
+    if (!model || typeof model !== 'object') return {};
+    const operations = 'operations' in model && Array.isArray(model.operations) ? model.operations : [];
+    op = operationId
+      ? operations.find((candidate) => candidate.id === operationId)
+      : (operations.length === 1 ? operations[0] : undefined);
+    mergedParams = {
+      ...((model.parameters && typeof model.parameters === 'object' ? model.parameters : {}) as ModelParameterSchema & Record<string, unknown>),
+      ...((op?.parameters && typeof op.parameters === 'object' ? op.parameters : {}) as Record<string, unknown>),
+    };
+  }
 
   const base: Partial<ChannelConstraints> = {};
   const ratio = readStringParamField(mergedParams.aspectRatio);

@@ -91,6 +91,7 @@ export interface EffectiveOpsUiState {
 export interface FilteredModelOption {
   id: string;
   effectiveVideoVersion?: string;
+  effectiveImageVersion?: string;
   label: string;
   badge?: string;
   subtitle?: string;
@@ -680,6 +681,7 @@ export function buildFilteredModelOptions(args: {
     options.push({
       id: verdict.modelId,
       ...(auth?.effectiveVideoVersion !== undefined ? { effectiveVideoVersion: auth.effectiveVideoVersion } : {}),
+      ...(auth?.effectiveImageVersion !== undefined ? { effectiveImageVersion: auth.effectiveImageVersion } : {}),
       label,
       ...(inputIncompatible ? { inputIncompatible: true } : {}),
       ...(auth?.badge || bucket?.badge ? { badge: (auth?.badge ?? bucket?.badge) as string } : {}),

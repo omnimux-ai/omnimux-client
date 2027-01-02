@@ -52,7 +52,10 @@ export function resolveCatalogAvailability(model, snapshot) {
   const visible = source === 'custom' || gatewayAvailable;
   const hasExecutableOperation = effectiveVideoVersion(model, snapshot) !== undefined
     ? projectChannelGroups(model.id, snapshot, model).length > 0
-    : (model?.operations ?? []).some((operation) => operation?.listed === true);
+    : effectiveImageVersion(model, snapshot) !== undefined
+      ? (projectChannelGroups(model.id, snapshot, model).length > 0
+        && (model?.operations ?? []).some((operation) => operation?.listed === true))
+      : (model?.operations ?? []).some((operation) => operation?.listed === true);
   const selectable = visible && executionStatus === 'ready' && hasExecutableOperation;
   /** @type {string|undefined} */
   let availabilityReason;
@@ -288,6 +291,7 @@ export function collectProjectedBrands(rows, snapshot) {
 export function projectRow(model, ops, snapshot) {
   const availability = resolveCatalogAvailability(model, snapshot);
   const effectiveVersion = effectiveVideoVersion(model, snapshot);
+  const effImageVersion = effectiveImageVersion(model, snapshot);
   const brand = resolveProjectedBrand(model, snapshot);
   /** @type {Record<string, unknown>} */
   const row = {
@@ -301,6 +305,7 @@ export function projectRow(model, ops, snapshot) {
     ...(model.providerId ? { providerId: model.providerId } : {}),
     ...(model.sourceLabel ? { sourceLabel: model.sourceLabel } : {}),
     ...(effectiveVersion !== undefined ? { effectiveVideoVersion: effectiveVersion } : {}),
+    ...(effImageVersion !== undefined ? { effectiveImageVersion: effImageVersion } : {}),
     ...(brand.brandId ? { brandId: brand.brandId } : {}),
     ...(brand.brandName ? { brandName: brand.brandName } : {}),
     ...(brand.brandIconPath ? { brandIconPath: brand.brandIconPath } : {}),
@@ -429,18 +434,33 @@ export function projectChatRows(index) {
  * @returns {object[]}
  */
 export function projectChannelGroups(modelId, snapshot, model) {
-  const effectiveVersion = effectiveVideoVersion(model ?? { id: modelId }, snapshot);
-  const operationsByGroup = model?.effectiveVideoOperations ?? {};
-  const supportedGroups = effectiveVersion === undefined ? undefined
-    : new Set(Object.keys(operationsByGroup).filter((group) => operationsByGroup[group].length > 0));
-  return getModelChannelGroups(modelId, snapshot, supportedGroups).map((group) => {
+  const effectiveVideoVer = effectiveVideoVersion(model ?? { id: modelId }, snapshot);
+  const effectiveImageVer = effectiveVideoVer === undefined
+    ? effectiveImageVersion(model ?? { id: modelId }, snapshot)
+    : undefined;
+  const effectiveVersion = effectiveVideoVer ?? effectiveImageVer;
+  const operationsByGroup = effectiveVideoVer !== undefined
+    ? (model?.effectiveVideoOperations ?? {})
+    : (effectiveImageVer !== undefined ? (model?.effectiveImageOperations ?? {}) : {});
+  const supportedGroups = effectiveVideoVer !== undefined
+    ? new Set(Object.keys(operationsByGroup).filter((group) => operationsByGroup[group].length > 0))
+    : effectiveImageVer !== undefined
+      ? new Set(
+        (findSnapshotModel(snapshot, model?.id ?? modelId)?.enableGroups ?? []).filter((group) =>
+          !(Object.hasOwn(operationsByGroup, group) && operationsByGroup[group].length === 0)),
+      )
+      : undefined;
+  const groups = getModelChannelGroups(modelId, snapshot, supportedGroups);
+  return groups.map((group) => {
+    const wireGroup = group.wireGroup || group.id;
+    const hasGroupEntry = effectiveVersion !== undefined && Object.hasOwn(operationsByGroup, wireGroup);
     const pricing = group.pricing && typeof group.pricing === 'object' ? group.pricing : null;
     return {
       id: group.id,
       label: group.label,
       ...(typeof group.fullLabel === 'string' && group.fullLabel ? { fullLabel: group.fullLabel } : {}),
       ...(typeof group.badge === 'string' ? { badge: group.badge } : {}),
-      wireGroup: group.wireGroup || group.id,
+      wireGroup,
       ...(pricing ? { pricing } : {}),
       ...(group.constraints && typeof group.constraints === 'object'
         ? { constraints: group.constraints }
@@ -448,9 +468,12 @@ export function projectChannelGroups(modelId, snapshot, model) {
       ...(group.sla && typeof group.sla === 'object' ? { sla: group.sla } : {}),
       enabled: group.enabled !== false,
       ...(group.default === true ? { default: true } : {}),
-      ...(effectiveVersion !== undefined ? {
-        effectiveVersion,
-        effectiveOperations: structuredClone(operationsByGroup[group.wireGroup || group.id]),
+      ...(effectiveVideoVer !== undefined ? {
+        effectiveVersion: effectiveVideoVer,
+        effectiveOperations: structuredClone(operationsByGroup[wireGroup]),
+      } : effectiveImageVer !== undefined && hasGroupEntry ? {
+        effectiveVersion: effectiveImageVer,
+        effectiveOperations: structuredClone(operationsByGroup[wireGroup]),
       } : {}),
     };
   });
@@ -459,6 +482,11 @@ export function projectChannelGroups(modelId, snapshot, model) {
 function effectiveVideoVersion(model, snapshot) {
   return model?.source === 'custom' ? undefined
     : model?.effectiveVideoVersion ?? findSnapshotModel(snapshot, model?.id)?.effectiveVideo?.version;
+}
+
+function effectiveImageVersion(model, snapshot) {
+  return model?.source === 'custom' ? undefined
+    : model?.effectiveImageVersion ?? findSnapshotModel(snapshot, model?.id)?.effectiveImage?.version;
 }
 
 /**
@@ -472,6 +500,7 @@ export function projectModelDto(model, dispositionsDoc, snapshot) {
   const row = resolveDisposition(dispositionsDoc, model.id);
   const availability = resolveCatalogAvailability(model, snapshot);
   const effectiveVersion = effectiveVideoVersion(model, snapshot);
+  const effImageVersion = effectiveImageVersion(model, snapshot);
   const brand = resolveProjectedBrand(model, snapshot);
   return {
     id: model.id,
@@ -484,6 +513,7 @@ export function projectModelDto(model, dispositionsDoc, snapshot) {
     ...(model.providerId ? { providerId: model.providerId } : {}),
     ...(model.sourceLabel ? { sourceLabel: model.sourceLabel } : {}),
     ...(effectiveVersion !== undefined ? { effectiveVideoVersion: effectiveVersion } : {}),
+    ...(effImageVersion !== undefined ? { effectiveImageVersion: effImageVersion } : {}),
     ...(brand.brandId ? { brandId: brand.brandId } : {}),
     ...(brand.brandName ? { brandName: brand.brandName } : {}),
     ...(brand.brandIconPath ? { brandIconPath: brand.brandIconPath } : {}),

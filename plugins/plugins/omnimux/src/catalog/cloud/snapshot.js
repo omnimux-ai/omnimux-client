@@ -431,6 +431,11 @@ export function normalizePricingPayload(payload, opts = {}) {
     if (Object.hasOwn(row, 'effective_video') && !effectiveVersion) {
       issues.push({ code: 'invalid-effective-video', detail: id })
     }
+    const effectiveImage = objectOrEmpty(row.effective_image)
+    const effectiveImageVersion = text(effectiveImage.version)
+    if (Object.hasOwn(row, 'effective_image') && !effectiveImageVersion) {
+      issues.push({ code: 'invalid-effective-image', detail: id })
+    }
     const enableGroups = stringList(row.enable_groups ?? row.enableGroups)
     const hasDefault = Object.hasOwn(row, 'default_group')
     const defaultGroup = text(row.default_group)
@@ -490,6 +495,12 @@ export function normalizePricingPayload(payload, opts = {}) {
         effectiveVideo: {
           version: effectiveVersion || 'invalid',
           groups: effectiveVersion ? keyedObject(effectiveVideo.groups) : {},
+        },
+      } : {}),
+      ...(Object.hasOwn(row, 'effective_image') ? {
+        effectiveImage: {
+          version: effectiveImageVersion || 'invalid',
+          groups: effectiveImageVersion ? keyedObject(effectiveImage.groups) : {},
         },
       } : {}),
     })

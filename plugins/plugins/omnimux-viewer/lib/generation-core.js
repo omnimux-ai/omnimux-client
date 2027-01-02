@@ -1,4 +1,4 @@
-// Generated from @omnimux/generation-capabilities; source-sha256: 56c31b81a7863bd945bafc802cd490a6c8a76e7a3ffe1600499399a95f396ab1
+// Generated from @omnimux/generation-capabilities; source-sha256: 8e45fc97f05cad5f9632b2521e4e2003283c5353c54d41a2f3dc2abe835dc5e2
 
 // src/units.js
 var BYTES_PER_MB = 1024 * 1024;
@@ -1876,6 +1876,21 @@ function projectMediaParameterDomains(input) {
   const channel = isRecord(input?.channel) ? input.channel : {};
   const constraints = isRecord(channel.constraints?.parameters) ? channel.constraints.parameters : {};
   if (kind === "image") {
+    const effectiveOps2 = Array.isArray(channel.effectiveOperations) && channel.effectiveOperations.length > 0 ? channel.effectiveOperations.filter((op) => isRecord(op) && op.listed !== false && (!op.output?.type || op.output.type === "image")) : [];
+    if (effectiveOps2.length > 0) {
+      const requestedOp = input?.operationId ? effectiveOps2.find((op) => op.id === input.operationId || canonicalizeOpId(op.id) === canonicalizeOpId(input.operationId)) : void 0;
+      const activeOp3 = requestedOp ?? effectiveOps2[0];
+      const opParams = isRecord(activeOp3?.parameters) ? activeOp3.parameters : {};
+      const out2 = {
+        isGrouped: true,
+        operations: [...new Set(effectiveOps2.map((op) => op.id).filter((id) => typeof id === "string" && id))],
+        operationId: activeOp3?.id
+      };
+      for (const field of IMAGE_CORE_FIELDS) {
+        out2[field] = projectEnumDomain(field, opParams[field], constraints[field]);
+      }
+      return out2;
+    }
     const modelOps2 = Array.isArray(rawModel.operations) ? rawModel.operations : [];
     const modelDeclaresAnyOpParams = modelOps2.some((op) => isRecord(op?.parameters));
     const activeOp2 = input?.operationId ? modelOps2.find((op) => op?.id === input.operationId || canonicalizeOpId(op?.id) === canonicalizeOpId(input.operationId)) : void 0;

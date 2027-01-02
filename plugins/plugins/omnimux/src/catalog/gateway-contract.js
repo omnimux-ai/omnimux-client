@@ -30,6 +30,7 @@ import {
   resolutionFromOutputSizes,
 } from './gateway-parameters.js'
 import { effectiveVideoOperations } from './gateway-effective-video.js'
+import { effectiveImageOperations } from './gateway-effective-image.js'
 
 export { localParameterDefinitions, modelParameterSchema, localInputSlot }
 
@@ -207,7 +208,7 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     .filter(Boolean)
   const parameters = localParameterDefinitions(gatewayOperation.parameters, options.effective === true)
   let resolutionDerivedFromOutputSizes = false
-  if (!options.effective && !parameters.resolution) {
+  if ((!options.effective || family === 'image') && !parameters.resolution) {
     const resolution = resolutionFromOutputSizes(output.sizes, parameters.size?.defaultValue)
     if (resolution) {
       parameters.resolution = resolution
@@ -367,6 +368,8 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
   const gatewayProtocol = gatewayFamily === 'video' ? text(contract.gateway_protocol) : ''
   const effectiveVideo = gatewayFamily === 'video' && Object.hasOwn(snapshotModel, 'effectiveVideo')
     ? object(snapshotModel.effectiveVideo) : undefined
+  const effectiveImage = gatewayFamily === 'image' && Object.hasOwn(snapshotModel, 'effectiveImage')
+    ? object(snapshotModel.effectiveImage) : undefined
 
   const operations = []
   let anyAdapterSupported = false
@@ -431,6 +434,10 @@ function toRuntimeModel(snapshotModel, localModel, profiles, snapshotBrands = {}
     ...(effectiveVideo ? {
       effectiveVideoVersion: text(effectiveVideo.version) || 'invalid',
       effectiveVideoOperations: effectiveVideoOperations(object(effectiveVideo.groups), profiles, contract, toLocalOperation),
+    } : {}),
+    ...(effectiveImage ? {
+      effectiveImageVersion: text(effectiveImage.version) || 'invalid',
+      effectiveImageOperations: effectiveImageOperations(object(effectiveImage.groups), localModel, profiles, contract, toLocalOperation),
     } : {}),
     gatewaySchemaVersion: GATEWAY_CONTRACT_SCHEMA_VERSION,
     gatewayContractVersion: text(contract.contractVersion),

@@ -93,7 +93,7 @@ import {
   type SlotSpec,
 } from '../../../../../shared/graph/feedSlot/index.ts';
 import { buildContractView, isPromptInput, isVisualGeneration, resolveModelView } from '../../../../../shared/validation/compatKernel.ts';
-import { groupMatchesEffectiveVideoVersion, narrowCatalogByRouting, narrowModelByLineConstraints, resolveEffectiveVideoGroup, transitionEffectiveVideoParams } from '../../../../../shared/validation/lineConstraints.ts';
+import { groupMatchesEffectiveVideoVersion, narrowCatalogByRouting, narrowModelByLineConstraints, resolveEffectiveImageGroup, resolveEffectiveVideoGroup, transitionEffectiveVideoParams } from '../../../../../shared/validation/lineConstraints.ts';
 import { evaluateGroupOperationCompat, formatSupportedOperationsText } from '../../../../../shared/validation/groupOperationCompat.ts';
 import { resolveOperationLabel } from '../../../../../shared/validation/operationLabels.ts';
 import { managedVideoLinePricingFingerprint } from '../../../../../shared/validation/managedVideoExecution.ts';
@@ -332,17 +332,20 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   const managedVideo = useMemo(() => materialType === 'video'
     ? resolveEffectiveVideoGroup(activeCatalog, modelValue, params.routing) : null,
   [materialType, activeCatalog, modelValue, params.routing]);
+  const managedImage = useMemo(() => materialType === 'image'
+    ? resolveEffectiveImageGroup(activeCatalog, modelValue, params.routing) : null,
+  [materialType, activeCatalog, modelValue, params.routing]);
 
   // 渠道组 operations 约束（如 comfyui 仅 video_multi_ref）：收窄目录后
   // 页签、选中态与提交路径天然一致，不再出现不可用的生成模式。
   const lineConstraints = useMemo(
-    () => managedVideo ? null : resolveLineConstraints(
+    () => (managedVideo || managedImage) ? null : resolveLineConstraints(
       modelValue,
       params.routing,
       directoryChannelGroups(activeCatalog, modelValue),
       effectiveRuntimeSettings,
     ),
-    [modelValue, activeCatalog, params.routing, effectiveRuntimeSettings, managedVideo],
+    [modelValue, activeCatalog, params.routing, effectiveRuntimeSettings, managedVideo, managedImage],
   );
   const isCatalogGenNode = isCatalogGeneration({ id: nodeId, type: 'material', data: nodeData as Record<string, unknown> });
   const groupOpCompat = useMemo(
@@ -357,7 +360,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     [isCatalogGenNode, activeCatalog, outputTypeForCompat, params, lineConstraints],
   );
   const opsCatalog = useMemo(() => {
-    if (managedVideo) return narrowCatalogByRouting(activeCatalog, modelValue, params.routing, params);
+    if (managedVideo || managedImage) return narrowCatalogByRouting(activeCatalog, modelValue, params.routing, params);
     if (!activeCatalog || !lineConstraints) return activeCatalog;
     const models = activeCatalog.models?.map((model) =>
       model.id === modelValue
@@ -365,7 +368,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         : model,
     );
     return models ? { ...activeCatalog, models } : activeCatalog;
-  }, [activeCatalog, modelValue, lineConstraints, managedVideo, params]);
+  }, [activeCatalog, modelValue, lineConstraints, managedVideo, managedImage, params]);
 
   const preferredOperationId = readPreferredOperationId(params as Record<string, unknown>, nodeData.autoOperationId);
   const currentInputs = Boolean(managedVideo) || nodeData.inputBindingVersion === 1;
@@ -757,14 +760,41 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       materialType === 'image'
         ? resolveEffectiveImageParams({
             params,
-            schema,
+            schema: managedImage ? undefined : schema,
             modelItem,
-            catalog: activeCatalog,
+            catalog: managedImage ? opsCatalog : activeCatalog,
             opsState,
           })
         : null,
-    [materialType, params, schema, modelItem, activeCatalog, opsState],
+    [materialType, params, schema, modelItem, activeCatalog, opsCatalog, managedImage, opsState],
   );
+
+  // Reconcile persisted image params when implicit op transitions (e.g. connecting
+  // a reference image switches T2I -> I2I) drop previously valid values like "auto".
+  useEffect(() => {
+    if (materialType !== 'image' || !managedImage?.group || !imageEffectiveParams) return;
+    const liveState = useCanvasStore.getState();
+    if (liveState.future.length > 0) return;
+    const liveNode = liveState.nodes.find((node) => node.id === nodeId);
+    if (liveNode && liveNode.data.params !== params) return;
+    const patch: Record<string, unknown> = {};
+    for (const field of ['aspectRatio', 'resolution'] as const) {
+      const options = imageEffectiveParams.schema[field]?.options;
+      const saved = params[field];
+      const nextVal = imageEffectiveParams[field];
+      if (
+        typeof saved === 'string' && saved.trim()
+        && Array.isArray(options) && options.length > 0
+        && !options.some((opt) => opt.value === saved)
+        && typeof nextVal === 'string' && nextVal.trim()
+      ) {
+        patch[field] = nextVal;
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      onUpdateNodeData({ params: { ...params, ...patch } });
+    }
+  }, [materialType, managedImage?.group, imageEffectiveParams, nodeId, params, onUpdateNodeData]);
 
   // 音频（非 ASR）节点的有效参数（读侧清洗回退，不回写 nodeData）
   const audioEffectiveParams = useMemo(
@@ -874,7 +904,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
           newModelId,
           matchedGroup,
           undefined,
-          deriveChannelBaseConstraints(targetCatalogModel, nextOperation),
+          deriveChannelBaseConstraints(targetCatalogModel, nextOperation, matchedGroup),
         );
         nextParams = reconcileParamsWithContract(nextParams, contract).nextParams;
       }
@@ -1215,7 +1245,10 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
       const nextManagedVideo = materialType === 'video'
         ? resolveEffectiveVideoGroup(runtimeCatalog, nextModelId, nextParams.routing)
         : null;
-      const nextCatalog = nextManagedVideo
+      const nextManagedImage = materialType === 'image'
+        ? resolveEffectiveImageGroup(runtimeCatalog, nextModelId, nextParams.routing)
+        : null;
+      const nextCatalog = (nextManagedVideo || nextManagedImage)
         ? narrowCatalogByRouting(runtimeCatalog, nextModelId, nextParams.routing, nextParams)
         : (runtimeCatalog ?? opsCatalog);
       const nextModel = resolveModelView(buildContractView(nextCatalog), nextModelId);
