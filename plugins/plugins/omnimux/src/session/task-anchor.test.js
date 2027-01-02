@@ -5,6 +5,7 @@ import {
   TASK_ANCHOR_NAME,
   createTaskAnchorStore,
   formatTaskAnchor,
+  inspectToolResultFailure,
   mountTaskAnchor,
 } from './task-anchor.js'
 
@@ -149,4 +150,113 @@ test('mountTaskAnchor recognizes non-throwing failure envelopes without misclass
   )
   assert.equal(anchor.store.get('sess-3')?.lastErrorHint, undefined)
   anchor.dispose()
+})
+
+test('inspectToolResultFailure ignores healthy diagnostic reports with ok:false while flagging real failure envelopes', () => {
+  const basicDiagnosticsReport = {
+    projectId: 'clip_demo_01',
+    revision: 2,
+    ok: false,
+    issueCount: 1,
+    issues: [{ code: 'timeline_gap', message: 'No visible video covers this interval.', fromSec: 1, toSec: 3 }],
+  }
+  const basicResult = {
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify(basicDiagnosticsReport) }],
+  }
+
+  const basicFailure = inspectToolResultFailure(basicResult)
+  assert.equal(basicFailure.isError, false)
+  assert.equal(basicFailure.errorHint, '')
+
+  const handlers = new Map()
+  const systemPrompt = { context: () => () => {} }
+  const ctx = {
+    get: (name) => (name === 'systemPrompt' ? systemPrompt : undefined),
+    on(event, fn) {
+      handlers.set(event, fn)
+      return () => handlers.delete(event)
+    },
+  }
+  const anchor = mountTaskAnchor(ctx)
+  const agent = { id: 'sess-diag', session: { id: 'sess-diag' } }
+  handlers.get('tools/result')({ agent, name: 'clip_diagnostics' }, basicResult)
+  assert.equal(anchor.store.get('sess-diag')?.lastErrorHint, undefined)
+  anchor.dispose()
+
+  const relinkReport = {
+    projectId: 'clip_demo_01',
+    revision: 3,
+    ok: false,
+    issueCount: 1,
+    issues: [{ code: 'media_missing', message: 'Media source is unavailable.', mediaId: 'media_demo_01', reason: 'cache_miss_recoverable', recoverable: true }],
+    relinkSummary: {
+      missingMediaCount: 1,
+      recoverableCount: 1,
+      driftedCount: 0,
+      ambiguousCount: 0,
+      unlinkedCount: 0,
+      unimportedUpstreamCount: 1,
+    },
+    unimportedUpstreams: [{ sourceNodeId: 'node_demo', outputIndex: 0, name: 'clip.mp4', materialType: 'video', durationSec: 5 }],
+  }
+  const relinkResult = {
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify(relinkReport) }],
+  }
+  assert.equal(inspectToolResultFailure(relinkResult).isError, false)
+
+  const multiBlockResult = {
+    isError: false,
+    content: [
+      { type: 'text', text: JSON.stringify(basicDiagnosticsReport) },
+      { type: 'text', text: JSON.stringify({ ok: false, error: 'secondary-failure' }) },
+    ],
+  }
+  const multiBlockFailure = inspectToolResultFailure(multiBlockResult)
+  assert.equal(multiBlockFailure.isError, true)
+  assert.equal(multiBlockFailure.errorCode, 'secondary-failure')
+
+  const prettyBasicResult = {
+    isError: false,
+    content: [{ type: 'text', text: JSON.stringify(basicDiagnosticsReport, null, 2) }],
+  }
+  assert.equal(inspectToolResultFailure(prettyBasicResult).isError, false)
+
+  const failureEnvelopes = [
+    { ok: false },
+    { ok: false, issueCount: 0, issues: [] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 2, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1.5, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: '1', issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: ['bad arg'] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{}] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: '   ' }] },
+    { revision: 2, ok: false, issueCount: 1, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', ok: false, issueCount: 1, issues: [{ code: 'timeline_gap' }] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: '' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], message: 'failed' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], code: 'E_FAIL' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], reason: 'denied' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], remediation: 'retry' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: ['boom'] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: 'boom' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: [] },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'ok' },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: false },
+    { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: 'partial' },
+  ]
+  for (const envelope of failureEnvelopes) {
+    const result = {
+      isError: false,
+      content: [{ type: 'text', text: JSON.stringify(envelope) }],
+    }
+    assert.equal(
+      inspectToolResultFailure(result).isError,
+      true,
+      `expected error envelope to be flagged: ${JSON.stringify(envelope)}`,
+    )
+  }
 })

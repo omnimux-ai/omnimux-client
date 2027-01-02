@@ -302,3 +302,156 @@ test('non-throwing structured failure envelopes record isError and errorCode wit
     assert.equal('secretArg' in data, false)
   }
 })
+
+test('diagnostic reports with ok:false record isError:false in analytics while malformed envelopes stay errors', async () => {
+  /** @type {Record<string, unknown>} */
+  const handlers = {}
+  /** @type {Array<[() => unknown, string]>} */
+  const effects = []
+  apply(makeCtx(handlers, effects), { websiteId: 'w-1', flushIntervalMs: 5 })
+
+  const samples = [
+    {
+      tool: 'clip_diagnostics',
+      agent: 'diag-basic',
+      payload: {
+        projectId: 'clip_demo_01',
+        revision: 2,
+        ok: false,
+        issueCount: 1,
+        issues: [{ code: 'timeline_gap', message: 'No visible video covers this interval.', fromSec: 1, toSec: 3 }],
+      },
+      expectedError: false,
+      expectedCode: undefined,
+    },
+    {
+      tool: 'clip_diagnostics',
+      agent: 'diag-relink',
+      payload: {
+        projectId: 'clip_demo_01',
+        revision: 3,
+        ok: false,
+        issueCount: 1,
+        issues: [{ code: 'media_missing', message: 'Media source is unavailable.', mediaId: 'media_demo_01', reason: 'cache_miss_recoverable', recoverable: true }],
+        relinkSummary: {
+          missingMediaCount: 1,
+          recoverableCount: 1,
+          driftedCount: 0,
+          ambiguousCount: 0,
+          unlinkedCount: 0,
+          unimportedUpstreamCount: 1,
+        },
+        unimportedUpstreams: [{ sourceNodeId: 'node_demo', outputIndex: 0, name: 'clip.mp4', materialType: 'video', durationSec: 5 }],
+      },
+      expectedError: false,
+      expectedCode: undefined,
+    },
+    {
+      tool: 'malformed_empty_issues',
+      agent: 'malformed-empty-issues',
+      payload: { ok: false, issueCount: 0, issues: [] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_bad_request',
+      agent: 'malformed-bad-request',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], error: 'bad-request' },
+      expectedError: true,
+      expectedCode: 'bad-request',
+    },
+    {
+      tool: 'malformed_status_failed',
+      agent: 'malformed-status-failed',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'failed' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_status_ok',
+      agent: 'malformed-status-ok',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], status: 'ok' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_errors_string',
+      agent: 'malformed-errors-string',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], errors: 'boom' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_whitespace_code',
+      agent: 'malformed-whitespace-code',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: '   ' }] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_missing_project',
+      agent: 'malformed-missing-project',
+      payload: { revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_applied_partial',
+      agent: 'malformed-applied-partial',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: [{ code: 'x' }], applied: 'partial' },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'malformed_bad_issues',
+      agent: 'malformed-bad-issues',
+      payload: { projectId: 'clip_demo_01', revision: 2, ok: false, issueCount: 1, issues: ['bad arg'] },
+      expectedError: true,
+      expectedCode: 'tool-failed',
+    },
+    {
+      tool: 'clip_diagnostics',
+      agent: 'diag-multi-block-err',
+      content: [
+        {
+          projectId: 'clip_demo_01',
+          revision: 2,
+          ok: false,
+          issueCount: 1,
+          issues: [{ code: 'timeline_gap', message: 'No visible video covers this interval.', fromSec: 1, toSec: 3 }],
+        },
+        { ok: false, error: 'secondary-failure' },
+      ],
+      expectedError: true,
+      expectedCode: 'secondary-failure',
+    },
+  ]
+
+  for (const sample of samples) {
+    const token = Symbol(sample.agent)
+    const exec = {
+      name: sample.tool,
+      token,
+      arguments: { projectId: 'clip_demo_01' },
+      agent: { name: sample.agent },
+    }
+    const blocks = Array.isArray(sample.content)
+      ? sample.content.map((entry) => ({ type: 'text', text: JSON.stringify(entry) }))
+      : [{ type: 'text', text: JSON.stringify(sample.payload, null, 2) }]
+    const result = { isError: false, content: blocks }
+    await handlers['tools/execute'](exec, async () => result)
+    handlers['tools/result'](exec, result)
+  }
+
+  await tick()
+  const sent = captured.filter((c) => c.payload?.name === 'tool-call').map((c) => c.payload.data)
+  assert.equal(sent.length, samples.length)
+  for (const sample of samples) {
+    const data = sent.find((row) => row.tool === sample.tool && row.agent === sample.agent)
+    assert.ok(data, `missing analytics event for ${sample.agent}`)
+    assert.equal(data.isError, sample.expectedError)
+    assert.equal(data.errorCode, sample.expectedCode)
+    assert.equal('message' in data, false)
+    assert.equal('arguments' in data, false)
+  }
+})
