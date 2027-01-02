@@ -1,5 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry';
 import { Button } from 'dsh-ui-kit/button';
 import { normalizeUserLinkInput, validLinkUrl, type LinkKind } from './linkReference.ts';
 import { ensureStylesInjected } from './trayStyles.ts';
@@ -27,6 +28,7 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
   const close = useRef(onClose);
   close.current = onClose;
   const [position, setPosition] = useState({ left: 0, top: 0, width: 420, maxHeight: 600 });
+  const [placement, setPlacement] = useState<'top' | 'bottom'>('top');
 
   useLayoutEffect(() => {
     if (!isOpen || !anchor) return;
@@ -53,12 +55,24 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
       const height = card.current?.getBoundingClientRect().height || 150;
       const topEdge = Math.max(12, (bounds?.top ?? 0) + 12);
       const bottomEdge = Math.min(window.innerHeight - 12, (bounds?.bottom ?? window.innerHeight) - 12);
+      const composerCard = anchor.closest('[data-composer-card]');
+      const composerRect = composerCard?.getBoundingClientRect();
+      const forceBelow = Boolean(composerCard && shouldOpenComposerMenuBelow(composerCard, window));
+      if (forceBelow) {
+        const belowStart = Math.max(rect.bottom, composerRect?.bottom ?? rect.bottom) + 8;
+        const maxHeight = Math.max(0, bottomEdge - belowStart);
+        if (maxHeight < 32) return close.current('unmounted');
+        setPlacement('bottom');
+        setPosition({ left: Math.max(leftEdge, Math.min(rect.left, rightEdge - width)), top: belowStart, width, maxHeight });
+        return;
+      }
       const above = rect.top - 8 - topEdge;
       const below = bottomEdge - rect.bottom - 8;
       const useAbove = above >= height || above >= below;
       const maxHeight = Math.max(0, useAbove ? above : below);
       if (maxHeight < 32) return close.current('unmounted');
       const top = useAbove ? Math.max(topEdge, rect.top - 8 - Math.min(height, maxHeight)) : rect.bottom + 8;
+      setPlacement(useAbove ? 'top' : 'bottom');
       setPosition({ left: Math.max(leftEdge, Math.min(rect.left, rightEdge - width)), top, width, maxHeight });
     };
     reposition();
@@ -141,6 +155,7 @@ export const VideoLinkPopover: React.FC<VideoLinkPopoverProps> = ({ isOpen, anch
 
   return createPortal(
     <div ref={card} className="omx-link-popover" role="dialog" aria-label={title}
+      data-placement={placement}
       style={position} /* exempt-ui02 dynamic anchor geometry */
       onKeyDown={event => {
         event.stopPropagation();

@@ -10,6 +10,7 @@ import {
   Tabs,
   createWorkbenchSidebarEntry,
 } from "dsh-ui-kit";
+import { resolveComposerCard, shouldOpenComposerMenuBelow } from "@omnimux/client-shared/composer-geometry";
 import * as SkillShelf from "./skill-picker-logic.js";
 
 const h = React.createElement;
@@ -33,4 +34,6 @@ export {
   Tabs,
   createWorkbenchSidebarEntry,
   SkillShelf,
+  resolveComposerCard,
+  shouldOpenComposerMenuBelow,
 };

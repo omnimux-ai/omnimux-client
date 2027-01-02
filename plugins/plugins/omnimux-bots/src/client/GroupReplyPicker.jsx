@@ -86,7 +86,7 @@ export function applyLeadingReplyTarget(text, targetName, members = [], allLabel
   return rest ? `@${cleanTarget} ${rest}` : `@${cleanTarget} `
 }
 
-function computeReplyPopoverPos(triggerEl, popoverEl) {
+export function computeReplyPopoverPos(triggerEl, popoverEl) {
   const vw = typeof window !== 'undefined' && window.innerWidth ? window.innerWidth : 1280
   const vh = typeof window !== 'undefined' && window.innerHeight ? window.innerHeight : 800
   const width = Math.min(260, Math.max(200, vw - 16))
@@ -94,9 +94,43 @@ function computeReplyPopoverPos(triggerEl, popoverEl) {
   const left = Math.max(8, Math.min(rect.left > 0 ? rect.left : 16, vw - width - 8))
   const measured = popoverEl?.offsetHeight > 0 ? popoverEl.offsetHeight : 0
   const estHeight = measured > 0 ? Math.min(measured, Math.max(120, vh - 16)) : 240
+  const cardEl = triggerEl?.closest?.('[data-composer-card]')
+  if (cardEl && typeof cardEl.getBoundingClientRect === 'function') {
+    const cardRect = cardEl.getBoundingClientRect()
+    const isZeroRect = cardRect.top === 0 && cardRect.bottom === 0
+      && (!Number.isFinite(cardRect.height) || cardRect.height === 0)
+      && (!Number.isFinite(cardRect.width) || cardRect.width === 0)
+    if (Number.isFinite(cardRect.top) && !isZeroRect) {
+      const cardBottom = Number.isFinite(cardRect.bottom)
+        ? cardRect.bottom
+        : cardRect.top + (Number.isFinite(cardRect.height) && cardRect.height > 0 ? cardRect.height : 120)
+      const spaceAbove = cardRect.top
+      const spaceBelow = vh - cardBottom
+      const docEl = triggerEl?.ownerDocument?.documentElement
+      const density = docEl?.getAttribute?.('data-omnimux-composer-density')
+      const seat = cardEl.closest?.('[data-composer-seat]')
+      const seatJustify = seat && typeof window?.getComputedStyle === 'function'
+        ? window.getComputedStyle(seat)?.justifyContent
+        : ''
+      const isTopSeated = Boolean(cardEl.closest?.('[data-omnimux-starter-host]'))
+        && !cardEl.closest?.('[data-omnimux-dock-open]')
+        && !docEl?.hasAttribute?.('data-omnimux-split-compact')
+        && density !== 'short'
+        && density !== 'icon'
+        && seatJustify !== 'flex-end'
+      if (spaceBelow >= 160 && (isTopSeated || spaceBelow > spaceAbove)) {
+        const belowTop = Math.max(8, Math.round(cardBottom + 6))
+        const maxHeight = Math.min(280, Math.max(0, Math.floor(vh - belowTop - 8)))
+        return { top: belowTop, left, width, maxHeight, placement: 'bottom' }
+      }
+    }
+  }
   const aboveTop = rect.top - estHeight - 6
   const top = aboveTop >= 8 ? aboveTop : Math.max(8, Math.min((rect.bottom > 0 ? rect.bottom : 80) + 6, vh - estHeight - 8))
-  return { top, left, width }
+  const maxHeight = aboveTop >= 8
+    ? Math.min(280, Math.max(0, Math.floor(rect.top - 14)))
+    : Math.min(280, Math.max(0, Math.floor(vh - top - 8)))
+  return { top, left, width, maxHeight, placement: aboveTop >= 8 ? 'top' : 'bottom' }
 }
 
 export function GroupReplyPicker({
@@ -111,7 +145,7 @@ export function GroupReplyPicker({
   className = '',
 }) {
   const [open, setOpen] = useState(false)
-  const [pos, setPos] = useState({ top: 320, left: 16, width: 220 })
+  const [pos, setPos] = useState({ top: 320, left: 16, width: 220, maxHeight: 280, placement: 'top' })
   const triggerRef = useRef(null)
   const popoverRef = useRef(null)
   const listboxId = useId()
@@ -136,7 +170,11 @@ export function GroupReplyPicker({
     if (!open) return undefined
     const update = () => {
       const next = computeReplyPopoverPos(triggerRef.current, popoverRef.current)
-      setPos(prev => (prev.top === next.top && prev.left === next.left && prev.width === next.width ? prev : next))
+      setPos(prev => (
+        prev.top === next.top && prev.left === next.left && prev.width === next.width && prev.maxHeight === next.maxHeight && prev.placement === next.placement
+          ? prev
+          : next
+      ))
     }
     update()
     window.addEventListener('resize', update)
@@ -197,6 +235,7 @@ export function GroupReplyPicker({
     '--omnimux-bots-popover-top': `${pos.top}px`,
     '--omnimux-bots-popover-left': `${pos.left}px`,
     '--omnimux-bots-popover-width': `${pos.width}px`,
+    '--omnimux-bots-popover-max-height': pos.maxHeight ? `${pos.maxHeight}px` : undefined,
   }
 
   return <>
@@ -228,6 +267,7 @@ export function GroupReplyPicker({
         className="omx-reply-picker-popover"
         role="listbox"
         aria-label={t('replyPickerTitle')}
+        data-placement={pos.placement}
         style={popoverStyle}
       >
         {replyMode === 'admin' ? (

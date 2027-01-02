@@ -209,4 +209,84 @@ describe('ClipContextChip unified attachment rail card', () => {
       dom.window.close()
     }
   })
+
+  it('opens popover below composer card without overlapping when top-seated and above when bottom-docked', async () => {
+    const ClipContextChip = await loadClipContextChip()
+    const dom = new JSDOM(`<!doctype html><html data-omnimux-composer-density="full"><body>
+      <div id="host" data-omnimux-starter-host="">
+        <div id="seat" data-composer-seat="">
+          <div id="composer" data-composer-card="">
+            <div id="root"></div>
+          </div>
+        </div>
+      </div>
+    </body></html>`)
+    const prevWin = globalThis.window
+    const prevDoc = globalThis.document
+    const prevNode = globalThis.Node
+    const prevHTMLElement = globalThis.HTMLElement
+    const prevCustomEvent = globalThis.CustomEvent
+    const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT
+    globalThis.window = dom.window
+    globalThis.document = dom.window.document
+    globalThis.Node = dom.window.Node
+    globalThis.HTMLElement = dom.window.HTMLElement
+    globalThis.CustomEvent = dom.window.CustomEvent
+    globalThis.IS_REACT_ACT_ENVIRONMENT = true
+    let root = null
+    try {
+      dom.window.innerWidth = 1440
+      dom.window.innerHeight = 900
+      const host = dom.window.document.getElementById('host')
+      const composer = dom.window.document.getElementById('composer')
+      const container = dom.window.document.getElementById('root')
+      const anchor = dom.window.document.createElement('div')
+      const bridge = {
+        getSnapshot: () => ({ clips: [], pinned: false }),
+        subscribe: () => () => {},
+        setPinned: () => {},
+        insertReference: () => {},
+        dismiss: () => {},
+      }
+      const clip = {
+        sessionId: 'clip-pos',
+        title: 'Demo Clip',
+        range: { start: 0, end: 5 },
+        tracks: [],
+        selectionCount: 1,
+      }
+      // Top-seated composer with tight space below (spaceBelow = 160 -> must NOT overlap card bottom 740)
+      composer.getBoundingClientRect = () => ({ top: 620, bottom: 740, left: 380, right: 1060, width: 680, height: 120 })
+      root = createRoot(container)
+      await act(async () => {
+        root.render(React.createElement(ClipContextChip, { bridge, anchor, clip, pinned: false }))
+      })
+      const card = container.querySelector('.omx-clip-context-chip')
+      card.getBoundingClientRect = () => ({ top: 640, bottom: 680, left: 400, right: 540, width: 140, height: 40 })
+      const trigger = card.querySelector('.omx-clip-context-trigger')
+      await act(async () => { trigger.click() })
+      const pop = dom.window.document.body.querySelector('.omx-clip-context-popover')
+      assert.equal(pop.getAttribute('data-placement'), 'bottom')
+      const topPx = parseInt(pop.style.top, 10)
+      const maxHPx = parseInt(pop.style.maxHeight, 10)
+      assert.ok(topPx >= 748, 'popover top must stay below composer card bottom + gap')
+      assert.ok(maxHPx <= 900 - topPx - 12, 'popover maxHeight must stay within bottom margin')
+
+      // Bottom-docked flips upward
+      host.setAttribute('data-omnimux-dock-open', '')
+      composer.getBoundingClientRect = () => ({ top: 760, bottom: 880, left: 380, right: 1060, width: 680, height: 120 })
+      card.getBoundingClientRect = () => ({ top: 780, bottom: 820, left: 400, right: 540, width: 140, height: 40 })
+      await act(async () => { dom.window.dispatchEvent(new dom.window.Event('resize')) })
+      assert.equal(pop.getAttribute('data-placement'), 'top')
+    } finally {
+      if (root) await act(async () => { root.unmount() })
+      globalThis.window = prevWin
+      globalThis.document = prevDoc
+      globalThis.Node = prevNode
+      globalThis.HTMLElement = prevHTMLElement
+      globalThis.CustomEvent = prevCustomEvent
+      globalThis.IS_REACT_ACT_ENVIRONMENT = prevActEnv
+      dom.window.close()
+    }
+  })
 })

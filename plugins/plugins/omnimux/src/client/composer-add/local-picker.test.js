@@ -299,4 +299,32 @@ describe('createLocalPickerController', () => {
     assert.match(f.notices.at(-1), /上限/)
     f.controller.dispose()
   })
+
+  it('places two-option popover below the composer card when composer sits at top and above at bottom', () => {
+    let now = 1000
+    const f = createFixture({
+      platform: 'win32',
+      now: () => now,
+      desktop: { protocolVersion: 1, filePicker: { version: 1, async open() { return { ok: true, path: null, paths: [] } } } },
+    })
+    f.win.innerHeight = 900
+    const card = f.doc.querySelector('[data-composer-card]')
+    const plusBtn = card.querySelector('button[aria-haspopup="listbox"]')
+
+    card.getBoundingClientRect = () => ({ top: 200, bottom: 320, left: 300, right: 980, width: 680, height: 120 })
+    plusBtn.getBoundingClientRect = () => ({ top: 280, bottom: 308, left: 312, right: 340, width: 28, height: 28 })
+    f.controller.openFile('ses_1')
+    const topPop = f.doc.getElementById('omnimux-local-picker-popover')
+    assert.equal(topPop.getAttribute('data-placement'), 'bottom')
+    assert.equal(topPop.style.top, '326px')
+
+    now = 3000
+    card.getBoundingClientRect = () => ({ top: 760, bottom: 880, left: 300, right: 980, width: 680, height: 120 })
+    plusBtn.getBoundingClientRect = () => ({ top: 840, bottom: 868, left: 312, right: 340, width: 28, height: 28 })
+    f.controller.openFile('ses_1')
+    const botPop = f.doc.getElementById('omnimux-local-picker-popover')
+    assert.equal(botPop.getAttribute('data-placement'), 'top')
+    assert.equal(botPop.style.top, '666px')
+    f.controller.dispose()
+  })
 })

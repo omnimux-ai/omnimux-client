@@ -3,10 +3,10 @@
  * selection capture helpers. Decoupled from composer density layout rules.
  */
 
+import { shouldOpenComposerMenuBelow } from '@omnimux/client-shared/composer-geometry'
 import { listSessionMaterials, materialCandidates, parseMaterialMention } from './attachments/materialMentionSource.ts'
 
 const MENTION_UP_ATTR = 'data-omnimux-mention-up'
-const MENTION_MENU_HEIGHT = 320
 
 let placeMentionMenuRaf = null
 
@@ -173,11 +173,9 @@ export function placeMentionMenu(doc = hostDocument()) {
     // 标记为专有 @ 引用菜单
     menu.setAttribute?.('data-omnimux-mention-menu', 'true')
 
-    // 2. 测量菜单实际高度与坐标，自适应上下翻转
-    const rect = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null
-    const top = rect && typeof rect.top === 'number' ? rect.top : 9999
-    const menuHeight = menu.offsetHeight || MENTION_MENU_HEIGHT
-    if (top < menuHeight + 8) {
+    // 2. 与其他输入框菜单共享顶部/底部判定，输入框在顶部时向下展开，否则向上展开
+    const win = doc.defaultView || hostWindow()
+    if (shouldOpenComposerMenuBelow(card, win)) {
       card.removeAttribute(MENTION_UP_ATTR)
     } else {
       card.setAttribute(MENTION_UP_ATTR, 'true')
