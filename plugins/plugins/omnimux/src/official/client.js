@@ -1,7 +1,7 @@
 import { officialClientHeaders } from '../client-version.js'
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { DEFAULT_SITE, resolveSiteBaseUrl } from '../auth/omnimux-auth.js'
-import { OmnimuxError } from '../errors/omnimux-error.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 import {
   SOCIAL_SEAT_CONFLICT_CODES,
@@ -78,11 +78,7 @@ export function createOfficialClient(deps) {
       }
       const classification = classifyQuotaFailure({ status: response.status, body: json })
       if (classification.kind === 'client-version-too-old') {
-        throw new OmnimuxError('client-version-too-old', classification.message, {
-          status: response.status,
-          retryable: false,
-          ...(classification.minVersion ? { details: { minVersion: classification.minVersion } } : {}),
-        })
+        throw clientVersionTooOldError(classification, { status: response.status })
       }
       if (classification.kind === 'needs-omnimux') {
         throw new OmnimuxError('needs-omnimux', classification.message, { status: response.status })
@@ -181,12 +177,23 @@ export function createOfficialClient(deps) {
       redirect: 'manual',
       ...(opts.signal ? { signal: opts.signal } : {}),
       headers: {
+        ...officialClientHeaders(),
         ...headers,
         ...(hasJsonBody ? { 'content-type': 'application/json' } : {}),
         ...opts.headers,
       },
       ...(hasJsonBody ? { body: JSON.stringify(opts.body) } : {}),
     })
+    if (response.status === 426) {
+      const body = typeof response.text === 'function'
+        ? await response.text().catch((err) => {
+          console.debug?.('[omnimux] failed to read HTTP 426 response body:', err instanceof Error ? err.message : String(err))
+          return ''
+        })
+        : ''
+      const classification = classifyQuotaFailure({ status: 426, body })
+      throw clientVersionTooOldError(classification, { status: 426 })
+    }
     if (response.status === 402) {
       throw new OmnimuxError('quota-exceeded', '当前操作需要更多额度，充值后即可继续使用 OmniMux。')
     }

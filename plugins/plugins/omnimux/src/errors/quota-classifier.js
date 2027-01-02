@@ -12,11 +12,14 @@ export const SAFE_QUOTA_MESSAGE = '当前操作需要更多额度，充值后即
 export const CLIENT_VERSION_TOO_OLD_CODE = 'client-version-too-old'
 
 const VERSION_TOO_OLD_CODES = new Set([
-  'CLIENT_VERSION_TOO_OLD',
-  'CLI_VERSION_TOO_OLD',
   'client-version-too-old',
   'client_version_too_old',
+  'cli_version_too_old',
 ])
+
+function isVersionTooOldCode(value) {
+  return typeof value === 'string' && VERSION_TOO_OLD_CODES.has(value.trim().toLowerCase())
+}
 
 function extractClientVersionRequirement(value) {
   let matched = false
@@ -28,8 +31,9 @@ function extractClientVersionRequirement(value) {
     if (!cur || typeof cur !== 'object') return
     if (seen.has(cur)) return
     seen.add(cur)
-    const rawCode = typeof cur.code === 'string' ? cur.code.trim() : ''
-    if (VERSION_TOO_OLD_CODES.has(rawCode)) matched = true
+    if (isVersionTooOldCode(cur.code) || isVersionTooOldCode(cur.status) || isVersionTooOldCode(cur.status_code)) {
+      matched = true
+    }
     const candidateMin = cur.minVersion ?? cur.min_version ?? cur.minimumVersion ?? cur.minimum_version
     if (typeof candidateMin === 'string' && candidateMin.trim() && !minVersion) {
       minVersion = candidateMin.trim()

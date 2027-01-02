@@ -1,6 +1,6 @@
 import { extractUrlFromShareText, toContentPlatformId } from 'dsh-ui-kit/social-platforms'
 import { DEFAULT_SITE } from '../auth/omnimux-auth.js'
-import { OmnimuxError } from '../errors/omnimux-error.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 
 /**
@@ -276,6 +276,9 @@ export async function fetchResearchVideo(client, args, options = {}) {
     : Boolean(row.error)
   if (row.success === false || row.ok === false || hasError || !row.data || typeof row.data !== 'object') {
     const failure = classifyQuotaFailure({ body: row })
+    if (failure.kind === 'client-version-too-old') {
+      throw clientVersionTooOldError(failure)
+    }
     if (failure.kind === 'channel-unavailable') {
       throw new OmnimuxError(failure.code, RESEARCH_VIDEO_CHANNEL_UNAVAILABLE_MESSAGE, {
         status: failure.status || 503,
