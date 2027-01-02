@@ -1,0 +1,57 @@
+{
+  "issue": 1841,
+  "feature": "fix-x-video-download-403",
+  "component": "omnimux-browser extension (x-media-main, x-page-video-cache, x-video-variants, media-hover/actions)",
+  "browserEngine": "Chromium (Playwright loaded unpacked extension/dist)",
+  "environment": "real MV3 extension service worker and MAIN-world content script on https://x.com/tivollem with real video.twimg.com MP4 downloads and offline loopback E2E suites",
+  "checks": {
+    "layer1BothExternal403": {
+      "syndicationStatus": 403,
+      "fxtwitterStatus": 403,
+      "externalApiHits": 0,
+      "cacheEntriesCaptured": 2,
+      "sources": [
+        "SSR script[data-graphql-request-stream]",
+        "POST https://api.x.com/graphql/*/HomeTimeline"
+      ],
+      "leftTooltip": "已开始下载",
+      "rightTooltip": "已开始下载",
+      "leftBytes": 5310347,
+      "rightBytes": 4132936,
+      "state": "complete"
+    },
+    "layer2LiveFxTwitter": {
+      "syndicationStatus": 403,
+      "syndicationHits": 0,
+      "fxtwitterMode": "live network https://api.fxtwitter.com/i/status/2138900532614115427",
+      "leftTooltip": "已开始下载",
+      "rightTooltip": "已开始下载",
+      "leftBytes": 5310347,
+      "rightBytes": 4132936,
+      "mp4HeaderHex": "000000206674797069736f6d00000200",
+      "state": "complete"
+    },
+    "e2eSuites": {
+      "xListVideoDownload": "pass (1/1, 4 MP4 downloads across Layer 2 FxTwitter + Layer 1 GraphQL/SSR with syndication 403)",
+      "xShareMenuInspiration": "pass (2/2, syndication fallback exercised offline-deterministically)"
+    },
+    "capsuleVisuals": {
+      "anchorCorner": "top-right",
+      "tooltipVisible": true,
+      "darkCardContrast": "pass",
+      "lightCardNote": "unchanged existing Shadow DOM capsule/tooltip CSS",
+      "narrowViewportNote": "unchanged existing computeCapsuleGeometry clamping"
+    }
+  },
+  "evidenceTier": {
+    "unitAndContractTests": "pass (full extension suite 196/196 after isolated rerun of background-bridge-lifecycle.spec.ts 24/24; revert-and-fail 12 failed -> restore-and-pass 48/48)",
+    "buildChecks": "pass (Chrome dist + Firefox dist-firefox incl. x-media-main.js + omnimux-browser build:server)",
+    "staticGates": "pass (auto-qa-scan.test.mjs 30/30)",
+    "browserRuntimeAndVisualQa": "pass (4 live Chromium screenshots inspected across Layer 1 and Layer 2 downloads)",
+    "notTested": [
+      "real X signed-in timeline interactive click after manually reloading unpacked extension in user browser",
+      "Firefox runtime load (manifest and bundle built and validated statically)"
+    ],
+    "humanVisualReview": "pending"
+  }
+}

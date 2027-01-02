@@ -23,6 +23,8 @@ const configs = [
   'vite.content.config.ts',
   // 抖音主世界采集桥：document_start 注入，manifest 的第二个 content_scripts 条目。
   'vite.capture-main.config.ts',
+  // X/Twitter 主世界只读视频变体旁听桥：document_start 注入，零外站请求。
+  'vite.x-media-main.config.ts',
   ...(firefox ? [] : ['vite.offscreen.config.ts']),
   'vite.panel.config.ts',
 ]

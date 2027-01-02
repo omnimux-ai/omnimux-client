@@ -24,9 +24,14 @@ const NORMAL_TWEET_ID = '2132701294515425760'
 const NORMAL_MEDIA_ID = '2132700063009054720'
 const QUOTED_TWEET_ID = '2132534213522149429'
 const QUOTED_MEDIA_ID = '2132529510406909953'
+const DUAL_TWEET_ID = '2138900532614115427'
+const DUAL_LEFT_MEDIA_ID = '2138889708461584384'
+const DUAL_RIGHT_MEDIA_ID = '2138889708478287872'
 
 const NORMAL_MP4_PATH = `/amplify_video/${NORMAL_MEDIA_ID}/vid/avc1/1080x1440/C9BW_L_qc0m-pf85.mp4`
 const QUOTED_MP4_PATH = `/amplify_video/${QUOTED_MEDIA_ID}/vid/avc1/1920x1080/I4th_NbDC8D9ehaF.mp4`
+const DUAL_LEFT_MP4_PATH = `/amplify_video/${DUAL_LEFT_MEDIA_ID}/vid/avc1/1080x1760/ItkQdpusbYJZxOgF.mp4`
+const DUAL_RIGHT_MP4_PATH = `/amplify_video/${DUAL_RIGHT_MEDIA_ID}/vid/avc1/1080x1760/cyFCZJvaX8UnmhLp.mp4`
 
 const X_LIST_HTML = `<!doctype html>
 <html lang="zh-CN">
@@ -135,7 +140,12 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
 
     // Local loopback server so real chrome.downloads fetches stay 100% offline-deterministic.
     const mediaServer = createServer((req, res) => {
-      if (req.url === NORMAL_MP4_PATH || req.url === QUOTED_MP4_PATH) {
+      if (
+        req.url === NORMAL_MP4_PATH
+        || req.url === QUOTED_MP4_PATH
+        || req.url === DUAL_LEFT_MP4_PATH
+        || req.url === DUAL_RIGHT_MP4_PATH
+      ) {
         res.writeHead(200, { 'Content-Type': 'video/mp4', 'Content-Length': '64' })
         res.end(Buffer.alloc(64, 0x00))
         return
@@ -147,6 +157,8 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
     const mediaOrigin = `http://127.0.0.1:${(mediaServer.address() as AddressInfo).port}`
     const NORMAL_MP4 = `${mediaOrigin}${NORMAL_MP4_PATH}`
     const QUOTED_MP4 = `${mediaOrigin}${QUOTED_MP4_PATH}`
+    const DUAL_LEFT_MP4 = `${mediaOrigin}${DUAL_LEFT_MP4_PATH}`
+    const DUAL_RIGHT_MP4 = `${mediaOrigin}${DUAL_RIGHT_MP4_PATH}`
 
     const context = await chromium.launchPersistentContext(profile, {
       executablePath: executable,
@@ -163,25 +175,37 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
       const worker = context.serviceWorkers()[0] ?? await context.waitForEvent('serviceworker', { timeout: 20_000 })
       const extensionId = new URL(worker.url()).host
 
-      // Intercept syndication & mp4 requests deterministically while keeping real worker code paths.
+      // Simulate the real 403 outage on syndication while FxTwitter serves Layer 2 offline-deterministically.
       await context.route('https://cdn.syndication.twimg.com/tweet-result*', async (route) => {
-        const url = new URL(route.request().url())
-        const id = url.searchParams.get('id')
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Forbidden.' }),
+        })
+      })
+
+      await context.route('https://api.fxtwitter.com/i/status/*', async (route) => {
+        const id = route.request().url().split('/').pop()
         if (id === NORMAL_TWEET_ID) {
           await route.fulfill({
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({
-              mediaDetails: [{
-                type: 'video',
-                media_url_https: `https://pbs.twimg.com/amplify_video_thumb/${NORMAL_MEDIA_ID}/img/7kfQkH77WrMKC9Wy.jpg`,
-                video_info: {
-                  variants: [
-                    { content_type: 'application/x-mpegURL', url: `https://video.twimg.com/amplify_video/${NORMAL_MEDIA_ID}/pl/m.m3u8` },
-                    { bitrate: 10_368_000, content_type: 'video/mp4', url: NORMAL_MP4 },
-                  ],
+              code: 200,
+              tweet: {
+                id: NORMAL_TWEET_ID,
+                media: {
+                  all: [{
+                    id: NORMAL_MEDIA_ID,
+                    type: 'video',
+                    thumbnail_url: `https://pbs.twimg.com/amplify_video_thumb/${NORMAL_MEDIA_ID}/img/7kfQkH77WrMKC9Wy.jpg`,
+                    variants: [
+                      { content_type: 'application/x-mpegURL', bitrate: 0, url: `https://video.twimg.com/amplify_video/${NORMAL_MEDIA_ID}/pl/m.m3u8` },
+                      { content_type: 'video/mp4', bitrate: 10_368_000, url: NORMAL_MP4 },
+                    ],
+                  }],
                 },
-              }],
+              },
             }),
           })
           return
@@ -191,20 +215,25 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
             status: 200,
             contentType: 'application/json',
             body: JSON.stringify({
-              mediaDetails: [{
-                type: 'video',
-                media_url_https: 'https://pbs.twimg.com/media/HZhJMW5W0AAMiv2.jpg',
-                video_info: {
-                  variants: [
-                    { bitrate: 10_368_000, content_type: 'video/mp4', url: QUOTED_MP4 },
-                  ],
+              code: 200,
+              tweet: {
+                id: QUOTED_TWEET_ID,
+                media: {
+                  all: [{
+                    id: QUOTED_MEDIA_ID,
+                    type: 'video',
+                    thumbnail_url: 'https://pbs.twimg.com/media/HZhJMW5W0AAMiv2.jpg',
+                    variants: [
+                      { content_type: 'video/mp4', bitrate: 10_368_000, url: QUOTED_MP4 },
+                    ],
+                  }],
                 },
-              }],
+              },
             }),
           })
           return
         }
-        await route.fulfill({ status: 404, contentType: 'application/json', body: '{}' })
+        await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"Forbidden."}' })
       })
 
       await context.route('https://pbs.twimg.com/**', async (route) => {
@@ -256,7 +285,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
         expect(capBox!.right, `video capsule right anchor for ${videoId}`).toBeGreaterThan(box.x + box.width - 120)
 
         await page.mouse.move(capBox!.right - 12, capBox!.y + 12)
-        await page.waitForTimeout(350)
+        await page.waitForTimeout(400)
 
         const btnBox = await page.evaluate(() => {
           const host = document.getElementById('omnimux-media-hover-root')
@@ -269,7 +298,7 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
         expect(btnBox!.width).toBeGreaterThan(0)
 
         await page.mouse.move(btnBox!.x, btnBox!.y)
-        await page.waitForTimeout(80)
+        await page.waitForTimeout(100)
         await page.mouse.click(btnBox!.x, btnBox!.y)
 
         let tooltip = ''
@@ -299,11 +328,113 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
       expect(normalTooltip).toMatch(/已开始下载|Download started/i)
       expect(quotedTooltip).toMatch(/已开始下载|Download started/i)
 
+      // Layer 1 verification: both external APIs return 403, yet x-media-main.js
+      // resolves two side-by-side videos from SSR + HomeTimeline GraphQL fetch.
+      let externalApiHitsOnLayer1 = 0
+      await context.route('https://cdn.syndication.twimg.com/**', async (route) => {
+        externalApiHitsOnLayer1 += 1
+        await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"Forbidden."}' })
+      })
+      await context.route('https://api.fxtwitter.com/**', async (route) => {
+        externalApiHitsOnLayer1 += 1
+        await route.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"Forbidden."}' })
+      })
+      await page.route('https://api.x.com/graphql/*/HomeTimeline', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            data: {
+              home: {
+                home_timeline_urt: {
+                  instructions: [{
+                    entries: [{
+                      content: {
+                        itemContent: {
+                          tweet_results: {
+                            result: {
+                              __typename: 'Tweet',
+                              rest_id: DUAL_TWEET_ID,
+                              legacy: {
+                                full_text: 'dual right video',
+                                extended_entities: {
+                                  media: [{
+                                    id_str: DUAL_RIGHT_MEDIA_ID,
+                                    media_url_https: `https://pbs.twimg.com/amplify_video_thumb/${DUAL_RIGHT_MEDIA_ID}/img/ENJPs5HeCXh5xmDF.jpg`,
+                                    video_info: {
+                                      variants: [{ content_type: 'video/mp4', bitrate: 10_368_000, url: DUAL_RIGHT_MP4 }],
+                                    },
+                                  }],
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                    }],
+                  }],
+                },
+              },
+            },
+          }),
+        })
+      })
+      const ssrLeft = JSON.stringify([{
+        kind: 1,
+        requestId: 1,
+        result: {
+          data: {
+            tweet: {
+              __typename: 'Tweet',
+              rest_id: DUAL_TWEET_ID,
+              legacy: {
+                full_text: 'dual left video',
+                extended_entities: {
+                  media: [{
+                    id_str: DUAL_LEFT_MEDIA_ID,
+                    media_url_https: `https://pbs.twimg.com/amplify_video_thumb/${DUAL_LEFT_MEDIA_ID}/img/aLM9uNRX9lpmlNTZ.jpg`,
+                    video_info: {
+                      variants: [{ content_type: 'video/mp4', bitrate: 10_368_000, url: DUAL_LEFT_MP4 }],
+                    },
+                  }],
+                },
+              },
+            },
+          },
+        },
+      }])
+      await page.route('https://x.com/dual-layer-check', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          body: `<!doctype html><html><head><meta charset="utf-8" /><title>Dual / X</title>
+<script type="application/json" data-graphql-request-stream>${ssrLeft}</script>
+<style>body{margin:0;background:#000;color:#fff;padding:24px 120px} .pair{display:flex;gap:6px} video{display:block;width:255px;height:417px;background:#16202a}</style>
+</head><body><main><div role="article"><article role="none"><a href="/author/status/${DUAL_TWEET_ID}">19h</a><div class="pair">
+<video id="v-dual-left" muted playsinline poster="https://pbs.twimg.com/amplify_video_thumb/${DUAL_LEFT_MEDIA_ID}/img/aLM9uNRX9lpmlNTZ?format=webp&amp;name=medium" src="blob:https://x.com/dual-left"></video>
+<video id="v-dual-right" muted playsinline poster="https://pbs.twimg.com/amplify_video_thumb/${DUAL_RIGHT_MEDIA_ID}/img/ENJPs5HeCXh5xmDF?format=webp&amp;name=medium" src="blob:https://x.com/dual-right"></video>
+</div></article></div></main></body></html>`,
+        })
+      })
+      await page.goto('https://x.com/dual-layer-check', { waitUntil: 'domcontentloaded' })
+      await page.waitForSelector('#omnimux-media-hover-root', { state: 'attached', timeout: 15_000 })
+      await page.evaluate(async () => {
+        await fetch('https://api.x.com/graphql/TjgLuI2xcUSwb6v2vOg52w/HomeTimeline', { method: 'POST' })
+      })
+      await page.waitForTimeout(250)
+
+      const dualLeftTooltip = await triggerDownload('v-dual-left')
+      const dualRightTooltip = await triggerDownload('v-dual-right')
+
+      expect(dualLeftTooltip).toMatch(/已开始下载|Download started/i)
+      expect(dualRightTooltip).toMatch(/已开始下载|Download started/i)
+      expect(externalApiHitsOnLayer1).toBe(0)
+
       const downloads = await extPage.evaluate(async () => {
         // Wait briefly for Chrome to resolve determining filenames before cancelling.
         for (let i = 0; i < 20; i += 1) {
           const items = await chrome.downloads.search({ orderBy: ['-startTime'] })
-          if (items.length >= 2 && items.every((item) => item.filename !== '')) break
+          if (items.length >= 4 && items.every((item) => item.filename !== '')) break
           await new Promise((resolveDelay) => setTimeout(resolveDelay, 100))
         }
         const items = await chrome.downloads.search({ orderBy: ['-startTime'] })
@@ -323,6 +454,14 @@ describe.skipIf(!runnable)('[environment-unavailable] X list-page video download
           }),
           expect.objectContaining({
             url: QUOTED_MP4,
+            filename: expect.stringMatching(/\.mp4$/),
+          }),
+          expect.objectContaining({
+            url: DUAL_LEFT_MP4,
+            filename: expect.stringMatching(/\.mp4$/),
+          }),
+          expect.objectContaining({
+            url: DUAL_RIGHT_MP4,
             filename: expect.stringMatching(/\.mp4$/),
           }),
         ]),
