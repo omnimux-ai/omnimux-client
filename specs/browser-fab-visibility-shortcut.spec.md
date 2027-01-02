@@ -110,3 +110,29 @@
   - 图片悬浮栏仍保持开关行为，随设置页新增快捷键行后按 `#omnimux-media-hover-setting` 精确选择器定位而不依赖下标。
 - `plugins/plugins/omnimux-browser/extension/tests/panel-settings-switches-ui.spec.ts` :: `opens on the stored decision rather than the default`
   - 同时验证图片悬浮栏读取已存储 `false` 且悬浮球在默认/兼容旧键 `omnimux_fab_enabled: false` 下正确还原为 `'off'`。
+
+## 回归验证
+
+### 内容脚本隔离宿主网页 localStorage 读取
+
+- 输入范围：宿主网页预先写入 `localStorage` 中的 `omnimux_fab_visibility_mode = 'all'`、`omnimux_fab_enabled = 'false'` 与 `omnimux_fab_hidden_hosts = '["x.com"]'`，且 `chrome.storage.local` 均无对应键的普通站点（`example.com`）与支持站点（`x.com`）。
+- 性质：内容脚本（`mirror: false`）不得信任或回退读取宿主网页 `localStorage`，`example.com` 保持默认隐藏，`x.com` 保持默认显示。
+- 属性用例：`plugins/plugins/omnimux-browser/extension/tests/fab-visibility.spec.ts`
+- 撤回后失败：将 `src/fab-visibility.ts` 中 `const allowMirror = options.mirror !== false` 撤回为 `const allowMirror = true`，运行 `vitest run tests/fab-visibility.spec.ts -t "ignores untrusted host-page localStorage inside content script reads"`，退出码 1，断言 `expected '' to be 'none'`。
+- 恢复后通过：恢复源码后运行 `vitest run tests/fab-visibility.spec.ts`，全部 18 项通过，退出码 0。
+
+### 隐藏站点读取失败中止写入防清空
+
+- 输入范围：`chrome.storage.local` 已存 `omnimux_fab_hidden_hosts = ['tiktok.com']`，本次 `addFabHiddenHost('x.com', { mirror: false })` 触发前 `local.get` 抛出瞬态读取错误。
+- 性质：读取失败时必须中止写入并返回 `null`，不得以空数组兜底调用 `local.set` 覆盖清空既有已隐藏站点。
+- 属性用例：`plugins/plugins/omnimux-browser/extension/tests/fab-visibility.spec.ts`
+- 撤回后失败：将 `readStoredHiddenHostsOnly()` 错误分支的 `return null` 撤回为 `return []`，运行 `vitest run tests/fab-visibility.spec.ts -t "aborts addFabHiddenHost without wiping existing hosts when storage read fails"`，退出码 1，断言 `expected [ 'x.com' ] to be null`。
+- 恢复后通过：恢复源码后运行 `vitest run tests/fab-visibility.spec.ts`，全部 18 项通过，退出码 0。
+
+### 初始异步读取不覆盖更新的隐藏决策
+
+- 输入范围：`x.com` 初次挂载时初始 `readFabHiddenHosts` 尚未返回，用户在等待期间通过右键菜单点击「在此网站隐藏」将悬浮球隐藏，随后旧异步读以空列表 `[]` 返回。
+- 性质：较旧的初始异步读取受 `hiddenHostsEpoch` 代际守卫拦截，不得覆盖更新的隐藏状态导致悬浮球复活。
+- 属性用例：`plugins/plugins/omnimux-browser/extension/tests/fab-visibility.spec.ts`
+- 撤回后失败：将 `src/content/fab-companion.ts` 中 `if (disposed || hiddenHostsEpoch !== initialHostsEpoch) return` 撤回为 `if (disposed) return`，运行 `vitest run tests/fab-visibility.spec.ts -t "does not let a stale initial storage read overwrite a newer hide update"`，退出码 1，断言 `expected '' to be 'none'`。
+- 恢复后通过：恢复源码后运行 `vitest run tests/fab-visibility.spec.ts`，全部 18 项通过，退出码 0。
