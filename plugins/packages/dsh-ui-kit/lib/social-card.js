@@ -2082,7 +2082,7 @@ function resolveActionTitle(parsed, locale) {
 	if (phase === "passthrough") return locale === "en" ? "Social data output" : "社媒数据输出";
 	if (toolName.includes("_inspiration_") || toolName === "inspiration_search" || toolName === "inspiration_get") {
 		if (toolName.endsWith("_get")) return running ? locale === "en" ? "Fetching inspiration" : "正在读取灵感详情" : locale === "en" ? "Fetched inspiration" : "已读取灵感详情";
-		return running ? locale === "en" ? "Searching inspirations" : "正在检索灵感库" : locale === "en" ? "Searched inspirations" : "已检索灵感库";
+		return running ? locale === "en" ? "Searching Inspiration Capture" : "正在检索灵感采集" : locale === "en" ? "Searched Inspiration Capture" : "已检索灵感采集";
 	}
 	if (toolName.startsWith("inspiration_rival_")) return running ? locale === "en" ? "Fetching rival posts" : "正在读取对标作品" : locale === "en" ? "Fetched rival posts" : "已读取对标作品";
 	if (toolName.endsWith("_search")) return running ? locale === "en" ? `Searching ${plat ?? "social"} posts` : `正在搜索${plat ? ` ${plat} ` : "社媒"}帖子` : locale === "en" ? `Searched ${plat ?? "social"} posts` : `已搜索${plat ? ` ${plat} ` : "社媒"}帖子`;
@@ -2341,7 +2341,7 @@ function SocialSearchToolView({ toolName, block, locale = "zh", inspect, initial
 								"data-save-state": saveStatus,
 								"aria-busy": saveStatus === "saving" || void 0,
 								disabled: saveStatus === "saving" || saveStatus === "saved",
-								"aria-label": saveStatus === "saved" ? lang === "en" ? "Saved to inspiration" : "已保存到灵感库" : saveStatus === "saving" ? lang === "en" ? "Saving to inspiration" : "正在保存灵感" : saveStatus === "error" ? saveErr || (lang === "en" ? "Save failed, click to retry" : "保存失败，点击重试") : lang === "en" ? "Save to inspiration" : "存为灵感",
+								"aria-label": saveStatus === "saved" ? lang === "en" ? "Saved to Inspiration Capture" : "已保存到灵感采集" : saveStatus === "saving" ? lang === "en" ? "Saving to inspiration" : "正在保存灵感" : saveStatus === "error" ? saveErr || (lang === "en" ? "Save failed, click to retry" : "保存失败，点击重试") : lang === "en" ? "Save to inspiration" : "存为灵感",
 								title: saveStatus === "saved" ? lang === "en" ? "Saved" : "已存为灵感" : saveStatus === "saving" ? lang === "en" ? "Saving..." : "保存中" : saveStatus === "error" ? saveErr || (lang === "en" ? "Save failed, click to retry" : "保存失败，点击重试") : lang === "en" ? "Save to inspiration" : "存为灵感",
 								onClick: (e) => {
 									e.stopPropagation();

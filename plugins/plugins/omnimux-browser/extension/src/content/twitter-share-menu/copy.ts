@@ -31,10 +31,10 @@ export interface ShareMenuCopy {
 }
 
 const COPY_ZH: ShareMenuCopy = {
-  menuLabel: '加入灵感库',
-  saving: '正在加入灵感库…',
-  saved: '已加入灵感库',
-  duplicate: '已在灵感库中',
+  menuLabel: '加入灵感采集',
+  saving: '正在加入灵感采集…',
+  saved: '已加入灵感采集',
+  duplicate: '已在灵感采集中',
   noTweet: '无法识别当前帖子链接',
   accountSaving: '正在加入账号监控…',
   accountSaved: '已加入账号监控',
@@ -46,14 +46,14 @@ const COPY_ZH: ShareMenuCopy = {
   unauthorized: '未完成配对，请先打开扩展侧边栏连接 OmniMux',
   headerOverflow: '保存失败：本机请求头超限，请清理 127.0.0.1 站点数据后重试',
   timeout: 'OmniMux 响应超时，请稍后重试',
-  failed: '加入灵感库失败，请重试',
+  failed: '加入灵感采集失败，请重试',
 }
 
 const COPY_EN: ShareMenuCopy = {
-  menuLabel: 'Add to Inspiration',
-  saving: 'Saving to Inspiration…',
-  saved: 'Added to Inspiration',
-  duplicate: 'Already in Inspiration',
+  menuLabel: 'Add to Inspiration Capture',
+  saving: 'Saving to Inspiration Capture…',
+  saved: 'Added to Inspiration Capture',
+  duplicate: 'Already in Inspiration Capture',
   noTweet: 'Could not read this post',
   accountSaving: 'Adding to account monitor…',
   accountSaved: 'Added to account monitor',

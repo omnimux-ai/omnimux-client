@@ -122,8 +122,8 @@ function resolveActionTitle(parsed: ParsedSocialToolView, locale: "zh" | "en"): 
         : locale === "en" ? "Fetched inspiration" : "已读取灵感详情";
     }
     return running
-      ? locale === "en" ? "Searching inspirations" : "正在检索灵感库"
-      : locale === "en" ? "Searched inspirations" : "已检索灵感库";
+      ? locale === "en" ? "Searching Inspiration Capture" : "正在检索灵感采集"
+      : locale === "en" ? "Searched Inspiration Capture" : "已检索灵感采集";
   }
 
   if (toolName.startsWith("inspiration_rival_")) {
@@ -441,7 +441,7 @@ export function SocialSearchToolView({
                           disabled={saveStatus === "saving" || saveStatus === "saved"}
                           aria-label={
                             saveStatus === "saved"
-                              ? lang === "en" ? "Saved to inspiration" : "已保存到灵感库"
+                              ? lang === "en" ? "Saved to Inspiration Capture" : "已保存到灵感采集"
                               : saveStatus === "saving"
                                 ? lang === "en" ? "Saving to inspiration" : "正在保存灵感"
                                 : saveStatus === "error"

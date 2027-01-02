@@ -72,7 +72,7 @@ describe('Asset Hub (三栏状态右侧素材工作台) 前端架构与规格测
     // 文案逐字校验（零自由发挥，对齐 Spec 5.1）
     assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.featured, '精选')
     assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.assets, '资产库')
-    assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.inspiration, '灵感库')
+    assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.inspiration, '灵感采集')
     assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.products, '商品库')
     assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.trending, '爆款趋势')
     assert.equal(ASSET_HUB_I18N_SPEC.primaryTabs.skills, 'Skills')

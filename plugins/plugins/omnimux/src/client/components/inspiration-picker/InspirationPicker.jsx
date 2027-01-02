@@ -149,7 +149,7 @@ function interpolate(template, vars) {
 }
 
 const DEFAULT_STRINGS = {
-  'inspirationPicker.title': '从灵感库选择',
+  'inspirationPicker.title': '从灵感采集选择',
   'inspirationPicker.cancel': '取消',
   'inspirationPicker.confirm': '加入卡槽',
   'inspirationPicker.tab.all': '全部',
@@ -159,12 +159,12 @@ const DEFAULT_STRINGS = {
   'inspirationPicker.searchPlaceholder': '搜索灵感标题…',
   'inspirationPicker.selectedMeta': '已选 {n} 项，还可添加 {m} 项',
   'inspirationPicker.selectedMetaUnbounded': '已选 {n} 项',
-  'inspirationPicker.loading': '正在加载灵感库…',
-  'inspirationPicker.empty': '灵感库还是空的。先去导入作品，再回到这里添加。',
+  'inspirationPicker.loading': '正在加载灵感采集…',
+  'inspirationPicker.empty': '灵感采集还是空的。先去导入作品，再回到这里添加。',
   'inspirationPicker.emptySearch': '未找到匹配的灵感。',
   'inspirationPicker.needLogin': '登录后可查看云端灵感。',
-  'inspirationPicker.goLibrary': '去灵感库',
-  'inspirationPicker.libraryTitle': '灵感库',
+  'inspirationPicker.goLibrary': '去灵感采集',
+  'inspirationPicker.libraryTitle': '灵感采集',
   'inspirationPicker.alreadyAdded': '已在会话中',
   'inspirationPicker.type.local': '本地',
   'inspirationPicker.type.cloud': '云端',

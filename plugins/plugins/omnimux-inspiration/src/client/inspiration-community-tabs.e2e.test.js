@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { JSDOM } from 'jsdom'
-import { zh } from './locales.js'
+import { en, zh } from './locales.js'
 
 const section = readFileSync(new URL('./InspirationSection.jsx', import.meta.url), 'utf8')
 const feed = readFileSync(new URL('./use-inspiration-feed.js', import.meta.url), 'utf8')
@@ -25,7 +25,8 @@ test('灵感社区打开时默认停在爆款趋势，栏目只有三项', () =>
   dom.window.document.body.append(bar)
 
   const labels = [...bar.querySelectorAll('[data-tab]')].map((node) => node.textContent)
-  assert.deepEqual(labels, ['爆款趋势', '灵感库', '账号监控'])
+  assert.deepEqual(labels, ['爆款趋势', '灵感采集', '账号监控'])
+  assert.equal(en['tab.local'], 'Inspiration Capture')
   assert.equal(bar.querySelector('[data-tab="public"]').getAttribute('aria-pressed'), 'true')
   assert.equal(bar.querySelector('[data-tab="all"]'), null)
   assert.match(section, /id: 'public'[\s\S]*id: 'local'[\s\S]*id: 'rivals'/)

@@ -27,7 +27,7 @@ async function buildBundleJs() {
     const ORDER_KEY = 'e2e:tabs:order';
     const ITEMS = [
       { id: 'public', label: '爆款趋势' },
-      { id: 'local', label: '灵感库' },
+      { id: 'local', label: '灵感采集' },
       { id: 'rivals', label: '账号监控' },
     ];
 

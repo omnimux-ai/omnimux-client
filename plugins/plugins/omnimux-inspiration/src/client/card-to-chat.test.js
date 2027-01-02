@@ -11,7 +11,7 @@ import { runExclusive } from './collection-to-chat.js'
 
 const zhTable = new Map(Object.entries({
   'card.session.docHeading': '灵感卡片：{title}',
-  'card.session.docSourceLine': '来源：OmniMux 灵感库',
+  'card.session.docSourceLine': '来源：OmniMux 灵感采集',
   'card.session.docIdLine': '卡片 ID：{id}',
   'card.session.docPlatform': '平台：{platform}',
   'card.session.docType': '类型：{type}',

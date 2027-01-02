@@ -117,7 +117,7 @@ describe('omnimux-inspiration social toolview registration & rendering', () => {
         },
       }),
     )
-    assert.match(searchHtml, /已检索灵感库/)
+    assert.match(searchHtml, /已检索灵感采集/)
     assert.match(searchHtml, /data-archetype="article"/)
     assert.match(searchHtml, /Morning Deep Work/)
     assert.doesNotMatch(searchHtml, /存为灵感/)

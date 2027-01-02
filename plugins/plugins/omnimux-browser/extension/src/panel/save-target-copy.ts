@@ -47,11 +47,11 @@ export function saveButtonLabel(input: SaveButtonCopyInput): string {
   if (status === 'saved') {
     return target === 'account'
       ? localized(locale, '已加入账号监控', 'Added to monitor')
-      : localized(locale, '已保存到灵感库', 'Saved to Inspiration Library')
+      : localized(locale, '已保存到灵感采集', 'Saved to Inspiration Capture')
   }
   return target === 'account'
     ? localized(locale, '保存账号到监控', 'Save account to monitor')
-    : localized(locale, '保存到灵感库', 'Save to Inspiration Library')
+    : localized(locale, '保存到灵感采集', 'Save to Inspiration Capture')
 }
 
 export interface SaveSuccessCopyInput {
@@ -84,7 +84,7 @@ export function saveSuccessToast(input: SaveSuccessCopyInput, locale: UiLocale):
       ? localized(locale, '已加入账号监控', 'Added to account monitor')
       : localized(locale, `已加入账号监控：${handle}`, `Added to account monitor: ${handle}`)
   }
-  return localized(locale, '已保存到灵感库', 'Saved to Inspiration Library')
+  return localized(locale, '已保存到灵感采集', 'Saved to Inspiration Capture')
 }
 
 /** 页面内采集失败、已回退云端解析时的原因码（后台回传）。 */
@@ -105,42 +105,42 @@ export function saveFallbackToast(fallback: string | undefined, locale: UiLocale
   if (reason === 'capture-unavailable') {
     return localized(
       locale,
-      '已保存到灵感库（页面内容脚本未就绪，已转云端解析）',
-      'Saved to Inspiration Library (page script was not ready; parsed in the cloud)',
+      '已保存到灵感采集（页面内容脚本未就绪，已转云端解析）',
+      'Saved to Inspiration Capture (page script was not ready; parsed in the cloud)',
     )
   }
   if (reason === 'capture-empty') {
     return localized(
       locale,
-      '已保存到灵感库（页面未提取到作品，已转云端解析）',
-      'Saved to Inspiration Library (no work found on the page; parsed in the cloud)',
+      '已保存到灵感采集（页面未提取到作品，已转云端解析）',
+      'Saved to Inspiration Capture (no work found on the page; parsed in the cloud)',
     )
   }
   if (reason === 'capture-rejected') {
     return localized(
       locale,
-      '已保存到灵感库（内页采集未入库，已转云端解析）',
-      'Saved to Inspiration Library (in-page capture was not stored; parsed in the cloud)',
+      '已保存到灵感采集（内页采集未入库，已转云端解析）',
+      'Saved to Inspiration Capture (in-page capture was not stored; parsed in the cloud)',
     )
   }
   if (reason === 'capture-media-unavailable') {
     return localized(
       locale,
-      '已保存到灵感库（页面媒体字节读取失败，已转云端解析）',
-      'Saved to Inspiration Library (page media bytes were unavailable; parsed in the cloud)',
+      '已保存到灵感采集（页面媒体字节读取失败，已转云端解析）',
+      'Saved to Inspiration Capture (page media bytes were unavailable; parsed in the cloud)',
     )
   }
   if (reason === 'no-tab') {
     return localized(
       locale,
-      '已保存到灵感库（没有可采集的标签页，已转云端解析）',
-      'Saved to Inspiration Library (no capturable tab; parsed in the cloud)',
+      '已保存到灵感采集（没有可采集的标签页，已转云端解析）',
+      'Saved to Inspiration Capture (no capturable tab; parsed in the cloud)',
     )
   }
   return localized(
     locale,
-    '已保存到灵感库（内页采集失败，已转云端解析）',
-    'Saved to Inspiration Library (in-page capture failed; parsed in the cloud)',
+    '已保存到灵感采集（内页采集失败，已转云端解析）',
+    'Saved to Inspiration Capture (in-page capture failed; parsed in the cloud)',
   )
 }
 

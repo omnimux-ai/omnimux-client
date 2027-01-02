@@ -72,12 +72,12 @@ export interface HoverCopy {
 
 const ZH: HoverCopy = {
   hint: {
-    inspiration: '加入灵感库',
+    inspiration: '加入灵感采集',
     download: '下载素材',
     attach: '加入对话',
   },
   done: {
-    inspiration: '已加入灵感库',
+    inspiration: '已加入灵感采集',
     download: '已开始下载',
     attach: '已加入对话',
   },
@@ -88,7 +88,7 @@ const ZH: HoverCopy = {
   downloadFailed: '下载失败，请重试',
   brand: 'OmniMux',
   action: {
-    inspiration: '加入灵感库',
+    inspiration: '加入灵感采集',
     download: '下载',
     attach: '加入对话',
   },
@@ -108,12 +108,12 @@ const ZH: HoverCopy = {
 
 const EN: HoverCopy = {
   hint: {
-    inspiration: 'Add to library',
+    inspiration: 'Add to Inspiration Capture',
     download: 'Download media',
     attach: 'Add to chat',
   },
   done: {
-    inspiration: 'Added to library',
+    inspiration: 'Added to Inspiration Capture',
     download: 'Download started',
     attach: 'Added to chat',
   },
@@ -124,7 +124,7 @@ const EN: HoverCopy = {
   downloadFailed: 'Download failed. Try again.',
   brand: 'OmniMux',
   action: {
-    inspiration: 'Add to library',
+    inspiration: 'Add to Inspiration Capture',
     download: 'Download',
     attach: 'Add to chat',
   },

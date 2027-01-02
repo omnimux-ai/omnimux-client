@@ -22,7 +22,7 @@ export function mountComposerCommands(ctx) {
     })
     commandCtx.commands.register({
       name: 'add-from-inspiration',
-      description: '从灵感库选择 / Choose from inspiration library',
+      description: '从灵感采集选择 / Choose from Inspiration Capture',
       handler: () => ({ kind: 'success' }),
     })
   })

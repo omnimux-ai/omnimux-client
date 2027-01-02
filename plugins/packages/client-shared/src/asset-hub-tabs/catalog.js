@@ -11,7 +11,7 @@
 export const SHARED_PRIMARY_TABS = Object.freeze([
   { id: 'featured', nameZh: '精选', nameEn: 'Featured', iconName: 'book-open' },
   { id: 'assets', nameZh: '资产库', nameEn: 'Assets', iconName: 'folder' },
-  { id: 'inspiration', nameZh: '灵感库', nameEn: 'Inspiration', iconName: 'lightbulb' },
+  { id: 'inspiration', nameZh: '灵感采集', nameEn: 'Inspiration Capture', iconName: 'lightbulb' },
   { id: 'products', nameZh: '商品库', nameEn: 'Products', iconName: 'shopping-bag' },
   { id: 'trending', nameZh: '爆款趋势', nameEn: 'Trending', iconName: 'trending-up' },
   { id: 'skills', nameZh: 'Skills', nameEn: 'Skills', iconName: 'zap' },
@@ -83,7 +83,7 @@ export const SHARED_I18N_SPEC = Object.freeze({
   primaryTabs: {
     featured: '精选',
     assets: '资产库',
-    inspiration: '灵感库',
+    inspiration: '灵感采集',
     products: '商品库',
     trending: '爆款趋势',
     skills: 'Skills',
@@ -91,7 +91,7 @@ export const SHARED_I18N_SPEC = Object.freeze({
   primaryTabsEn: {
     featured: 'Featured',
     assets: 'Assets',
-    inspiration: 'Inspiration',
+    inspiration: 'Inspiration Capture',
     products: 'Products',
     trending: 'Trending',
     skills: 'Skills',

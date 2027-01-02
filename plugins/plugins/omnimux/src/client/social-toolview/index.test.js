@@ -191,7 +191,7 @@ describe('OmnimuxSocialToolView multi-state SSR & interactive DOM rendering', ()
         },
       }),
     )
-    assert.match(inspHtml, /已检索灵感库/)
+    assert.match(inspHtml, /已检索灵感采集/)
     assert.doesNotMatch(inspHtml, /存为灵感/)
 
     const passthroughHtml = renderToStaticMarkup(

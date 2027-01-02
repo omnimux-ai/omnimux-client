@@ -48,8 +48,8 @@ describe('媒体回退文案（#3526）', () => {
   it('页面字节读取失败时 toast 说明原因', () => {
     const zh = saveFallbackToast('capture-media-unavailable', 'zh')
     const en = saveFallbackToast('capture-media-unavailable', 'en')
-    assert.match(zh, /^已保存到灵感库（页面媒体字节读取失败，已转云端解析）$/)
-    assert.match(en, /^Saved to Inspiration Library \(page media bytes were unavailable; parsed in the cloud\)$/)
+    assert.match(zh, /^已保存到灵感采集（页面媒体字节读取失败，已转云端解析）$/)
+    assert.match(en, /^Saved to Inspiration Capture \(page media bytes were unavailable; parsed in the cloud\)$/)
   })
 })
 

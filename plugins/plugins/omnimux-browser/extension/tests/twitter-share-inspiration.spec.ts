@@ -116,13 +116,13 @@ beforeEach(() => {
 })
 
 describe('X share menu detection and injection', () => {
-  it('inserts 加入灵感库 with official OmniMux icon directly above 添加到书签文件夹 in XDS share menu', () => {
+  it('inserts 加入灵感采集 with official OmniMux icon directly above 添加到书签文件夹 in XDS share menu', () => {
     document.body.innerHTML = xdsShareMenuHtml({ includePublishVideo: true })
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!
     expect(isTweetShareMenu(menu, null, document)).toBe(true)
 
     const onSelect = vi.fn()
-    const injected = injectShareMenuItem(menu, { label: '加入灵感库', onSelect })
+    const injected = injectShareMenuItem(menu, { label: '加入灵感采集', onSelect })
     expect(injected).not.toBeNull()
 
     const items = Array.from(menu.querySelectorAll<HTMLElement>('[role="menuitem"]'))
@@ -131,7 +131,7 @@ describe('X share menu detection and injection', () => {
       '通过聊天发送',
       '复制链接',
       '帖子分享途径…',
-      '加入灵感库',
+      '加入灵感采集',
       '添加到书签文件夹',
       '发布视频',
     ])
@@ -140,7 +140,7 @@ describe('X share menu detection and injection', () => {
     expect(svgPath).toBe(BRAND_GHOST_PATH)
 
     // Idempotent across repeated calls.
-    expect(injectShareMenuItem(menu, { label: '加入灵感库', onSelect })).toBeNull()
+    expect(injectShareMenuItem(menu, { label: '加入灵感采集', onSelect })).toBeNull()
     expect(menu.querySelectorAll(`[${SHARE_INSPIRATION_ATTR}="1"]`).length).toBe(1)
 
     injected?.click()
@@ -156,18 +156,18 @@ describe('X share menu detection and injection', () => {
     expect(isTweetShareMenu(menu, null, document)).toBe(true)
     expect(findBookmarkFolderMenuItem(menu)?.getAttribute('data-testid')).toBe('addBookmarkToFolder')
 
-    injectShareMenuItem(menu, { label: '加入灵感库', onSelect: () => {} })
+    injectShareMenuItem(menu, { label: '加入灵感采集', onSelect: () => {} })
     const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => (el.textContent || '').trim())
-    expect(labels).toEqual(['复制链接', '加入灵感库', '添加到书签文件夹'])
+    expect(labels).toEqual(['复制链接', '加入灵感采集', '添加到书签文件夹'])
   })
 
   it('appends to item list when bookmark-folder item is absent', () => {
     document.body.innerHTML = xdsShareMenuHtml({ includeBookmarkFolder: false })
     const menu = document.querySelector<HTMLElement>('[role="menu"]')!
     expect(isTweetShareMenu(menu, null, document)).toBe(true)
-    injectShareMenuItem(menu, { label: '加入灵感库', onSelect: () => {} })
+    injectShareMenuItem(menu, { label: '加入灵感采集', onSelect: () => {} })
     const labels = Array.from(menu.querySelectorAll('[role="menuitem"]')).map((el) => (el.textContent || '').trim())
-    expect(labels).toEqual(['通过聊天发送', '复制链接', '帖子分享途径…', '加入灵感库'])
+    expect(labels).toEqual(['通过聊天发送', '复制链接', '帖子分享途径…', '加入灵感采集'])
   })
 
   it('rejects non-share menus such as More, Account, and Sidebar menus', () => {
@@ -433,8 +433,8 @@ describe('saveXTweetToHost routing and errors', () => {
     ])
 
     const zh = shareMenuCopy('zh')
-    expect(outcomeToastText({ ok: true, code: 'saved' }, zh)).toBe('已加入灵感库')
-    expect(outcomeToastText({ ok: true, code: 'duplicate' }, zh)).toBe('已在灵感库中')
+    expect(outcomeToastText({ ok: true, code: 'saved' }, zh)).toBe('已加入灵感采集')
+    expect(outcomeToastText({ ok: true, code: 'duplicate' }, zh)).toBe('已在灵感采集中')
     expect(outcomeToastText({ ok: false, code: 'unreachable' }, zh)).toBe('未连接 OmniMux，请先启动桌面端')
     expect(outcomeToastText({ ok: false, code: 'unauthorized' }, zh)).toBe('未完成配对，请先打开扩展侧边栏连接 OmniMux')
     expect(outcomeToastText({ ok: false, code: 'header-overflow' }, zh)).toContain('127.0.0.1')
@@ -465,7 +465,7 @@ describe('saveXTweetToHost routing and errors', () => {
     document.body.innerHTML = `<div role="menu" id="empty-menu" data-share-menu=""></div>
       <div role="menu" id="other-copy"><div role="menuitem">复制链接</div></div>`
     const emptyMenu = document.getElementById('empty-menu')!
-    expect(injectShareMenuItem(emptyMenu, { label: '加入灵感库', onSelect: () => {} })).toBeNull()
+    expect(injectShareMenuItem(emptyMenu, { label: '加入灵感采集', onSelect: () => {} })).toBeNull()
     const otherCopy = document.getElementById('other-copy')!
     const fakeFallback = { trigger: document.createElement('button'), article: null, at: Date.now() }
     expect(isTweetShareMenu(otherCopy, fakeFallback, document)).toBe(false)

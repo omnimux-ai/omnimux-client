@@ -496,7 +496,7 @@ export function createLocalStore(opts = {}) {
       raw = readFileSync(paths.libraryFile, 'utf8')
     } catch (error) {
       if (error.code === 'ENOENT') return { version: 1, items: [], collections: [] }
-      throw new InspirationError('library-read-failed', '无法读取本地灵感库，请检查文件权限', 500)
+      throw new InspirationError('library-read-failed', '无法读取本地灵感采集数据，请检查文件权限', 500)
     }
     try {
       const library = JSON.parse(raw)
@@ -505,7 +505,7 @@ export function createLocalStore(opts = {}) {
       validateCollections(library.collections, library.items)
       return { ...library, collections: library.collections || [] }
     } catch {
-      throw new InspirationError('library-invalid', '本地灵感库文件损坏，已停止写入以保护原数据', 500)
+      throw new InspirationError('library-invalid', '本地灵感采集数据文件损坏，已停止写入以保护原数据', 500)
     }
   }
 

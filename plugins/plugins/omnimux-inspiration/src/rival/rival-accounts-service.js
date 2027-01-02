@@ -840,7 +840,7 @@ export function createRivalAccountsService(deps) {
     }
     const url = post.url
     if (!url) {
-      throw new RivalServiceError('post-url-missing', '该帖子缺少原帖链接，无法导入灵感库', 422)
+      throw new RivalServiceError('post-url-missing', '该帖子缺少原帖链接，无法导入灵感采集', 422)
     }
     if (!importUrl) {
       throw new RivalServiceError('import-unavailable', '灵感导入链路未就绪', 503)
