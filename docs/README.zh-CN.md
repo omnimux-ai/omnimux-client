@@ -6,10 +6,10 @@
   </picture>
 </p>
 
-<h1 align="center">OmniMux — 开源本地 AI 电商带货与 UGC 短视频工作台</h1>
+<h1 align="center">OmniMux — 开源本地 AI 社交营销内容自动化工作台</h1>
 
 <p align="center">
-  <sub>基于 DeepSeek Harness 构建的本地优先 AI 视频生成器、数字人资产库、多模态工作流画布与多轨视频剪辑工坊 — 面向电商带货、UGC 广告与短片创作（macOS / Windows）。</sub>
+  <sub>基于 DeepSeek Harness 构建的本地优先 AI 内容工作室、数字人资产库、多模态工作流画布、多轨剪辑工坊与 10 平台本地社媒运营中心 — 覆盖海外社媒增长（X / YouTube / LinkedIn / Instagram）与 TikTok 跨境带货（macOS / Windows）。</sub>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@
 
 <p align="center">
   <a href="#quick-start">快速上手</a> |
-  <a href="#showcase">带货案例</a> |
+  <a href="#showcase">场景案例</a> |
   <a href="#cloud-assets">云端资产</a> |
   <a href="#capabilities">界面与能力</a> |
   <a href="#ecosystem">技能与生态</a> |
@@ -53,7 +53,9 @@
 
 ---
 
-**OmniMux** 面向内容电商、跨境带货与品牌增长团队，解决 AI 出片中“提示词反复重写、人物与商品走样、云端工具割裂”的痛点。它将**产品库、内置 6,370+ 云端与本地创作资产库、灵感拆解、多模态无限画布与多轨时间轴剪辑工坊**整合进同一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建的本地桌面应用，让创作者与 AI Agent 在同一份实时工程中协同作业。
+**OmniMux** 面向创作者、品牌与增长团队，定位于开源本地优先的 **AI 社交营销内容自动化工作台**，聚焦**海外社媒增长（X / YouTube / LinkedIn / Instagram）与 AI 代理自动化**以及 **TikTok 跨境带货**两大主力板块（TikTok 带货以可插拔垂直业务包方式保留）。它将**品牌策略与产品库（支持实物与数字产品）、内置 6,370+ 云端与本地创作资产库、多平台灵感拆解、多模态无限画布、多轨时间轴剪辑工坊、`tweetWriter`（`x-tweet-writer`）推文改写服务接缝以及 10 平台桌面端本地发布排期与采集（`omnimux-social`）**整合进同一个基于 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 构建的本地桌面应用，让创作者与 AI Agent 在同一份实时工程中协同作业。
+
+- **桌面端本地执行与云端官方接口边界**：`omnimux-social` 在桌面端本地运行 10 平台发布适配器、错峰日历与数据采集器（TikTok / X / YouTube / Instagram / Facebook / 抖音 / 小红书 / 快手 / B 站 / 视频号）；云端官方直连发布当前仅支持 TikTok 收件箱草稿上传（`video.upload`，公开直发默认关闭），`x-tweet-writer` 推文改写插件接口尚未在公共托管价目开放售卖。
 
 - 🛍️ **不再每次重述商品卖点** — 粘贴商品落地页自动解析卖点与本地媒体路径，沉淀可复用角色/场景/风格包，对话与画布随时 `@产品` 直通出片。
 - ☁️ **内置 6,370+ 云端商业资产，开箱即用** — 应用内直连 350+ 多维筛选数字人、3,390+ 实景素材、940 款电商道具、690+ 前三秒爆款钩子、150+ 视觉风格包与 610+ 配音/背景音，支持实时试听预览、一键保存到本地资产库或直接附入对话与画布。

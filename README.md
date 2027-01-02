@@ -6,10 +6,10 @@
   </picture>
 </p>
 
-<h1 align="center">OmniMux — Open-Source Local AI Video Studio &amp; Editor for E-Commerce &amp; UGC Ads</h1>
+<h1 align="center">OmniMux — Open-Source Local-First AI Social Marketing Content Automation Studio</h1>
 
 <p align="center">
-  <sub>Local-first AI video generator, multimodal workflow canvas, digital human asset library, and multi-track video editor built on DeepSeek Harness — co-edited by you and your AI Agent on macOS &amp; Windows.</sub>
+  <sub>Local-first AI content studio, digital human asset library, multimodal workflow canvas, multi-track video editor, and 10-platform local social ops built on DeepSeek Harness — spanning overseas social growth (X, YouTube, LinkedIn, Instagram) and TikTok commerce on macOS &amp; Windows.</sub>
 </p>
 
 <p align="center">
@@ -53,7 +53,9 @@
 
 ---
 
-**OmniMux** is an open-source AI video editor and AI video generator built for **e-commerce product videos, UGC video ads, and short-form video** across TikTok, Reels, and Shorts. Instead of scattered prompts, inconsistent characters/products, and cloud-locked web tools, it unifies your **Product Library, 6,370+ Built-in Cloud & Local Assets, Inspiration Teardown, Infinite Multimodal Canvas, and Multi-Track Clip Studio** into one local-first desktop app on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), where creators and AI Agents edit the exact same live workspace.
+**OmniMux** is an open-source local-first **AI social marketing content automation studio** for creators, brands, and growth teams — spanning **overseas social growth (X, YouTube, LinkedIn, Instagram) & AI agent automation** alongside **TikTok commerce** as a built-in vertical pack. Instead of scattered prompts, inconsistent characters/products, and fragmented point tools, it unifies your **Brand Strategy & Product Library (`omnimux-products`, physical & digital offerings), 6,370+ Built-in Cloud & Local Assets, Multi-Platform Inspiration Teardown, Infinite Multimodal Canvas, Multi-Track Clip Studio, `tweetWriter` (`x-tweet-writer`) client seam, and 10-platform desktop-local social publishing, staggered scheduling & analytics (`omnimux-social`)** into one local-first desktop app on [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness), where creators and AI Agents edit the exact same live workspace.
+
+- **Local desktop vs. cloud official API boundary**: `omnimux-social` runs 10-platform local publishing adapters, staggered calendars, and analytics collectors directly on desktop (`tiktok`, `x`, `youtube`, `instagram`, `facebook`, `douyin`, `xhs`, `kuaishou`, `bilibili`, `wechat-channels`). Cloud official direct publishing currently covers TikTok inbox draft uploads (`video.upload`; `video.publish` is off by default), and the `x-tweet-writer` gateway plugin interface is not yet offered on public hosted pricing.
 
 - 🛍️ **Stop re-briefing your product every prompt** — Paste an e-commerce or SaaS landing page to extract selling points and local media refs, save reusable characters/scenes/styles, and mention `@Product` in any chat or canvas.
 - ☁️ **6,370+ built-in cloud assets & digital humans out of the box** — Browse 350+ multi-filter digital humans, 3,390+ real-world scenes, 940 product props, 690+ first-3-second viral hooks, 150+ visual style packs, and 610+ voiceover/BGM tracks inside the Asset Center — audition live, save locally in one click, or attach straight into chat and workflows.
