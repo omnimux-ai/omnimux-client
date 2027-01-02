@@ -565,7 +565,13 @@ export function planCanvasInputMutation(current: CanvasInputMutationState, mutat
   for (const edge of mutation.addEdges ?? []) {
     const normalized = normalizeCanvasEdge(edge);
     const structure = validateCanvasConnectionStructure(normalized, nodes, edges);
-    if (!structure.valid) return rejectMutation(current, structure.reasonCode ?? 'invalid_connection');
+    if (!structure.valid) {
+      return rejectMutation(
+        current,
+        structure.reasonCode ?? 'invalid_connection',
+        structure.detail ? { detail: structure.detail } : undefined,
+      );
+    }
     edges.push(normalized);
     newEdgeIds.add(normalized.id);
   }

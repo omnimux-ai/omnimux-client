@@ -54,6 +54,20 @@ export const ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES: Readonly<Partial<Record<VideoL
   video_compare: 'video',
 };
 
+/** Returns active video lineage origins, optionally filtered by target materialType. */
+export function listActiveVideoLineageOrigins(
+  materialType?: 'image' | 'video' | 'audio' | 'text',
+): VideoLineageOrigin[] {
+  const result: VideoLineageOrigin[] = [];
+  for (const origin of VIDEO_LINEAGE_ORIGINS) {
+    const mapped = ACTIVE_VIDEO_LINEAGE_MATERIAL_TYPES[origin];
+    if (!mapped) continue;
+    if (materialType && mapped !== materialType) continue;
+    result.push(origin);
+  }
+  return result;
+}
+
 /** Returns true when `origin` identifies a local video-derived import node. */
 export function isVideoLineageOrigin(origin: unknown): origin is VideoLineageOrigin {
   return typeof origin === 'string' && VIDEO_LINEAGE_ORIGIN_SET.has(origin);

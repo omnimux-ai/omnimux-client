@@ -18,12 +18,16 @@ function getOutgoers<T extends Node = Node>(node: { id: string }, nodes: T[], ed
   return nodes.filter((n) => outgoerIds.has(n.id));
 }
 // 显式 .ts 扩展名：node --test 的 type-stripping 不做 TS 扩展名解析
-import { isNodeConnectionValid } from './connectionConfig.ts';
+import {
+  describeConnectionTypeContractRejection,
+  isNodeConnectionValid,
+} from './connectionConfig.ts';
 import { readExplicitTargetSlot } from '../validation/compatKernel.ts';
 
 export interface CanvasConnectionStructureValidation {
   valid: boolean;
   reasonCode?: 'self_connection' | 'duplicate_edge' | 'missing_node' | 'cycle' | 'type_contract';
+  detail?: string;
 }
 
 type ConnectionLike = Pick<Connection, 'source' | 'target'> & Partial<Pick<Edge, 'sourceHandle' | 'targetHandle' | 'data'>>;
@@ -90,7 +94,11 @@ export function validateCanvasConnectionStructure(
     return { valid: false, reasonCode: 'missing_node' };
   }
   if (!isNodeConnectionValid(sourceNode, targetNode)) {
-    return { valid: false, reasonCode: 'type_contract' };
+    return {
+      valid: false,
+      reasonCode: 'type_contract',
+      detail: describeConnectionTypeContractRejection(sourceNode, targetNode),
+    };
   }
 
   const visited = new Set<string>();

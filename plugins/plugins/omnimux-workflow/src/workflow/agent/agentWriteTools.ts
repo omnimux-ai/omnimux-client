@@ -13,6 +13,7 @@ import {
 import { createMaterialNode } from '../../shared/graph/nodeFactory.ts';
 import { isValidMaxParallel } from '../../shared/canvasTypes.ts';
 import { resolveNodeKind, type MaterialType, type MaterialTool } from '../../shared/graph/materialNode.ts';
+import { listActiveVideoLineageOrigins } from '../../shared/videoTools/lineageOrigins.ts';
 import type { CanvasInputMutation } from '../../shared/graph/canvasInputMutationGateway.ts';
 import type { CapabilityCatalog } from '../../shared/api.ts';
 import {
@@ -144,7 +145,41 @@ const MEDIA_SOURCE_SCHEMA = {
 const MEDIA_IMPORT_TYPES = new Set<MaterialType>(['image', 'video', 'audio']);
 
 const MEDIA_REPLACE_FIELDS = ['set_media', 'relink'] as const;
-const MEDIA_CONFLICT_FIELDS = ['swap_reference_images', 'prompt', 'content', 'tool', 'params'] as const;
+const MEDIA_CONFLICT_FIELDS = ['swap_reference_images', 'prompt', 'content', 'tool', 'params', 'origin'] as const;
+
+function resolveValidatedLineageOrigin(
+  rawOrigin: unknown,
+  materialType: MaterialType | undefined,
+  nodeKind: 'generate' | 'import',
+  mode: 'add' | 'update' = 'add',
+): { origin: string } | { error: string; message: string } {
+  if (!materialType) {
+    return errorBody('invalid-args', 'origin requires a material node with material_type');
+  }
+  const allowedForType = materialType === 'document'
+    ? []
+    : listActiveVideoLineageOrigins(materialType);
+  if (typeof rawOrigin !== 'string' || !rawOrigin.trim()) {
+    return errorBody(
+      'invalid-args',
+      `origin must be a non-empty string (${allowedForType.length > 0 ? `allowed for ${materialType}: ${allowedForType.join(', ')}` : `no active video lineage origins for ${materialType}`})`,
+    );
+  }
+  const origin = rawOrigin.trim();
+  if (!allowedForType.includes(origin as (typeof allowedForType)[number])) {
+    return errorBody(
+      'invalid-args',
+      `origin "${origin}" is not an active video lineage origin for material_type="${materialType}" (allowed: ${allowedForType.length > 0 ? allowedForType.join(', ') : 'none'})`,
+    );
+  }
+  if (nodeKind !== 'import') {
+    const remediation = mode === 'update'
+      ? 'create an import node via workflow_node_add, or run patch.set_media before patch.origin'
+      : 'use tool="import" or source for media nodes, or non-empty content for text nodes';
+    return errorBody('invalid-args', `origin "${origin}" requires an import node (${remediation})`);
+  }
+  return { origin };
+}
 
 const CLEARED_MEDIA_NODE_DATA: Record<string, unknown> = {
   mediaUrl: undefined,
@@ -306,7 +341,7 @@ async function resolveWithConcurrency<T, R>(
 /** Validate and parse patch payload for workflow_node_update. */
 function parseNodePatch(
   nodeId: string,
-  node: { data?: Record<string, unknown> },
+  node: { type?: string; data?: Record<string, unknown> },
   spec: Record<string, unknown>,
 ): { data: Record<string, unknown>; position?: { x: number; y: number } } | { error: string; message: string } {
   const posResult = parseValidPosition(spec.position);
@@ -359,6 +394,7 @@ function parseNodePatch(
       data.status = 'empty';
       data.nodeKind = 'generate';
       data.generatedContent = undefined;
+      data.origin = undefined;
     }
   }
 
@@ -373,11 +409,48 @@ function parseNodePatch(
       data.content = undefined; // 激活模型生成，关闭手动编辑
       data.generatedContent = undefined;
       data.status = 'empty';
+      data.origin = undefined;
     }
   }
 
+  const effectiveTool = (data.selectedTool ?? node.data?.selectedTool) as string | undefined;
+  const existingOrigin = typeof node.data?.origin === 'string' ? node.data.origin.trim() : '';
+  const activeOriginsForType = materialType && materialType !== 'document'
+    ? listActiveVideoLineageOrigins(materialType)
+    : [];
+  const existingIsActiveLineage = Boolean(
+    existingOrigin && activeOriginsForType.includes(existingOrigin as (typeof activeOriginsForType)[number]),
+  );
+
+  if (spec.origin !== undefined) {
+    if (node.type !== 'material') {
+      return errorBody('invalid-args', 'patch.origin is only supported on material nodes');
+    }
+    const effectiveKind = resolveNodeKind({ ...(node.data ?? {}), ...data });
+    const originResolved = resolveValidatedLineageOrigin(spec.origin, materialType, effectiveKind, 'update');
+    if ('error' in originResolved) return originResolved;
+    if (materialType && MEDIA_IMPORT_TYPES.has(materialType) && effectiveTool !== 'import') {
+      return errorBody(
+        'invalid-args',
+        `origin "${originResolved.origin}" requires tool="import" on ${materialType} nodes`,
+      );
+    }
+    data.origin = originResolved.origin;
+  } else if (
+    selectedTool !== undefined
+    && materialType
+    && MEDIA_IMPORT_TYPES.has(materialType)
+    && selectedTool !== 'import'
+    && existingIsActiveLineage
+  ) {
+    return errorBody(
+      'invalid-args',
+      `cannot switch tool to "${selectedTool}" on a video lineage import node (origin="${existingOrigin}")`,
+    );
+  }
+
   if (Object.keys(data).length === 0 && !posResult) {
-    return errorBody('invalid-args', 'patch must contain at least one of label / prompt / content / tool / params / position / set_media / relink');
+    return errorBody('invalid-args', 'patch must contain at least one of label / prompt / content / tool / params / position / origin / set_media / relink');
   }
 
   return {
@@ -388,7 +461,7 @@ function parseNodePatch(
 
 function parseNodeMutation(
   nodeId: string,
-  node: { data?: Record<string, unknown> },
+  node: { type?: string; data?: Record<string, unknown> },
   spec: Record<string, unknown>,
 ): CanvasInputMutation | { error: string; message: string } {
   if ('swap_reference_images' in spec) {
@@ -542,6 +615,10 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
         description: 'Direct text content (material_type="text" only; errors on media types). Non-empty text enters manual edit mode.',
       },
       source: MEDIA_SOURCE_SCHEMA,
+      origin: {
+        type: 'string',
+        description: 'Active video lineage origin for import nodes (e.g. video_frame_capture)',
+      },
       operation_id: { type: 'string', description: 'Optional idempotency key for safe retries' },
     }),
     output: jsonOut,
@@ -592,10 +669,20 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
       const prompt = readString(args, 'prompt');
       const content = readString(args, 'content');
       const explicitPosition = readPosition(args);
+      const effectiveNodeKind: 'generate' | 'import' = materialType === 'text'
+        ? (content !== undefined && content.trim() ? 'import' : 'generate')
+        : (hasSource || toolResolved.tool === 'import' ? 'import' : 'generate');
+      let validatedOrigin: string | undefined;
+      if (args.origin !== undefined) {
+        const originResolved = resolveValidatedLineageOrigin(args.origin, materialType, effectiveNodeKind);
+        if ('error' in originResolved) return originResolved;
+        validatedOrigin = originResolved.origin;
+      }
 
       const overrides: Record<string, unknown> = {
         selectedTool: toolResolved.tool,
         ...(label !== undefined ? { label } : {}),
+        ...(validatedOrigin !== undefined ? { origin: validatedOrigin } : {}),
       };
 
       if (materialType === 'text') {
@@ -654,6 +741,7 @@ export function createWorkflowNodeAddTool(deps: WorkflowAgentDeps): AgentToolSpe
             prompt,
             content,
             source: args.source,
+            origin: validatedOrigin,
             position: explicitPosition,
           },
           actor: sessionContext.sessionId,
@@ -721,6 +809,10 @@ export function createWorkflowNodeUpdateTool(deps: WorkflowAgentDeps): AgentTool
           relink: {
             ...MEDIA_SOURCE_SCHEMA,
             description: 'Relink an existing/offline media node to a local path, URL, assetId, or fileId',
+          },
+          origin: {
+            type: 'string',
+            description: 'Active video lineage origin (import nodes; not with set_media/relink)',
           },
           swap_reference_images: {
             type: 'object',
@@ -1014,12 +1106,12 @@ export function createWorkflowGraphMutateTool(deps: WorkflowAgentDeps): AgentToo
       expected_node_hashes: { type: 'object', additionalProperties: true, description: 'Optional map nodeId->hash' },
       add_nodes: {
         type: 'array',
-        description: 'Nodes to add (max 100): {ref_id?, material_type, tool?, label?, prompt?, content?, source?, params?, position?}',
+        description: 'Nodes to add (max 100): {ref_id?, material_type, tool?, label?, prompt?, content?, source?, origin?, params?, position?}',
         items: { type: 'object', additionalProperties: true },
       },
       update_nodes: {
         type: 'array',
-        description: 'Patches (max 100): {node_id, patch:{label?, prompt?, content?, tool?, params?, position?}}',
+        description: 'Patches (max 100): {node_id, patch:{label?, prompt?, content?, tool?, origin?, params?, position?}}',
         items: { type: 'object', additionalProperties: true },
       },
       remove_node_ids: {
@@ -1128,9 +1220,19 @@ export function createWorkflowGraphMutateTool(deps: WorkflowAgentDeps): AgentToo
           const label = readString(item, 'label');
           const prompt = readString(item, 'prompt');
           const content = readString(item, 'content');
+          const effectiveNodeKind: 'generate' | 'import' = materialType === 'text'
+            ? (content !== undefined && content.trim() ? 'import' : 'generate')
+            : (hasSource || toolResolved.tool === 'import' ? 'import' : 'generate');
+          let validatedOrigin: string | undefined;
+          if (item.origin !== undefined) {
+            const originResolved = resolveValidatedLineageOrigin(item.origin, materialType, effectiveNodeKind);
+            if ('error' in originResolved) return originResolved;
+            validatedOrigin = originResolved.origin;
+          }
           const overrides: Record<string, unknown> = {
             selectedTool: toolResolved.tool,
             ...(label !== undefined ? { label } : {}),
+            ...(validatedOrigin !== undefined ? { origin: validatedOrigin } : {}),
             ...(item.params && typeof item.params === 'object' && !Array.isArray(item.params) ? { params: item.params } : {}),
           };
           if (materialType === 'text') {
