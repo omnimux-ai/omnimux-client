@@ -19,6 +19,15 @@
    - `omnimux-inspiration/src/prompt-generator.js` 更新 `GPT_IMAGE_CATEGORY = 'GPT image2.6'` 与 `GPT_IMAGE_MODEL = 'gpt-image-2.6'`。
    - `plugins/scripts/verify-omnimux-image-live.mjs` 改为按 `OMNIMUX_IMAGE_MODEL` > 实时 `/api/pricing` 的 `defaults.text_to_image` > `gpt-image-2.6` 解析（不回退到旧离线快照），向 `executeOmnimuxImage` 透传实时规范化快照与 `operation: 'text_to_image'`，并按实际请求体记录 `modelId`。
 
+## 旧标准变更
+
+- `plugins/plugins/omnimux-inspiration/src/prompt-generator.test.js` :: `buildDirectGenerationPrompt synthesizes image prompt for GPT Image 2.5`
+  原用例标题引用已下架模型名称 `GPT Image 2.5`；因 #1877 中网关 `GET /api/pricing` 已将 `defaults.text_to_image` 切换为 `gpt-image-2.6` 且 `/v1/models` 不再提供 `gpt-image-2.5`，仅将标题更新为 `buildDirectGenerationPrompt synthesizes image prompt for GPT Image 2.6`，提示词内容断言保持不变。
+- `plugins/plugins/omnimux-inspiration/src/prompt-generator.test.js` :: `defaultCategoryForMediaType and defaultModelForMediaType align with requirements`
+  原断言期望图片默认分类与模型为 `'GPT image2.5'` / `'gpt-image-2.5'`；因 #1877 实测网关已下架 `gpt-image-2.5` 并将默认生图模型切换为 `gpt-image-2.6`（`verify-omnimux-image-live.mjs` 实时验证 HTTP 200 -> `SUCCESS`，1943115 字节），新期望更新为 `'GPT image2.6'` / `'gpt-image-2.6'`，视频默认断言保持不变。
+- `plugins/plugins/omnimux/src/agents/llm-route-sync.test.js` :: `activates openai-codex with transport=sse, preserves providers.omnimux, and returns the ready default model`
+  原夹具与断言使用已下架模型 `gpt-6.1-sol` 验证 Codex 首选默认模型高于 `gpt-5.6-sol`；因 #1875 实测网关 `GET /v1/models` 已移除 `gpt-6.1-sol` 并提供 `gpt-6.2-sol`，夹具与期望同步更新为 `gpt-6.2-sol`，路由激活、`transport: 'sse'` 与保护 `providers.omnimux` 断言保持不变。
+
 ## 回归验证
 
 ### BYOK 预设模型剔除下架默认项

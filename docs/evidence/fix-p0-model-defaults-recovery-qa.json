@@ -14,7 +14,8 @@
       "verifyModelContractsStrict": "pass (21/21)",
       "verifyModalityMatrix": "pass (all gaps on baseline)",
       "verifyDswTokens": "pass (0 undefined references)",
-      "guardPopover": "pass (0 blocking issues)"
+      "guardPopover": "pass (0 blocking issues)",
+      "prepushCheckInitial": "23/24 pass (only missing ## 旧标准变更 declarations)"
     },
     "unitTests": {
       "textKeyPanel": "7/7 pass",
