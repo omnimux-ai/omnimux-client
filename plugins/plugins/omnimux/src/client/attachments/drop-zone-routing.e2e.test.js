@@ -262,7 +262,8 @@ test('drop-zone-routing enforces column scoping, capture reset, and zero cross-z
         fireDrag('#conv-body', 'dragover')
         const narrowHover = window.__dropProbe.getSnapshot()
 
-        // 2. Sweep Conversation -> Canvas hides Chat overlay immediately
+        // 2. Sweep Conversation -> Canvas hides Chat overlay immediately (paired dragleave + dragenter)
+        fireDrag('#conv-body', 'dragleave', 'sample.png', '#canvas-pane')
         fireDrag('#canvas-pane', 'dragenter', 'sample.png', '#conv-body')
         const afterSweep = window.__dropProbe.getSnapshot()
 
@@ -280,15 +281,28 @@ test('drop-zone-routing enforces column scoping, capture reset, and zero cross-z
         const sideDrop = fireDrag('#sidebar-item', 'drop', 'side.png')
         const afterSideDrop = window.__dropProbe.getSnapshot()
 
-        // 6. Floating pane overlapping Conversation suppresses underlying Chat overlay
+        // 6. Floating pane overlapping Conversation clears an ACTIVE Chat overlay
+        fireDrag('#conv-body', 'dragenter')
+        const beforeFloatHover = window.__dropProbe.getSnapshot()
         window.__dropProbe.setLayout('floating')
-        fireDrag('#float-drop', 'dragenter')
+        fireDrag('#float-drop', 'dragenter', 'sample.png', '#conv-body')
         const floatHover = window.__dropProbe.getSnapshot()
 
-        // 7. Fullscreen rightbar suppresses underlying Chat overlay
+        // 7. Fullscreen rightbar clears an ACTIVE Chat overlay
+        window.__dropProbe.setLayout('split')
+        fireDrag('#conv-body', 'dragenter')
+        const beforeFullscreenHover = window.__dropProbe.getSnapshot()
         window.__dropProbe.setLayout('fullscreen')
         fireDrag('#conv-body', 'dragenter')
         const fullscreenHover = window.__dropProbe.getSnapshot()
+
+        // 7b. Collapsed fullscreen rightbar panel attribute does NOT suppress Conversation drop
+        window.__dropProbe.setLayout('split')
+        const rbSession = document.querySelector('[data-sidebar-right-session]')
+        rbSession.setAttribute('data-sidebar-right-panel', 'fullscreen')
+        fireDrag('#conv-body', 'dragenter')
+        const collapsedFullscreenHover = window.__dropProbe.getSnapshot()
+        rbSession.removeAttribute('data-sidebar-right-panel')
 
         // 8. Pure chat wide layout + light theme + disabled state
         window.__dropProbe.setTheme('light')
@@ -306,8 +320,11 @@ test('drop-zone-routing enforces column scoping, capture reset, and zero cross-z
           sideOver,
           sideDrop,
           afterSideDrop,
+          beforeFloatHover,
           floatHover,
+          beforeFullscreenHover,
           fullscreenHover,
+          collapsedFullscreenHover,
           wideDisabled,
         }
       } catch (error) {
@@ -346,9 +363,12 @@ test('drop-zone-routing enforces column scoping, capture reset, and zero cross-z
   assert.equal(result.afterSideDrop.overlayVisible, false)
   assert.equal(result.afterSideDrop.chatFileCount, 0)
 
-  // Floating pane & fullscreen rightbar suppression
+  // Floating pane & fullscreen rightbar clear an already-active overlay; collapsed fullscreen does not suppress
+  assert.equal(result.beforeFloatHover.overlayVisible, true)
   assert.equal(result.floatHover.overlayVisible, false)
+  assert.equal(result.beforeFullscreenHover.overlayVisible, true)
   assert.equal(result.fullscreenHover.overlayVisible, false)
+  assert.equal(result.collapsedFullscreenHover.overlayVisible, true)
 
   // Wide pure-chat disabled state (still excludes left sidebar)
   assert.equal(result.wideDisabled.overlayVisible, true)

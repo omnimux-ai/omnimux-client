@@ -14,7 +14,9 @@ function readPluginSource(relPath) {
 describe('rightbar non-modal file dropzones call stopPropagation()', () => {
   it('guards social publish composer media drop', () => {
     const src = readPluginSource('omnimux-social/src/client/PublishComposer.jsx');
-    const idx = src.indexOf('onDrop={(e) => {');
+    const zoneIdx = src.indexOf('className="omnimux-social-dropzone"');
+    assert.ok(zoneIdx >= 0, 'PublishComposer dropzone missing');
+    const idx = src.indexOf('onDrop={(e) => {', zoneIdx);
     assert.ok(idx >= 0, 'PublishComposer drop handler missing');
     const snippet = src.slice(idx, idx + 140);
     assert.match(snippet, /e\.preventDefault\(\)/);

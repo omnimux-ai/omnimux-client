@@ -56,7 +56,7 @@
 - 性质：仅对话列内可触发拖放高亮与接收文件；跨列移入右侧工作台立即复位；右侧工作台无论是否调用 `stopPropagation()` 均不会残留遮罩或双投进对话；最左侧导航栏与未认领区域仅静默拦截默认导航且不亮遮罩、不写入附件；非文件拖拽保持原样放行。
 - 属性用例：`plugins/plugins/omnimux/src/client/attachments/useDragDrop.test.ts`
 - 撤回后失败：在内存临时撤回 `useDragDrop.ts` 中 `handleDragEnter` 的 `isConversationDropTarget` 守卫与 `window` 捕获阶段 `drop` 监听后运行 `node --test plugins/plugins/omnimux/src/client/attachments/useDragDrop.test.ts`，退出码 1，`pass 8 / fail 2`，两项业务断言报 `AssertionError`（`actual: true, expected: false`，跨列切换与画布 `stopPropagation()` 释放后拖放状态均滞留）。
-- 恢复后通过：恢复源码并补齐子元素 `dragleave`（`relatedTarget === null` 且 `depth > 1`）防闪烁精修后单独运行同一命令，`pass 11 / fail 0`，退出码 0。
+- 恢复后通过：恢复源码并补齐子元素 `dragleave`（`relatedTarget === null` 且 `depth > 1` 仅在光标越出对话列矩形时立即复位）、`isRightbarFullscreen()` 排除闭合/隐藏会话、以及 `clipDrop.defaultPrevented` 断言后单独运行同一命令，`pass 11 / fail 0`，退出码 0。
 
 ### 窄列局部遮罩几何与真实 Chromium 跨工作区事件流
 
@@ -64,7 +64,7 @@
 - 性质：局部遮罩矩形严格被对话列包含、`z-index` 大于输入座（`10 > 9`）且小于悬浮窗（`60`）、`340px` 窄列命中容器查询（标题 `16px` 无水平溢出）、跨列与画布释放后遮罩归零、右侧未阻断冒泡区域零文件泄漏、最左侧导航栏静默拦截且零遮罩。
 - 属性用例：`plugins/plugins/omnimux/src/client/attachments/drop-zone-routing.e2e.test.js`
 - 撤回后失败：在内存临时撤回 `useDragDrop.ts` 的 `handleDragEnter` 分区守卫与 `window` 捕获阶段 `drop` 监听后运行 `node --test plugins/plugins/omnimux/src/client/attachments/drop-zone-routing.e2e.test.js`，退出码 1，`pass 0 / fail 1`，真实 Chromium 断言报 `AssertionError`（`actual: true, expected: false`）。
-- 恢复后通过：恢复源码并补齐 `dragleave` 防闪烁精修后单独运行同一命令，`pass 1 / fail 0`，退出码 0。
+- 恢复后通过：恢复源码并补齐悬浮窗/全屏态清理活跃遮罩与闭合全屏态不误禁对话拖放断言后单独运行同一命令，`pass 1 / fail 0`，退出码 0。
 
 ### 右侧非模态文件拖放区冒泡隔离
 

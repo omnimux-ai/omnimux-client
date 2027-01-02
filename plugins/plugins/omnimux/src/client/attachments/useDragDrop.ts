@@ -98,7 +98,14 @@ export function isBlockedByModal(doc: Document | undefined = typeof document ===
 
 export function isRightbarFullscreen(doc: Document | undefined = typeof document === 'undefined' ? undefined : document): boolean {
   if (!doc) return false;
-  return doc.querySelector('[data-rightbar-fullscreen], [data-sidebar-right-panel="fullscreen"]') !== null;
+  if (doc.querySelector('[data-rightbar-fullscreen]') !== null) return true;
+  const openFullscreenPanels = doc.querySelectorAll('[data-sidebar-right-panel="fullscreen"][data-sidebar-right-open]');
+  for (const panel of Array.from(openFullscreenPanels)) {
+    if (typeof panel.closest !== 'function' || panel.closest('[hidden]') === null) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -160,6 +167,14 @@ function handleDragOver(event: DragEvent, ctx: DragHandlerContext, doc: Document
   ctx.setDragActive(true);
 }
 
+function isOutsideScopeBounds(event: DragEvent, scope: Element | null | undefined): boolean {
+  if (!scope || typeof scope.getBoundingClientRect !== 'function') return false;
+  const rect = scope.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return false;
+  const { clientX, clientY } = event;
+  return clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom;
+}
+
 function handleDragLeave(
   event: DragEvent,
   ctx: DragHandlerContext,
@@ -175,7 +190,10 @@ function handleDragLeave(
   }
   if (
     event.relatedTarget === null
-    && (event.target === scope || isRootDocumentTarget(event.target, doc) || isLeftViewport(event, win))
+    && (event.target === scope
+      || isRootDocumentTarget(event.target, doc)
+      || isLeftViewport(event, win)
+      || isOutsideScopeBounds(event, scope))
   ) {
     resetDrag(ctx);
     return;

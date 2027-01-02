@@ -1,7 +1,7 @@
 {
   "task": "fix-drop-zone-routing",
   "issue": 1860,
-  "verifiedAt": "2027-01-02T07:49:00Z",
+  "verifiedAt": "2027-01-02T07:54:00Z",
   "runner": "headless-chromium-playwright",
   "mode": "real-production-modules-harness",
   "cases": {

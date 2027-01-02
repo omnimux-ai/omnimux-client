@@ -164,6 +164,28 @@ describe('conversation drop zone scoping', () => {
     assert.equal(isConversationDropTarget(doc.getElementById('conv-scroll'), scope, doc), false);
     frame?.removeAttribute('data-rightbar-fullscreen');
 
+    // Collapsed fullscreen panel (e.g. narrow <768px viewport with rightbar closed) must NOT block Conversation.
+    const rbSession = doc.getElementById('rightbar-session')!;
+    rbSession.setAttribute('data-sidebar-right-panel', 'fullscreen');
+    assert.equal(isConversationDropTarget(doc.getElementById('conv-scroll'), scope, doc), true);
+
+    // Inactive background session hidden with open fullscreen flag must NOT block active Conversation.
+    const hiddenWrapper = doc.createElement('div');
+    hiddenWrapper.setAttribute('hidden', '');
+    const hiddenPanel = doc.createElement('div');
+    hiddenPanel.setAttribute('data-sidebar-right-panel', 'fullscreen');
+    hiddenPanel.setAttribute('data-sidebar-right-open', 'true');
+    hiddenWrapper.appendChild(hiddenPanel);
+    doc.body.appendChild(hiddenWrapper);
+    assert.equal(isConversationDropTarget(doc.getElementById('conv-scroll'), scope, doc), true);
+
+    // Active visible open fullscreen panel MUST block Conversation.
+    rbSession.setAttribute('data-sidebar-right-open', 'true');
+    assert.equal(isConversationDropTarget(doc.getElementById('conv-scroll'), scope, doc), false);
+    rbSession.removeAttribute('data-sidebar-right-open');
+    rbSession.removeAttribute('data-sidebar-right-panel');
+    hiddenWrapper.remove();
+
     const modal = doc.createElement('div');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
@@ -229,6 +251,7 @@ describe('conversation drop zone scoping', () => {
       assert.equal(ctrl.getDragActive(), false);
       const clipDrop = makeDragEvent(ctrl.win, 'drop', { files: [file] });
       clipBin.dispatchEvent(clipDrop.event);
+      assert.equal(clipDrop.event.defaultPrevented, true);
       assert.equal(ctrl.getDragActive(), false);
       assert.equal(ctrl.getDroppedBatches().length, 0);
 
@@ -348,6 +371,20 @@ describe('conversation drop zone scoping', () => {
       assert.equal(ctrl.getDragActive(), true);
 
       ctrl.scope!.dispatchEvent(makeDragEvent(ctrl.win, 'dragleave', { relatedTarget: null }).event);
+      assert.equal(ctrl.getDepth(), 0);
+      assert.equal(ctrl.getDragActive(), false);
+
+      // Leaving a nested child (depth > 1) with null relatedTarget outside scope bounds resets immediately.
+      Object.defineProperty(ctrl.scope!, 'getBoundingClientRect', {
+        value: () => ({ left: 220, right: 560, top: 0, bottom: 800, width: 340, height: 800 }),
+        configurable: true,
+      });
+      conv.dispatchEvent(makeDragEvent(ctrl.win, 'dragenter').event);
+      card.dispatchEvent(makeDragEvent(ctrl.win, 'dragenter').event);
+      assert.equal(ctrl.getDepth(), 2);
+      const outLeave = makeDragEvent(ctrl.win, 'dragleave', { relatedTarget: null });
+      Object.defineProperty(outLeave.event, 'clientX', { value: 640, configurable: true });
+      card.dispatchEvent(outLeave.event);
       assert.equal(ctrl.getDepth(), 0);
       assert.equal(ctrl.getDragActive(), false);
     } finally {

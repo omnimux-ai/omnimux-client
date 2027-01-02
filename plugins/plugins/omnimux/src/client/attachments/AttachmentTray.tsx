@@ -370,6 +370,7 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
     if (current && current.isConnected) return current;
     const resolved = resolveConversationDropRoot(composerAnchorRef.current);
     dropScopeRef.current = resolved;
+    setDropScopeEl((prev) => (prev === resolved ? prev : resolved));
     return resolved;
   }, []);
   const dragActive = useDragDrop({
