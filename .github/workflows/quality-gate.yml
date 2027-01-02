@@ -148,6 +148,7 @@ jobs:
           node --check scripts/verify-decision-research.mjs
           node --check scripts/analyze-lessons-signals.mjs
           node --check scripts/verify-no-cycles.mjs
+          node --check scripts/verify-local-cli-acp-contract.mjs
           node --check packages/host-kit/scripts/bundle.mjs
           node --check packages/host-kit/scripts/client-bundle.mjs
           node --check scripts/verify-host-kit-bundles.mjs
@@ -189,6 +190,8 @@ jobs:
           node --test scripts/release-check.test.mjs
           node scripts/verify-license-consistency.mjs
           node --test scripts/verify-license-consistency.test.mjs
+          node scripts/verify-local-cli-acp-contract.mjs
+          node --test scripts/verify-local-cli-acp-contract.test.mjs
           node scripts/verify-no-cycles.mjs
           node --test scripts/verify-no-cycles.test.mjs
           node --test packages/host-kit/test/ssrf.test.mjs packages/host-kit/test/atomic-write.test.mjs packages/host-kit/test/skills.test.mjs packages/host-kit/test/dsh-home.test.mjs packages/host-kit/test/http.test.mjs packages/host-kit/test/tools.test.mjs packages/host-kit/test/social-cdn.test.mjs packages/host-kit/test/chrome.test.mjs packages/host-kit/test/cdp.test.mjs packages/host-kit/scripts/client-bundle.test.mjs
@@ -295,7 +298,9 @@ jobs:
           node scripts/auto-qa-gate.mjs . --diff --base "$QA_BASE" --json --output "$GITHUB_WORKSPACE/.workbuddy/evidence/auto-qa-report.json"
 
       - name: Verify protected session prefill handoff
-        run: node --test plugins/omnimux/src/client/session-prefill/*.test.js
+        run: |
+          node --test plugins/omnimux/src/client/session-prefill/*.test.js
+          node --test plugins/omnimux/src/agents/acp-channel-contract.test.js
 
       - name: Run regression tests
         run: |

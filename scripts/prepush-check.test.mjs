@@ -41,6 +41,7 @@ test('buildGatePlan covers every fast pre-push gate and references existing scri
     'doc-lint',
     'plugin-agent-tools',
     'agent-tools-schema-lint',
+    'static:verify-local-cli-acp-contract',
     'agents-and-governance',
   ]) {
     assert.ok(ids.includes(required), `missing required gate: ${required}`)

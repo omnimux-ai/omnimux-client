@@ -80,6 +80,11 @@ export const KNOWN_AGENTS = Object.freeze([
       args: Object.freeze(['--acp', '--chat-recording=false', '--safe-mode', '--approval-mode=plan', '--max-tool-calls=0']),
       legacyModelConfigId: 'model',
       allowUnverifiedAuth: true,
+      sessionMode: 'stateless-replay',
+      defaultContextWindow: 128_000,
+      maxPromptBytes: 256 * 1024,
+      cleanupPolicy: Object.freeze({ idleTimeoutMs: 10 * 60_000, killProcessGroup: true }),
+      security: Object.freeze({ allowNativeFs: false, allowNativeTerminal: false, safeModeEnforced: true }),
     }),
     auth: Object.freeze({
       kind: 'config',
@@ -121,6 +126,11 @@ export const KNOWN_AGENTS = Object.freeze([
       args: Object.freeze(['acp']),
       safeModes: Object.freeze(['ask', 'plan']),
       requireSafeMode: true,
+      sessionMode: 'stateless-replay',
+      defaultContextWindow: 128_000,
+      maxPromptBytes: 256 * 1024,
+      cleanupPolicy: Object.freeze({ idleTimeoutMs: 10 * 60_000, killProcessGroup: true }),
+      security: Object.freeze({ allowNativeFs: false, allowNativeTerminal: false, safeModeEnforced: true }),
     }),
   },
   {
@@ -134,6 +144,13 @@ export const KNOWN_AGENTS = Object.freeze([
       providerId: 'antigravity-cli',
       args: Object.freeze(['acp', '--sandbox']),
       safeModes: Object.freeze(['ask', 'plan', 'planning']),
+      sessionMode: 'stateless-replay',
+      // Conservative working budget so DSH compaction triggers before vendor limits.
+      defaultContextWindow: 110_000,
+      // Keep strictly below Antigravity CLI's ~192 KiB silent tail-truncation limit.
+      maxPromptBytes: 180 * 1024,
+      cleanupPolicy: Object.freeze({ idleTimeoutMs: 10 * 60_000, killProcessGroup: true }),
+      security: Object.freeze({ allowNativeFs: false, allowNativeTerminal: false, safeModeEnforced: true }),
     }),
   },
   {
@@ -150,6 +167,11 @@ export const KNOWN_AGENTS = Object.freeze([
       providerId: 'grok-cli',
       args: Object.freeze(['--no-auto-update', '--permission-mode', 'plan', '--sandbox', 'enabled', '--no-subagents', 'agent', '--no-leader', 'stdio']),
       safeModes: Object.freeze(['plan']),
+      sessionMode: 'stateless-replay',
+      defaultContextWindow: 128_000,
+      maxPromptBytes: 256 * 1024,
+      cleanupPolicy: Object.freeze({ idleTimeoutMs: 10 * 60_000, killProcessGroup: true }),
+      security: Object.freeze({ allowNativeFs: false, allowNativeTerminal: false, safeModeEnforced: true }),
     }),
   },
 ])

@@ -5,7 +5,7 @@ type: "contract"
 status: "living"
 authority: "L1"
 date: "2026-11-24"
-updated: "2026-12-24"
+updated: "2027-01-02"
 ---
 
 # 本机 CLI 接入
@@ -65,3 +65,49 @@ Cursor Agent、Antigravity CLI 和 Grok Build 的登录由厂商 CLI 完成。ma
 首次引导中已下架的显式模型保留为不可选状态，提交后提示重选。普通文字工具设置在所选模型移出目录后显示 CLI 默认选项，用户可保存。断开线路只移除主聊天的模型。旧档案的 Qwen 连接继续有效。 [品牌能力](../../plugins/omnimux/src/agents/cli-registry.js) [ACP 适配器](../../plugins/omnimux/src/agents/acp-cli.js)
 
 从仓库根运行 `corepack pnpm --filter omnimux test` 验证启动、授权和连接状态。 [启动回归验收](../../../specs/fix-cli-launch-composer-readiness.spec.md#验收) [品牌接入验收](../../../specs/local-cli-brand-parity.spec.md#验收) [推理等级回归验收](../../../specs/fix-cli-reasoning-efforts.spec.md#验收标准)
+
+## 有状态本地 ACP 模型通道契约
+
+本节为走官方本机 CLI 协议（ACP）的主聊天模型通道（`antigravity`、`cursor`、`grok`、`qwen`）的唯一权威契约。演化背景、对标证据与隔离 Dev 真机验收清单见 [有状态本地 CLI（ACP）模型通道第 0 步治理基线](../../../specs/acp-stateful-channel-governance.spec.md)。
+
+### 当前已实现（第 0 步治理基线）
+
+- **统一声明式注册表**：[cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 为每个 ACP 品牌声明以下只读治理字段（零运行时行为变更，当前 `sessionMode` 均为 `stateless-replay`）：
+
+| 品牌 ID | providerId | 当前会话模式 | `defaultContextWindow` | `maxPromptBytes` | 闲置回收与进程组清理 | 原生能力与安全模式 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qwen` | `qwen-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
+| `cursor` | `cursor-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，强制安全模式 |
+| `antigravity` | `antigravity-cli` | `stateless-replay` | `110000` | `184320`（180 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
+| `grok` | `grok-cli` | `stateless-replay` | `128000` | `262144`（256 KiB） | 10 分钟，强制杀进程组 | 禁原生 fs/terminal，启用安全模式 |
+
+- **Antigravity 180 KiB 护栏依据**：Antigravity 官方 CLI 在单条输入超过约 192 KiB 时会从末尾静默截断，多轮刷新全量技能目录时容易丢失用户最新提问；注册表强制将 `antigravity` 的 `maxPromptBytes` 封顶在 `184320` 字节（180 KiB），并声明保守上下文容量 `110000` 供后续自动压缩提前介入。
+- **静态门禁**：[verify-local-cli-acp-contract.mjs](../../scripts/verify-local-cli-acp-contract.mjs) 已接入本地推前预检与云端必过流水线，校验注册表必填字段与数值范围、Antigravity `<= 180 KiB` 封顶、本文档覆盖全部已登记品牌及状态标注、适配器禁止声明原生 `fs`/`terminal` 能力并保留 `MAX_PROTOCOL_BYTES` 与进程组清理、以及契约测试零 `skip` 且动态遍历 `KNOWN_AGENTS`。
+- **可执行契约测试**：[acp-channel-contract.test.js](../../plugins/omnimux/src/agents/acp-channel-contract.test.js) 内置 192 KiB 静默尾部截断模拟夹具（复现 229 → 197 → 183 多轮技能目录刷新场景），验证品牌元数据完整性、敌对原生能力拒绝、正常完成与中途取消后的进程及临时目录清理，并按 `sessionMode === 'stateful-delta'` 预留第 1 期增量与容量断言入口。
+
+### 规划中（第 1 期：有状态连续对话与防截断）
+
+1. **进程与会话所有权**：同一会话复用常驻 ACP 进程与外部 `sessionId`，按 `cleanupPolicy.idleTimeoutMs` 闲置回收；禁止每轮新建并丢弃临时会话；退出或异常时按进程组清理整个子进程树，禁止孤儿进程。
+2. **只发增量与快照去重**：维护 Turn-1/Turn-N 发送游标，后续轮次仅投递新增消息；系统指令仅在 `session/new` 时附加一次并在恢复时跳过，重复刷新的技能目录与环境快照去重。
+3. **上下文容量上报与前置保护**：适配器向 DSH 上报有效 `contextWindow`（以注册表 `defaultContextWindow` 为兜底基线）以触发自动压缩；发送前校验 `maxPromptBytes`，超限时优先压缩或裁剪最老完整轮次，严禁截断用户最新提问。
+4. **持久化恢复与失败回滚**：按会话持久化外部 `sessionId`，重启或回收后优先轻量恢复（`session/resume` / `session/load`），失联时自动降级为受控交接摘要 + `session/new`；模型尚未输出即取消或失败时必须回滚发送游标，避免丢消息或重复投递。
+5. **跨模型切换与撤回同步**：同一会话在云端模型与本地 ACP 代理之间切换或撤回历史重试时，必须识别历史分叉并作废旧外部会话，使用受控摘要重新对齐。
+6. **主机边界与零敏感日志**：Host 主线程禁止同步文件 I/O，异步交接带作用域与代际取消，凭据与令牌不得写入日志或错误消息。
+7. **统一注册表扩展**：新增同类本地 ACP 品牌只允许在 [cli-registry.js](../../plugins/omnimux/src/agents/cli-registry.js) 补齐声明字段，禁止在业务层散落品牌特判。
+
+### 规划中（第 2 期：主聊天本地工具桥与多模态）
+
+- 维持 `security.allowNativeFs === false` 与 `security.allowNativeTerminal === false`，主聊天业务工具仅通过带鉴权的本地回环 MCP 桥回流 DSH 统一权限审批与 `runtime-guard.js`，补齐图片输入能力，并评估与 `omnimux-bots` 有状态本地代理运行时收敛。
+
+### 契约测试矩阵（8 类必测项）
+
+1. 品牌元数据与 Antigravity 180 KiB 封顶校验（第 0 步已落地）。
+2. 192 KiB 尾部静默截断反向对照复现（第 0 步已落地）。
+3. 敌对 `fs/*`、`terminal/*` 与越权 `session/request_permission` 拒绝（第 0 步已落地）。
+4. 正常完成与中途取消后的进程树与临时目录清理（第 0 步已落地）。
+5. 多轮增量投递与技能目录刷新去重（第 1 期切换 `stateful-delta` 后强制激活）。
+6. 真实 DSH 会话与自动压缩联调，验证不再跳过压缩（第 1 期）。
+7. 进程崩溃、闲置回收、重启恢复与失联降级，以及未输出取消的游标回滚（第 1 期）。
+8. 云端模型与 ACP 代理往返切换、撤回分叉重对齐与 MCP 审批回流（第 1/2 期）。
+
+验证命令：从仓库根运行 `node plugins/scripts/verify-local-cli-acp-contract.mjs` 与 `node --test plugins/scripts/verify-local-cli-acp-contract.test.mjs plugins/plugins/omnimux/src/agents/acp-channel-contract.test.js`。
