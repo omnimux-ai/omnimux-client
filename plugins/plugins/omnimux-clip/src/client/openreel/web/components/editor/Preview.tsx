@@ -5741,12 +5741,12 @@ export const Preview: React.FC = () => {
                 }
               }
             } catch (error) {
+              input[Symbol.dispose]?.();
               if (!isActive) return;
               console.error(
                 "[Preview] Frame error:",
                 formatMultiTrackFrameError(error, "single-clip"),
               );
-              input[Symbol.dispose]?.();
               pause();
             }
           };
@@ -6145,6 +6145,7 @@ export const Preview: React.FC = () => {
                 imageBitmapCacheRef.current,
                 clip.id,
                 bitmap,
+                (key) => (inFlightImagePinnedCountsRef.current.get(key) ?? 0) > 0,
               );
               if (stored === "rejected") {
                 bitmap.close();
@@ -6893,6 +6894,9 @@ export const Preview: React.FC = () => {
                     ),
                   );
                 } else {
+                  if ((inFlightImagePinnedCountsRef.current.get(clip.id) ?? 0) === 0) {
+                    imageBitmapCacheRef.current.delete(clip.id);
+                  }
                   cachedBitmap = undefined;
                 }
               }
@@ -6929,7 +6933,14 @@ export const Preview: React.FC = () => {
                       clip.id,
                       imageBitmapCacheRef.current,
                     );
-                    const stored = imageBitmapCacheRef.current.set(clip.id, decoded);
+                    let stored = false;
+                    try {
+                      stored = imageBitmapCacheRef.current.set(clip.id, decoded);
+                    } catch (setError) {
+                      releasePin();
+                      decoded.close();
+                      throw setError;
+                    }
                     if (stored) {
                       framePinReleases.push(releasePin);
                       cachedBitmap = decoded;
@@ -6948,15 +6959,25 @@ export const Preview: React.FC = () => {
                 }
               }
               if (cachedBitmap && hasDrawableDimensions(cachedBitmap)) {
-                const processed = clipNeedsFrameProcessing(clip.id, clip)
-                  ? await applyEffectsToFrame(clip.id, cachedBitmap, { clip, time: currentPlayhead })
-                  : cachedBitmap;
+                let pendingOwned = ownsCachedBitmap ? cachedBitmap : null;
+                let processed: ImageBitmap;
+                try {
+                  processed = clipNeedsFrameProcessing(clip.id, clip)
+                    ? await applyEffectsToFrame(clip.id, cachedBitmap, { clip, time: currentPlayhead })
+                    : cachedBitmap;
+                } catch (effectError) {
+                  pendingOwned?.close();
+                  pendingOwned = null;
+                  throw effectError;
+                }
                 if (!isActive) {
                   if (processed !== cachedBitmap) processed.close();
-                  if (ownsCachedBitmap) cachedBitmap.close();
+                  pendingOwned?.close();
+                  pendingOwned = null;
                   continue;
                 }
-                const ownedSource = ownsCachedBitmap ? cachedBitmap : null;
+                const ownedSource = pendingOwned;
+                pendingOwned = null;
                 imageClipFrames.push({ clip, transform, frame: processed, cleanup: () => {
                   if (processed !== cachedBitmap) processed.close();
                   ownedSource?.close();
@@ -7132,11 +7153,13 @@ export const Preview: React.FC = () => {
               const gpuLayers: GPULayer[] = [];
 
               for (const { originalIndex } of allRenderableTracks) {
+                if (!isActive) break;
                 const trackFrames = validFrames.filter(
                   (frame) =>
                     clipToTrackIndex.get(frame.clip.id) === originalIndex,
                 );
                 for (const { transform, frame } of trackFrames) {
+                  if (!isActive) break;
                   const gpuFrame = await createGpuLayerBitmap(frame);
                   if (!gpuFrame) continue;
                   if (gpuFrame.owned) tempBitmaps.push(gpuFrame.bitmap);

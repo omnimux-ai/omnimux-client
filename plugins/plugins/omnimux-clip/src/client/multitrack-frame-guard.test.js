@@ -193,14 +193,23 @@ describe('multi-track preview frame DOMException guards', () => {
     const crossRealm = { name: 'AbortError', message: '[object DOMException]' }
     assert.equal(formatMultiTrackFrameError(crossRealm, 'composite'), 'stage=composite AbortError')
 
+    const chromiumDrawImageErr = new DOMException(
+      "Failed to execute 'drawImage' on 'CanvasRenderingContext2D': The image argument is a canvas element with a width or height of 0.",
+      'InvalidStateError',
+    )
+    const chromiumFormatted = formatMultiTrackFrameError(chromiumDrawImageErr, 'present')
+    assert.ok(chromiumFormatted.includes('with a width or height of 0.'), chromiumFormatted)
+
     const sensitive = new DOMException(
-      'Cannot decode /home/demo/media/sample.mp4 from blob:https://example.invalid/token-123',
+      'Cannot decode path:/home/demo/media/sample.mp4 from blob:https://example.invalid/token-123 ws://example.invalid/live C:/demo/file.mp4',
       'NotReadableError',
     )
     const redacted = formatMultiTrackFrameError(sensitive, 'image-decode')
     assert.ok(redacted.includes('NotReadableError'), redacted)
     assert.ok(!redacted.includes('/home/demo/media/sample.mp4'), redacted)
     assert.ok(!redacted.includes('blob:'), redacted)
+    assert.ok(!redacted.includes('ws://'), redacted)
+    assert.ok(!redacted.includes('C:/demo/file.mp4'), redacted)
     assert.ok(redacted.includes('[redacted]'), redacted)
 
     assert.equal(formatMultiTrackFrameError(null, 'present'), 'stage=present UnknownError')
@@ -324,6 +333,27 @@ describe('multi-track preview frame DOMException guards', () => {
     assert.equal(storeBitmapWithoutOverwrite(cache, 'clip-huge', huge), 'rejected')
     assert.equal(huge.closed, false)
     huge.close()
+
+    // Unpinned dead 0x0 cache entry may be replaced by a healthy bitmap, whereas a pinned dead entry is preserved.
+    cache.setBudget(4096)
+    const dead = createFakeBitmap(32, 32)
+    assert.equal(storeBitmapWithoutOverwrite(cache, 'clip-dead', dead), 'stored')
+    dead.close()
+    const releaseDeadPin = pinCacheKey(pinnedCounts, 'clip-dead', cache)
+    const blockedReplacement = createFakeBitmap(32, 32)
+    assert.equal(
+      storeBitmapWithoutOverwrite(cache, 'clip-dead', blockedReplacement, (key) => (pinnedCounts.get(key) ?? 0) > 0),
+      'kept-existing',
+    )
+    assert.equal(blockedReplacement.closeCount, 1)
+    releaseDeadPin()
+    const healthyReplacement = createFakeBitmap(32, 32)
+    assert.equal(
+      storeBitmapWithoutOverwrite(cache, 'clip-dead', healthyReplacement, (key) => (pinnedCounts.get(key) ?? 0) > 0),
+      'stored',
+    )
+    assert.equal(healthyReplacement.closed, false)
+    cache.clear()
   })
 
   it('wires all guards into Preview.tsx multi-track and single-clip playback paths', () => {
@@ -343,7 +373,17 @@ describe('multi-track preview frame DOMException guards', () => {
     assert.ok(previewSource.includes('framePinReleases.pop()?.()'), 'expected finally pin release cleanup')
     assert.ok(!previewSource.includes('console.error("[Preview] Multi-track frame error:", error);'), 'must not log raw DOMException')
     assert.ok(previewSource.includes('formatMultiTrackFrameError(error, frameStage)'), 'expected formatted multi-track error log')
-    assert.ok(previewSource.includes('if (!isActive) return;\n          console.error("[Preview] Multi-track frame error:"'), 'expected stale-session guard before multi-track catch cleanup')
+    assert.match(
+      previewSource,
+      /if\s*\(!isActive\)\s*return;\s*console\.error\(\s*"\[Preview\] Multi-track frame error:"/,
+      'expected stale-session guard before multi-track catch cleanup',
+    )
+    assert.match(
+      previewSource,
+      /input\[Symbol\.dispose\]\?\.\(\);\s*if\s*\(!isActive\)\s*return;\s*console\.error\(\s*"\[Preview\] Frame error:"/,
+      'expected single-clip catch to dispose input before !isActive return',
+    )
+    assert.ok(previewSource.includes('let pendingOwned = ownsCachedBitmap ? cachedBitmap : null;'), 'expected owned oversized bitmap cleanup on effect error')
     assert.ok(previewSource.includes('formatMultiTrackFrameError(error, "single-clip")'), 'expected sibling single-clip error formatting')
   })
 })

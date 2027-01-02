@@ -31,7 +31,7 @@
 - 性质：`drawFrameWithTransform` 与 `createGpuLayerBitmap` 对不可绘源安全跳过且不抛异常；`ensureDrawableCanvasSize` 仅返回正尺寸或 `null`；`pinCacheKey` 与 `storeBitmapWithoutOverwrite` 保护活跃位图不被预热覆盖或提前驱逐；`formatMultiTrackFrameError` 输出阶段与错误名并脱敏路径/URL，不产生 `[object DOMException]`；`Preview.tsx` 过期会话不误清理新会话缓存且在 `finally` 释放资源。
 - 属性用例：`plugins/plugins/omnimux-clip/src/client/multitrack-frame-guard.test.js`
 - 撤回后失败：在内存临时撤回 `canvas-renderers.ts` 零尺寸/空裁剪守卫、`multitrack-frame-guard.ts` 关键判断及 `Preview.tsx` 错误日志守卫后运行 `node --test src/client/multitrack-frame-guard.test.js`，退出码 1，`6` 项业务断言全部失败（`AssertionError` 含 `expected { width: 1280, height: 720 } actual { width: 0, height: 0 }`、`InvalidStateError: The image argument is a canvas element with a width or height of 0.`、`[object DOMException]`、`expected null actual { bitmap, owned: true }`、`expected 'kept-existing' actual 'stored'`、`must not log raw DOMException`）。
-- 恢复后通过：恢复源码后运行同一命令 `node --test src/client/multitrack-frame-guard.test.js`，6/6 通过，退出码 0。
+- 恢复后通过：恢复源码并合入独立评审修复（`startPlaybackForClip` `!isActive` 前释放 `input`、超大静帧 `applyEffectsToFrame` 抛错释放、`MAX_ERROR_MESSAGE_CHARS=240` 与扩展脱敏规则、未固定 `0x0` 缓存死条目清理与替换、`cache.set` 抛错回滚 pin 与关闭位图）后运行同一命令 `node --test src/client/multitrack-frame-guard.test.js`，6/6 通过，退出码 0。
 
 ## 兄弟路径排查
 

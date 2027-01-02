@@ -12,15 +12,16 @@ export interface GpuLayerBitmapResult {
 
 export type StoreBitmapResult = "stored" | "kept-existing" | "rejected";
 
-const MAX_ERROR_MESSAGE_CHARS = 120;
+const MAX_ERROR_MESSAGE_CHARS = 240;
 const MAX_ERROR_NAME_CHARS = 48;
 const MAX_STAGE_CHARS = 32;
 
 const REDACT_PATTERNS = [
-  /\b(?:file|https?):\/\/[^\s"'<>)]+/gi,
+  /\b[a-z][a-z0-9+.-]*:\/\/[^\s"'<>)]+/gi,
   /\b(?:blob|data):[^\s"'<>)]+/gi,
-  /[A-Za-z]:\\[^\s"'<>)]+/g,
-  /(?:^|[\s("'=])\/(?:[^\s/"'<>)]+\/)+[^\s/"'<>)]*/g,
+  /\\\\[^\s\\"'<>)]+\\[^\s"'<>)]+/g,
+  /[A-Za-z]:[\\/][^\s"'<>)]+/g,
+  /(?:^|[\s("'=:\[{])\/(?:[^\s/"'<>)]+\/)+[^\s/"'<>)]*/g,
 ];
 
 function safeCloseBitmap(bitmap: { close?: () => void } | null | undefined): void {
@@ -45,9 +46,18 @@ function sanitizeErrorMessage(raw: string): string {
   }
   for (const pattern of REDACT_PATTERNS) {
     text = text.replace(pattern, (match) => {
-      const lead = match.startsWith(" ") || match.startsWith("(") || match.startsWith('"') || match.startsWith("'") || match.startsWith("=")
-        ? match.slice(0, 1)
-        : "";
+      const first = match.slice(0, 1);
+      const lead =
+        first === " " ||
+        first === "(" ||
+        first === '"' ||
+        first === "'" ||
+        first === "=" ||
+        first === ":" ||
+        first === "[" ||
+        first === "{"
+          ? first
+          : "";
       return `${lead}[redacted]`;
     });
   }
@@ -147,15 +157,18 @@ export function pinCacheKey(
 }
 
 /**
- * Inserts a decoded bitmap only when no cached entry already occupies `clipId`,
- * preventing background warmup from replacing and closing a live frame's bitmap.
+ * Inserts a decoded bitmap unless a live (or pinned) entry already occupies
+ * `clipId`, preventing background warmup from replacing and closing a bitmap
+ * held by an active frame while still allowing recovery of dead 0x0 entries.
  */
 export function storeBitmapWithoutOverwrite(
   cache: PreviewBitmapCache,
   clipId: string,
   bitmap: ImageBitmap,
+  isPinned?: (key: string) => boolean,
 ): StoreBitmapResult {
-  if (cache.has(clipId)) {
+  const existing = cache.peek(clipId);
+  if (existing && (hasDrawableDimensions(existing) || isPinned?.(clipId))) {
     safeCloseBitmap(bitmap);
     return "kept-existing";
   }
