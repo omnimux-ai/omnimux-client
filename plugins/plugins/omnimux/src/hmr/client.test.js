@@ -463,3 +463,138 @@ test('unmount while prefetch rejects does not log teardown error', async t => {
   assert.deepEqual(f.errors, [])
   assert.deepEqual(f.trace, ['invalidate:omnimux-assets:v2'])
 })
+
+test('hub self-reload failure after old driver disposal is still logged', async t => {
+  const f = multiPluginFixture(t, ['omnimux'])
+  const entry = f.entries.at(0)
+  entry.refresh = async () => {
+    f.dispose()
+    throw new Error('replacement factory crashed')
+  }
+  f.mount()
+  f.rebuilt('omnimux', 'v2')
+  await settle()
+
+  assert.ok(f.errors.some(error => String(error).includes('omnimux: HMR reload failed for omnimux')))
+  assert.ok(f.errors.some(error => String(error).includes('replacement factory crashed')))
+})
+
+test('transient unavailable probe without disconnect retries reconcile to recover the invalidated revision', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = multiPluginFixture(t, ['omnimux-assets'])
+  let attempts = 0
+  const basePrefetch = f.ctx.modules.prefetch
+  f.ctx.modules.prefetch = async id => {
+    attempts += 1
+    if (attempts === 1) throw bundleLoadError(id, 'v2')
+    return basePrefetch(id)
+  }
+  let hostUnavailable = true
+  f.setFetch(async () => (
+    hostUnavailable
+      ? { ok: false, status: 503 }
+      : { ok: true, status: 200, json: async () => ({ epoch: 'host-1', entries: [{ id: 'omnimux-assets', rev: 'v2' }] }) }
+  ))
+  f.mount()
+  f.rebuilt('omnimux-assets', 'v2')
+  await settle()
+  assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.trace, ['invalidate:omnimux-assets:v2'])
+
+  hostUnavailable = false
+  t.mock.timers.tick(1500)
+  await settle()
+
+  assert.deepEqual(f.errors, [])
+  assert.equal(attempts, 2)
+  assert.deepEqual(f.trace, [
+    'invalidate:omnimux-assets:v2',
+    'invalidate:omnimux-assets:v2',
+    'prefetch:omnimux-assets',
+    'unregister',
+    'refresh:omnimux-assets',
+  ])
+})
+
+test('persistent 404 without disconnect surfaces snapshot error after retry delay', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = multiPluginFixture(t, ['omnimux-assets'])
+  f.ctx.modules.prefetch = async () => { throw bundleLoadError('omnimux-assets', 'v2') }
+  f.setFetch(async () => ({ ok: false, status: 404 }))
+  f.mount()
+  f.rebuilt('omnimux-assets', 'v2')
+  await settle()
+  assert.deepEqual(f.errors, [])
+
+  t.mock.timers.tick(1500)
+  await settle()
+
+  assert.ok(f.errors.some(error => String(error).includes('HMR snapshot HTTP 404')))
+})
+
+test('disconnect aborts a stalled availability probe that ignores signal and unblocks reconnect reloads', async t => {
+  const f = multiPluginFixture(t, ['omnimux-assets'])
+  let probeSignalAborted = false
+  let failAssets = true
+  const basePrefetch = f.ctx.modules.prefetch
+  f.ctx.modules.prefetch = async id => {
+    if (failAssets) throw bundleLoadError(id, 'v2')
+    return basePrefetch(id)
+  }
+  f.setFetch((_url, init) => {
+    init?.signal?.addEventListener('abort', () => { probeSignalAborted = true }, { once: true })
+    return new Promise(() => {})
+  })
+  f.mount()
+  f.rebuilt('omnimux-assets', 'v2')
+  await settle()
+
+  f.events.emit('omnimux:disconnected')
+  await settle()
+  assert.equal(probeSignalAborted, true)
+
+  failAssets = false
+  f.setFetch(null)
+  f.setSnapshot({ epoch: 'host-1', entries: [{ id: 'omnimux-assets', rev: 'v2' }] })
+  f.events.emit('omnimux:connected')
+  await settle()
+
+  assert.deepEqual(f.errors, [])
+  assert.ok(f.trace.includes('refresh:omnimux-assets'))
+})
+
+test('real 1500ms availability probe timeout preserves genuine HMR reload error', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = multiPluginFixture(t, ['omnimux-assets'])
+  f.ctx.modules.prefetch = async () => { throw bundleLoadError('omnimux-assets', 'v2') }
+  f.setFetch((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener('abort', () => {
+      reject(Object.assign(new Error('probe timed out'), { name: 'AbortError' }))
+    }, { once: true })
+  }))
+  f.mount()
+  f.rebuilt('omnimux-assets', 'v2')
+  await settle()
+  assert.deepEqual(f.errors, [])
+
+  t.mock.timers.tick(1500)
+  await settle()
+
+  assert.ok(f.errors.some(error => String(error).includes('omnimux: HMR reload failed for omnimux-assets')))
+})
+
+test('healthy mount triggers initial reconcile and skips errors once disconnected', async t => {
+  const f = multiPluginFixture(t, ['omnimux-assets'])
+  f.events.isHealthy = () => true
+  f.setSnapshot({ epoch: 'host-1', entries: [{ id: 'omnimux-assets', rev: 'v2' }] })
+  f.mount()
+  await settle()
+
+  assert.deepEqual(f.errors, [])
+  assert.deepEqual(f.trace, [
+    'invalidate:omnimux-assets:v2',
+    'prefetch:omnimux-assets',
+    'unregister',
+    'refresh:omnimux-assets',
+  ])
+})
