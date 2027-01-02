@@ -18,7 +18,16 @@ import { platformForHost } from '../platform/registry.ts'
 import { BRIDGE_MESSAGE, CONTENT_MESSAGE_SOURCE, TIMING } from './media-hover/messages.ts'
 import { BRAND_GHOST_PATH } from './media-hover/overlay-icons.ts'
 import type { HoveredMedia } from './media-hover/types.ts'
-import { FEATURE_FLAG, readFlag, readFlagSync, subscribeFlag } from '../feature-flags.ts'
+import {
+  FAB_VISIBILITY_DEFAULT,
+  addFabHiddenHost,
+  normalizeFabSiteHost,
+  readFabHiddenHosts,
+  readFabVisibilityMode,
+  shouldShowFab,
+  subscribeFabVisibility,
+  type FabVisibilityMode,
+} from '../fab-visibility.ts'
 import {
   safeAddChromeListener,
   safeGetRuntimeUrl,
@@ -115,7 +124,7 @@ export function initFabCompanion(): void {
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", sans-serif;
       }
 
-      /* Squircle micro-3D floating action button (FAB) · 对齐推特官方浮标规格 */
+      /* Squircle micro-3D floating action button (FAB) aligned to X drawer column */
       .omnimux-fab {
         position: fixed;
         box-sizing: border-box;
@@ -160,14 +169,150 @@ export function initFabCompanion(): void {
         opacity: 0;
         transform: scale(0.6);
         pointer-events: none;
+        visibility: hidden;
       }
 
-      .omnimux-fab svg {
+      .omnimux-fab svg.omnimux-fab-brand {
         width: 32px;
         height: 32px;
         fill: currentColor;
         pointer-events: none;
         display: block;
+      }
+
+      /* Opaque hover/focus dismiss trigger; zero backdrop-filter */
+      .omnimux-fab-dismiss {
+        position: absolute;
+        top: -6px;
+        right: -6px;
+        width: 20px;
+        height: 20px;
+        padding: 0;
+        border-radius: 999px;
+        border: 1px solid #3f3f46;
+        background: #18181b;
+        color: #f4f4f5;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+        box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+        transition: opacity var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)),
+                    background-color var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
+      }
+
+      .omnimux-fab-dismiss svg {
+        width: 10px;
+        height: 10px;
+        pointer-events: none;
+        display: block;
+      }
+
+      .omnimux-fab:hover .omnimux-fab-dismiss,
+      .omnimux-fab:focus-within .omnimux-fab-dismiss,
+      .omnimux-fab.menu-open .omnimux-fab-dismiss {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .omnimux-fab-dismiss:hover {
+        background: #27272a;
+      }
+
+      .omnimux-fab-dismiss:focus-visible {
+        outline: 2px solid #ffffff;
+        outline-offset: 1px;
+      }
+
+      /* L2 opaque quick menu: never uses backdrop-filter */
+      .omnimux-fab-quick-menu {
+        position: fixed;
+        box-sizing: border-box;
+        min-width: 176px;
+        max-width: min(240px, calc(100vw - 20px));
+        padding: 5px;
+        border-radius: 12px;
+        border: 1px solid #2e2e32;
+        background: #18181b;
+        color: #f4f4f5;
+        box-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        z-index: 2147483647;
+      }
+
+      .omnimux-fab-quick-menu[hidden] {
+        display: none;
+      }
+
+      .omnimux-fab-quick-menu-item {
+        width: 100%;
+        box-sizing: border-box;
+        border: none;
+        background: transparent;
+        color: inherit;
+        border-radius: 8px;
+        padding: 8px 10px;
+        text-align: left;
+        cursor: pointer;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 560;
+        line-height: 1.3;
+      }
+
+      .omnimux-fab-quick-menu-item:hover,
+      .omnimux-fab-quick-menu-item:focus-visible {
+        background: #27272a;
+        outline: none;
+      }
+
+      .omnimux-fab-quick-menu-sub {
+        font-size: 11px;
+        font-weight: 450;
+        color: #a1a1aa;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      @media (prefers-color-scheme: light) {
+        .omnimux-fab-dismiss {
+          border-color: #d4d4d8;
+          background: #ffffff;
+          color: #18181b;
+          box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+        }
+
+        .omnimux-fab-dismiss:hover {
+          background: #f3f4f6;
+        }
+
+        .omnimux-fab-dismiss:focus-visible {
+          outline-color: #18181b;
+        }
+
+        .omnimux-fab-quick-menu {
+          border-color: #e5e7eb;
+          background: #ffffff;
+          color: #111827;
+          box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
+        }
+
+        .omnimux-fab-quick-menu-item:hover,
+        .omnimux-fab-quick-menu-item:focus-visible {
+          background: #f3f4f6;
+        }
+
+        .omnimux-fab-quick-menu-sub {
+          color: #6b7280;
+        }
       }
 
       /* YouMind-style compact workstation container (430px width) */
@@ -238,10 +383,25 @@ export function initFabCompanion(): void {
       }
     </style>
 
-    <div id="omnimux-fab-btn" class="omnimux-fab" title="OmniMux 浏览器助手（可拖拽移动，点击展开）">
-      <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
+    <div id="omnimux-fab-btn" class="omnimux-fab" title="OmniMux 浏览器助手（可拖拽移动，点击展开，右键隐藏）">
+      <svg class="omnimux-fab-brand" viewBox="0 0 24 24" width="32" height="32" fill="currentColor" fill-rule="evenodd" aria-hidden="true" focusable="false">
         <path d="${BRAND_GHOST_PATH}"/>
       </svg>
+      <button id="omnimux-fab-dismiss-btn" class="omnimux-fab-dismiss" type="button" aria-label="隐藏悬浮球" aria-haspopup="menu" aria-expanded="false">
+        <svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" focusable="false">
+          <path d="M3 3l6 6M9 3l-6 6"/>
+        </svg>
+      </button>
+    </div>
+
+    <div id="omnimux-fab-quick-menu" class="omnimux-fab-quick-menu" role="menu" hidden>
+      <button id="omnimux-fab-hide-page" class="omnimux-fab-quick-menu-item" role="menuitem" type="button">
+        <span id="omnimux-fab-hide-page-label">本次隐藏</span>
+      </button>
+      <button id="omnimux-fab-hide-site" class="omnimux-fab-quick-menu-item" role="menuitem" type="button">
+        <span id="omnimux-fab-hide-site-label">在此网站隐藏</span>
+        <span id="omnimux-fab-hide-site-host" class="omnimux-fab-quick-menu-sub"></span>
+      </button>
     </div>
 
     <div id="omnimux-workstation" class="omnimux-workstation-container" role="dialog" aria-label="OmniMux 工作台">
@@ -250,36 +410,168 @@ export function initFabCompanion(): void {
   `
 
   const fab = shadow.getElementById('omnimux-fab-btn') as HTMLElement
+  const dismissBtn = shadow.getElementById('omnimux-fab-dismiss-btn') as HTMLButtonElement
+  const quickMenu = shadow.getElementById('omnimux-fab-quick-menu') as HTMLElement
+  const hidePageBtn = shadow.getElementById('omnimux-fab-hide-page') as HTMLButtonElement
+  const hidePageLabel = shadow.getElementById('omnimux-fab-hide-page-label') as HTMLElement
+  const hideSiteBtn = shadow.getElementById('omnimux-fab-hide-site') as HTMLButtonElement
+  const hideSiteLabel = shadow.getElementById('omnimux-fab-hide-site-label') as HTMLElement
+  const hideSiteHost = shadow.getElementById('omnimux-fab-hide-site-host') as HTMLElement
   const workstation = shadow.getElementById('omnimux-workstation') as HTMLElement
   const iframe = shadow.getElementById('omnimux-panel-iframe') as HTMLIFrameElement
 
   let isExpanded = false
+  let isQuickMenuOpen = false
+  let currentManualLocale: unknown = undefined
+
+  function resolveFabLocale(storedManual?: unknown): 'zh' | 'en' {
+    if (storedManual === 'zh' || storedManual === 'en') return storedManual
+    try {
+      const uiLang = typeof chrome !== 'undefined' ? chrome.i18n?.getUILanguage?.() : undefined
+      if (typeof uiLang === 'string' && uiLang.length > 0) {
+        return uiLang.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+      }
+    } catch {
+      // Ignore unavailable i18n API
+    }
+    const navLang = (typeof navigator !== 'undefined' ? (navigator.languages?.[0] || navigator.language) : '') || ''
+    return navLang.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+  }
+
+  function applyQuickMenuCopy(locale: 'zh' | 'en'): void {
+    const isEn = locale === 'en'
+    fab.title = isEn
+      ? 'OmniMux Browser Assistant (drag to move, click to open, right-click to hide)'
+      : 'OmniMux 浏览器助手（可拖拽移动，点击展开，右键隐藏）'
+    dismissBtn.setAttribute('aria-label', isEn ? 'Hide floating ball' : '隐藏悬浮球')
+    hidePageLabel.textContent = isEn ? 'Hide for now' : '本次隐藏'
+    hideSiteLabel.textContent = isEn ? 'Hide on this site' : '在此网站隐藏'
+    const normalizedHost = normalizeFabSiteHost(window.location.hostname)
+    hideSiteHost.textContent = normalizedHost
+    hideSiteBtn.hidden = normalizedHost === ''
+  }
+
+  applyQuickMenuCopy(resolveFabLocale())
+  void (async () => {
+    try {
+      const local = typeof chrome !== 'undefined' ? chrome.storage?.local : undefined
+      if (local) {
+        const stored = await local.get('omnimux_manual_locale')
+        currentManualLocale = (stored as Record<string, unknown>)?.omnimux_manual_locale
+        applyQuickMenuCopy(resolveFabLocale(currentManualLocale))
+      }
+    } catch {
+      // Ignore locale storage errors
+    }
+  })()
+
+  function closeQuickMenu(): void {
+    if (!isQuickMenuOpen) return
+    isQuickMenuOpen = false
+    quickMenu.hidden = true
+    fab.classList.remove('menu-open')
+    dismissBtn.setAttribute('aria-expanded', 'false')
+  }
+
+  function positionQuickMenu(): void {
+    const fabRect = fab.getBoundingClientRect()
+    const viewportWidth = document.documentElement?.clientWidth || window.innerWidth
+    const viewportHeight = window.innerHeight
+    const menuWidth = quickMenu.offsetWidth || 180
+    const menuHeight = quickMenu.offsetHeight || 88
+    const margin = 10
+    const gap = 8
+
+    let left = fabRect.right - menuWidth
+    left = Math.max(margin, Math.min(viewportWidth - menuWidth - margin, left))
+
+    let top = fabRect.top - gap - menuHeight
+    if (top < margin) {
+      top = Math.min(viewportHeight - menuHeight - margin, fabRect.bottom + gap)
+    }
+    top = Math.max(margin, top)
+
+    quickMenu.style.left = `${left}px`
+    quickMenu.style.top = `${top}px`
+    quickMenu.style.right = 'auto'
+    quickMenu.style.bottom = 'auto'
+  }
+
+  function openQuickMenu(): void {
+    if (disposed || fab.style.display === 'none') return
+    applyQuickMenuCopy(resolveFabLocale(currentManualLocale))
+    isQuickMenuOpen = true
+    quickMenu.hidden = false
+    fab.classList.add('menu-open')
+    dismissBtn.setAttribute('aria-expanded', 'true')
+    positionQuickMenu()
+  }
+
+  function isDocumentFullscreen(): boolean {
+    const doc = document as Document & { webkitFullscreenElement?: Element | null }
+    return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement)
+  }
 
   /**
-   * Whether the panel's "floating ball" switch leaves the ball on screen.
+   * Visibility state for the floating ball itself.
    *
-   * Off hides the ball itself, not the workstation: the hover capsule's "add to
-   * conversation" shortcut expands the workstation, and that belongs to the
-   * image-toolbar switch rather than this one.
+   * Hiding the ball never tears down the workstation or the message listener:
+   * hover-capsule attach and native side-panel context extraction still work on
+   * every website.
    */
-  let fabEnabled = readFlagSync(FEATURE_FLAG.fab)
+  let fabMode: FabVisibilityMode = FAB_VISIBILITY_DEFAULT
+  let hiddenHosts: string[] = []
+  let hiddenThisPage = false
+  let isFullscreen = isDocumentFullscreen()
+  let modeEpoch = 0
+  let hiddenHostsEpoch = 0
 
   function applyFabVisibility(): void {
-    fab.style.display = fabEnabled ? '' : 'none'
+    const visible = shouldShowFab({
+      mode: fabMode,
+      hostname: window.location.hostname,
+      hiddenHosts,
+      hiddenThisPage,
+      isFullscreen,
+    })
+    fab.style.display = visible ? '' : 'none'
+    if (!visible) closeQuickMenu()
   }
 
   applyFabVisibility()
 
-  // The panel writes the switch; the change arrives through storage and through
-  // the message it sends to this tab, whichever lands first.
-  unsubscribeFlag = subscribeFlag(FEATURE_FLAG.fab, (enabled) => {
-    fabEnabled = enabled
+  // Initial reads never consult host-page localStorage and never overwrite newer
+  // updates arriving from user clicks or live storage/message events.
+  const initialModeEpoch = modeEpoch
+  void readFabVisibilityMode({ mirror: false }).then((mode) => {
+    if (disposed || modeEpoch !== initialModeEpoch) return
+    fabMode = mode
     applyFabVisibility()
   })
-  void readFlag(FEATURE_FLAG.fab).then((enabled) => {
-    fabEnabled = enabled
+  const initialHostsEpoch = hiddenHostsEpoch
+  void readFabHiddenHosts({ mirror: false }).then((hosts) => {
+    if (disposed || hiddenHostsEpoch !== initialHostsEpoch) return
+    hiddenHosts = hosts
     applyFabVisibility()
   })
+
+  const unsubscribeLocale = safeAddChromeListener(
+    () => (typeof chrome !== 'undefined' && chrome !== null ? chrome.storage?.onChanged : undefined),
+    (changes: Record<string, chrome.storage.StorageChange>, areaName: string) => {
+      if (areaName !== 'local') return
+      if (changes.omnimux_manual_locale !== undefined) {
+        currentManualLocale = changes.omnimux_manual_locale.newValue
+        applyQuickMenuCopy(resolveFabLocale(currentManualLocale))
+      }
+    },
+  )
+
+  const handleFullscreenChange = () => {
+    isFullscreen = isDocumentFullscreen()
+    applyFabVisibility()
+  }
+  document.addEventListener('fullscreenchange', handleFullscreenChange)
+  document.addEventListener('webkitfullscreenchange', handleFullscreenChange)
 
   // Load saved position
   const savedPos = (() => {
@@ -362,6 +654,7 @@ export function initFabCompanion(): void {
 
   function openWorkstation() {
     if (disposed || isExpanded) return
+    closeQuickMenu()
     ensureWorkstationFrame()
     isExpanded = true
     fab.classList.add('fab-hidden')
@@ -500,6 +793,56 @@ export function initFabCompanion(): void {
     isOpen: isWorkstationOpen,
   }
 
+  // Dismiss trigger and right-click quick menu
+  const stopBubble = (e: Event) => {
+    e.stopPropagation()
+  }
+  dismissBtn.addEventListener('pointerdown', stopBubble)
+  dismissBtn.addEventListener('pointerup', stopBubble)
+  dismissBtn.addEventListener('click', (e: MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (isQuickMenuOpen) closeQuickMenu()
+    else openQuickMenu()
+  })
+
+  fab.addEventListener('contextmenu', (e: MouseEvent) => {
+    e.preventDefault()
+    openQuickMenu()
+  })
+
+  hidePageBtn.addEventListener('click', (e: MouseEvent) => {
+    e.stopPropagation()
+    hiddenThisPage = true
+    closeQuickMenu()
+    applyFabVisibility()
+  })
+
+  hideSiteBtn.addEventListener('click', (e: MouseEvent) => {
+    e.stopPropagation()
+    const hostName = normalizeFabSiteHost(window.location.hostname)
+    hiddenHostsEpoch += 1
+    if (hostName !== '' && !hiddenHosts.includes(hostName)) {
+      hiddenHosts = [...hiddenHosts, hostName]
+    }
+    closeQuickMenu()
+    applyFabVisibility()
+    void addFabHiddenHost(window.location.hostname, { mirror: false })
+  })
+
+  const handleDocumentPointerDown = (e: Event) => {
+    if (!isQuickMenuOpen) return
+    const path = typeof e.composedPath === 'function' ? e.composedPath() : []
+    if (path.includes(quickMenu) || path.includes(dismissBtn)) return
+    closeQuickMenu()
+  }
+  document.addEventListener('pointerdown', handleDocumentPointerDown, true)
+
+  const handleResize = () => {
+    if (isQuickMenuOpen) closeQuickMenu()
+  }
+  window.addEventListener('resize', handleResize)
+
   // Free Dragging
   let isDragging = false
   let hasMoved = false
@@ -510,6 +853,7 @@ export function initFabCompanion(): void {
 
   fab.addEventListener('pointerdown', (e: PointerEvent) => {
     if (e.button !== 0) return
+    closeQuickMenu()
     isDragging = true
     hasMoved = false
     dragStartX = e.clientX
@@ -565,8 +909,12 @@ export function initFabCompanion(): void {
     }
   })
 
-  // Press ESC to collapse
+  // Press ESC to close quick menu first, otherwise collapse workstation
   const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && isQuickMenuOpen) {
+      closeQuickMenu()
+      return
+    }
     if (e.key === 'Escape' && isExpanded) {
       collapseWorkstation()
     }
@@ -761,6 +1109,10 @@ export function initFabCompanion(): void {
     window.removeEventListener('message', handleMessage)
     window.removeEventListener('popstate', handlePopstate)
     window.removeEventListener('hashchange', handleHashchange)
+    window.removeEventListener('resize', handleResize)
+    document.removeEventListener('pointerdown', handleDocumentPointerDown, true)
+    document.removeEventListener('fullscreenchange', handleFullscreenChange)
+    document.removeEventListener('webkitfullscreenchange', handleFullscreenChange)
     iframe.removeEventListener('load', handleIframeLoad)
     clearInterval(routePollTimer)
     contentObserver.disconnect()
@@ -772,6 +1124,7 @@ export function initFabCompanion(): void {
     if (history.pushState === wrappedPushState) history.pushState = originalPushState
     if (history.replaceState === wrappedReplaceState) history.replaceState = originalReplaceState
     unsubscribeFlag()
+    unsubscribeLocale()
     unsubscribeRuntimeMessage()
   }
   ;(window as unknown as { __omnimux_fab_unsubscribe?: () => void }).__omnimux_fab_unsubscribe = unsubscribe
@@ -807,4 +1160,19 @@ export function initFabCompanion(): void {
     runtimeMessageListener,
     { onInvalidated: () => { unsubscribe() } },
   )
+
+  // Register after runtimeMessageListener so existing tests targeting the first
+  // runtime.onMessage listener continue to hit the companion message handler.
+  unsubscribeFlag = subscribeFabVisibility((update) => {
+    if (disposed) return
+    if (update.mode !== undefined) {
+      modeEpoch += 1
+      fabMode = update.mode
+    }
+    if (update.hiddenHosts !== undefined) {
+      hiddenHostsEpoch += 1
+      hiddenHosts = update.hiddenHosts
+    }
+    applyFabVisibility()
+  })
 }

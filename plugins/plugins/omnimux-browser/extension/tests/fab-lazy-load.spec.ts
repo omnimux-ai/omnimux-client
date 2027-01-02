@@ -94,11 +94,25 @@ function stubPointerEvents(): void {
   }
 }
 
+function setHost(hostname: string): void {
+  Object.defineProperty(window, 'location', {
+    configurable: true,
+    writable: true,
+    value: {
+      href: `https://${hostname}/home`,
+      hostname,
+      pathname: '/home',
+      origin: `https://${hostname}`,
+    },
+  })
+}
+
 describe('浮动工作台按需懒加载机制（解决与 OpenCLI 等自动化工具 CDP 冲突）', () => {
   beforeEach(() => {
     stubLocalStorage()
     stubChrome()
     stubPointerEvents()
+    setHost('x.com')
     document.body.innerHTML = ''
     document.getElementById('omnimux-companion-root')?.remove()
   })
@@ -117,7 +131,7 @@ describe('浮动工作台按需懒加载机制（解决与 OpenCLI 等自动化�
     const fab = fabElement()
     const iframe = iframeElement()
 
-    // 浮标正常存在
+    // 支持站点（x.com）浮标正常存在
     expect(fab).toBeDefined()
     expect(fab.style.display).not.toBe('none')
 
@@ -125,6 +139,13 @@ describe('浮动工作台按需懒加载机制（解决与 OpenCLI 等自动化�
     const currentSrc = iframe.getAttribute('src')
     expect(currentSrc).toBe('about:blank')
     expect(currentSrc).not.toContain('chrome-extension://')
+
+    // 非支持站点默认隐藏浮标，但仍保持 about:blank 懒加载
+    stopCompanion()
+    setHost('localhost')
+    initFabCompanion()
+    expect(fabElement().style.display).toBe('none')
+    expect(iframeElement().getAttribute('src')).toBe('about:blank')
   })
 
   it('点击浮标展开面板时，才动态填入真实的 panelUrl 插件地址', () => {

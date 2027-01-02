@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OmniMux 浏览器助手悬浮球显示策略与快捷键演示</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --canvas: #f8f8f9;
+      --canvas-deep: #f0f1f3;
+      --surface: #ffffff;
+      --ink: #111827;
+      --ink-strong: #030712;
+      --muted: #4b5563;
+      --faint: #6b7280;
+      --line: rgba(0, 0, 0, 0.08);
+      --line-strong: rgba(0, 0, 0, 0.14);
+      --blue: #111827;
+      --blue-soft: rgba(17, 24, 39, 0.08);
+      --focus-ring: 0 0 0 2px rgba(0, 0, 0, 0.18);
+      --menu-bg: #ffffff;
+      --menu-border: #e5e7eb;
+      --menu-hover: #f3f4f6;
+      --menu-shadow: 0 10px 28px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.06);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #000000;
+      --canvas-deep: #09090b;
+      --surface: #141416;
+      --ink: #f3f4f6;
+      --ink-strong: #ffffff;
+      --muted: rgba(255, 255, 255, 0.72);
+      --faint: rgba(255, 255, 255, 0.56);
+      --line: rgba(255, 255, 255, 0.08);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --blue: #ffffff;
+      --blue-soft: rgba(255, 255, 255, 0.14);
+      --focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.28);
+      --menu-bg: #18181b;
+      --menu-border: #2e2e32;
+      --menu-hover: #27272a;
+      --menu-shadow: 0 14px 34px rgba(0, 0, 0, 0.65);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      min-height: 100vh;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .demo-shell {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px;
+      display: grid;
+      gap: 16px;
+    }
+
+    .demo-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+
+    .demo-toolbar h1 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 680;
+      color: var(--ink-strong);
+    }
+
+    .toolbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .pill-btn {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas-deep);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 560;
+      cursor: pointer;
+    }
+
+    .pill-btn.active {
+      background: var(--ink-strong);
+      color: var(--canvas);
+      border-color: var(--ink-strong);
+    }
+
+    .demo-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 360px;
+      gap: 16px;
+      align-items: start;
+    }
+
+    .demo-grid.narrow-mode {
+      grid-template-columns: 360px;
+      justify-content: center;
+    }
+
+    /* 模拟网页舞台 */
+    .browser-stage {
+      position: relative;
+      min-height: 460px;
+      border-radius: 16px;
+      border: 1px solid var(--line-strong);
+      background: var(--canvas-deep);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .browser-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--line);
+      background: var(--surface);
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .browser-url {
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: var(--canvas-deep);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+    }
+
+    .browser-body {
+      position: relative;
+      flex: 1;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .site-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      font-size: 11.5px;
+      font-weight: 600;
+      width: fit-content;
+    }
+
+    .mock-content {
+      max-width: 480px;
+      display: grid;
+      gap: 10px;
+      margin-top: 16px;
+    }
+
+    .mock-line {
+      height: 12px;
+      border-radius: 6px;
+      background: var(--line-strong);
+      opacity: 0.55;
+    }
+
+    .mock-line.short { width: 62%; }
+    .mock-line.mid { width: 84%; }
+
+    .stage-status {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font-size: 12px;
+      color: var(--muted);
+      padding-right: 132px;
+      min-height: 36px;
+    }
+
+    .corner-cta {
+      position: absolute;
+      right: 20px;
+      bottom: 20px;
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .browser-stage.is-fullscreen .browser-bar { display: none; }
+    .browser-stage.is-fullscreen .browser-body {
+      background: #0a0a0d;
+      color: #f3f4f6;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+    }
+
+    /* 悬浮球 + 悬停关闭钮 + 不透明轻菜单 */
+    .fab-anchor {
+      position: absolute;
+      right: 20px;
+      bottom: 72px;
+      z-index: 20;
+    }
+
+    .fab-anchor[hidden] { display: none; }
+
+    .omnimux-fab {
+      position: relative;
+      width: 55px;
+      height: 55px;
+      border-radius: 16px;
+      background: #141417;
+      border: 1px solid rgb(75, 78, 82);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32);
+      color: #e7e9ea;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .omnimux-fab svg.ghost { width: 30px; height: 30px; fill: currentColor; }
+
+    .omnimux-fab-dismiss {
+      position: absolute;
+      top: -6px;
+      right: -6px;
+      width: 20px;
+      height: 20px;
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid var(--menu-border);
+      background: var(--menu-bg);
+      color: var(--ink);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 140ms cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+    }
+
+    .omnimux-fab:hover .omnimux-fab-dismiss,
+    .omnimux-fab:focus-within .omnimux-fab-dismiss,
+    .fab-anchor.menu-open .omnimux-fab-dismiss {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .omnimux-fab-dismiss:hover { background: var(--menu-hover); }
+
+    .omnimux-fab-quick-menu {
+      position: absolute;
+      right: 0;
+      bottom: calc(100% + 8px);
+      min-width: 176px;
+      padding: 5px;
+      border-radius: 12px;
+      border: 1px solid var(--menu-border);
+      background: var(--menu-bg);
+      box-shadow: var(--menu-shadow);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .omnimux-fab-quick-menu[hidden] { display: none; }
+
+    .quick-menu-item {
+      width: 100%;
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      border-radius: 8px;
+      padding: 8px 10px;
+      text-align: left;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 12.5px;
+      font-weight: 560;
+    }
+
+    .quick-menu-item:hover,
+    .quick-menu-item:focus-visible {
+      background: var(--menu-hover);
+      outline: none;
+    }
+
+    .quick-menu-sub {
+      font-size: 11px;
+      font-weight: 450;
+      color: var(--faint);
+    }
+
+    /* 侧栏设置面板 */
+    .settings-panel-wrap {
+      width: 100%;
+      background: var(--canvas);
+      border: 1px solid var(--line-strong);
+      border-radius: 16px;
+      padding: 14px;
+    }
+
+    .settings-panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      overflow: hidden;
+    }
+
+    .settings-card-heading {
+      padding: 12px 14px 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+    }
+
+    .feature-switch + .feature-switch {
+      border-top: 1px solid var(--line);
+    }
+
+    .fab-visibility-row {
+      padding: 11px 14px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .setting-toggle-copy {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .setting-toggle-copy strong {
+      color: var(--ink);
+      font-size: 12.5px;
+      font-weight: 680;
+    }
+
+    .setting-toggle-copy small {
+      color: var(--faint);
+      font-size: 10.5px;
+      line-height: 1.45;
+    }
+
+    .fab-mode-group {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--canvas-deep);
+      border: 1px solid var(--line);
+    }
+
+    .fab-mode-option {
+      min-width: 0;
+      height: 30px;
+      padding: 0 6px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 560;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      cursor: pointer;
+    }
+
+    .fab-mode-option[aria-checked="true"] {
+      background: var(--surface);
+      color: var(--ink-strong);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+      border: 1px solid var(--line-strong);
+    }
+
+    .fab-mode-option:focus-visible {
+      outline: none;
+      box-shadow: var(--focus-ring);
+    }
+
+    .fab-hidden-hosts {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 6px;
+      border-top: 1px dashed var(--line);
+    }
+
+    .fab-hidden-hosts-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .fab-restore-all {
+      border: none;
+      background: transparent;
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 6px;
+    }
+
+    .fab-restore-all:hover { background: var(--blue-soft); }
+
+    .fab-hidden-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .fab-host-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--canvas-deep);
+      border: 1px solid var(--line-strong);
+      font-size: 11px;
+      color: var(--ink);
+    }
+
+    .fab-host-chip button {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .shortcut-row {
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .shortcut-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .shortcut-kbd {
+      display: inline-flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 6px;
+      background: var(--canvas-deep);
+      border: 1px solid var(--line-strong);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    .shortcut-edit-btn {
+      height: 24px;
+      padding: 0 9px;
+      border-radius: 6px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 11px;
+      font-weight: 560;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .shortcut-edit-btn:hover { background: var(--canvas-deep); }
+
+    .toggle-preview {
+      padding: 12px 14px;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .fake-switch {
+      width: 34px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--ink-strong);
+      position: relative;
+    }
+
+    .fake-switch::after {
+      content: "";
+      position: absolute;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--canvas);
+      top: 3px;
+      right: 3px;
+    }
+
+    @media (max-width: 780px) {
+      .demo-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-shell">
+    <div class="demo-toolbar">
+      <h1>悬浮球显示策略与侧边栏快捷键演示</h1>
+      <div class="toolbar-controls">
+        <button class="pill-btn active" data-site="x.com">X</button>
+        <button class="pill-btn" data-site="tiktok.com">TikTok</button>
+        <button class="pill-btn" data-site="docs.example.com">普通网页</button>
+        <button class="pill-btn" id="btn-fullscreen">模拟全屏</button>
+        <button class="pill-btn" id="btn-theme">切到浅色</button>
+        <button class="pill-btn" id="btn-narrow">360px 窄屏</button>
+      </div>
+    </div>
+
+    <div class="demo-grid" id="demo-grid">
+      <div class="browser-stage" id="stage">
+        <div class="browser-bar">
+          <span class="browser-url" id="stage-url">https://x.com/home</span>
+          <span id="stage-rule">默认支持网站</span>
+        </div>
+        <div class="browser-body">
+          <div>
+            <span class="site-badge" id="stage-badge">X（深度适配）</span>
+            <div class="mock-content">
+              <div class="mock-line"></div>
+              <div class="mock-line mid"></div>
+              <div class="mock-line short"></div>
+            </div>
+          </div>
+
+          <div class="stage-status" id="stage-status">悬浮球可见：悬停右上角出现关闭按钮，点击或右键打开轻菜单。</div>
+
+          <button class="corner-cta" type="button">页面右下角操作</button>
+
+          <div class="fab-anchor" id="fab-anchor">
+            <div class="omnimux-fab-quick-menu" id="quick-menu" role="menu" hidden>
+              <button class="quick-menu-item" id="menu-hide-page" role="menuitem" type="button">
+                <span>本次隐藏</span>
+              </button>
+              <button class="quick-menu-item" id="menu-hide-site" role="menuitem" type="button">
+                <span>在此网站隐藏</span>
+                <span class="quick-menu-sub" id="menu-site-host">x.com</span>
+              </button>
+            </div>
+            <div class="omnimux-fab" id="fab-btn" tabindex="0" title="OmniMux 浏览器助手（悬停右上角可隐藏）">
+              <svg class="ghost" viewBox="0 0 24 24" fill-rule="evenodd" aria-hidden="true">
+                <path d="M12 2.5C7.03 2.5 3 6.53 3 11.5v7.6c0 .7.75 1.13 1.35.78l2.12-1.26c.35-.21.79-.2 1.13.02l1.62 1.07c.48.32 1.1.32 1.58 0l1.15-.76c.33-.22.76-.22 1.09 0l1.15.76c.48.32 1.1.32 1.58 0l1.62-1.07c.34-.22.78-.23 1.13-.02l2.12 1.26c.6.35 1.35-.08 1.35-.78V11.5C21 6.53 16.97 2.5 12 2.5zM8.9 10.6a1.45 1.45 0 1 1 0 2.9 1.45 1.45 0 0 1 0-2.9zm6.2 0a1.45 1.45 0 1 1 0 2.9 1.45 1.45 0 0 1 0-2.9z"/>
+              </svg>
+              <button class="omnimux-fab-dismiss" id="fab-dismiss" type="button" aria-label="隐藏悬浮球" aria-haspopup="menu" aria-expanded="false">
+                <svg viewBox="0 0 12 12" width="10" height="10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">
+                  <path d="M3 3l6 6M9 3l-6 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-panel-wrap">
+        <section class="settings-panel" aria-label="页面功能">
+          <div class="settings-card-heading">页面功能</div>
+
+          <div class="feature-switch">
+            <div class="fab-visibility-row">
+              <div class="setting-toggle-copy">
+                <strong>悬浮球</strong>
+                <small id="fab-help">默认仅在 X 和 TikTok 显示，其他网站可从工具栏图标或快捷键打开侧栏</small>
+              </div>
+              <div class="fab-mode-group" role="radiogroup" aria-label="悬浮球显示范围">
+                <button class="fab-mode-option" type="button" role="radio" aria-checked="true" data-mode="supported">支持网站</button>
+                <button class="fab-mode-option" type="button" role="radio" aria-checked="false" data-mode="all">所有网站</button>
+                <button class="fab-mode-option" type="button" role="radio" aria-checked="false" data-mode="off">始终隐藏</button>
+              </div>
+              <div class="fab-hidden-hosts" id="hidden-hosts-wrap" hidden>
+                <div class="fab-hidden-hosts-head">
+                  <span>已隐藏悬浮球的网站</span>
+                  <button class="fab-restore-all" id="btn-restore-all" type="button">恢复全部</button>
+                </div>
+                <div class="fab-hidden-chips" id="hidden-chips"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="feature-switch">
+            <div class="shortcut-row">
+              <div class="setting-toggle-copy">
+                <strong>呼出侧边栏快捷键</strong>
+                <small>任意网页打开或收起侧栏</small>
+              </div>
+              <div class="shortcut-controls">
+                <kbd class="shortcut-kbd">Alt+Shift+O</kbd>
+                <button class="shortcut-edit-btn" type="button">修改</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="feature-switch">
+            <div class="toggle-preview">
+              <div class="setting-toggle-copy">
+                <strong>图片悬浮栏</strong>
+                <small>鼠标悬停在图片或视频上时显示操作工具栏</small>
+              </div>
+              <span class="fake-switch" aria-hidden="true"></span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SUPPORTED = new Set(['x.com', 'tiktok.com']);
+    const HELP = {
+      supported: '默认仅在 X 和 TikTok 显示，其他网站可从工具栏图标或快捷键打开侧栏',
+      all: '在全部网页右下角显示，可在悬浮球菜单中按网站隐藏',
+      off: '不在网页显示悬浮球，可随时从浏览器工具栏或快捷键打开侧栏',
+    };
+    const SITE_LABELS = {
+      'x.com': 'X（深度适配）',
+      'tiktok.com': 'TikTok（深度适配）',
+      'docs.example.com': '普通网页（默认零打扰）',
+    };
+
+    const state = {
+      site: 'x.com',
+      mode: 'supported',
+      hiddenHosts: [],
+      hiddenThisPage: false,
+      fullscreen: false,
+      menuOpen: false,
+    };
+
+    const stage = document.getElementById('stage');
+    const fabAnchor = document.getElementById('fab-anchor');
+    const quickMenu = document.getElementById('quick-menu');
+    const dismissBtn = document.getElementById('fab-dismiss');
+
+    function isVisible() {
+      if (state.fullscreen || state.hiddenThisPage || state.mode === 'off') return false;
+      if (state.hiddenHosts.includes(state.site)) return false;
+      if (state.mode === 'all') return true;
+      return SUPPORTED.has(state.site);
+    }
+
+    function render() {
+      document.getElementById('stage-url').textContent = `https://${state.site}/`;
+      document.getElementById('stage-badge').textContent = SITE_LABELS[state.site];
+      document.getElementById('menu-site-host').textContent = state.site;
+      document.getElementById('fab-help').textContent = HELP[state.mode];
+      stage.classList.toggle('is-fullscreen', state.fullscreen);
+
+      const visible = isVisible();
+      if (!visible) state.menuOpen = false;
+      fabAnchor.hidden = !visible;
+      fabAnchor.classList.toggle('menu-open', state.menuOpen);
+      quickMenu.hidden = !state.menuOpen;
+      dismissBtn.setAttribute('aria-expanded', String(state.menuOpen));
+
+      let reason = '悬浮球可见：悬停右上角出现关闭按钮，点击或右键打开轻菜单。';
+      if (state.fullscreen) reason = '已进入全屏：悬浮球自动隐身，退出全屏后恢复。';
+      else if (state.hiddenThisPage) reason = '已本次隐藏：刷新页面或切换站点后恢复。';
+      else if (state.mode === 'off') reason = '当前为始终隐藏：可从工具栏图标或 Alt+Shift+O 打开侧边栏。';
+      else if (state.hiddenHosts.includes(state.site)) reason = `已在 ${state.site} 隐藏：可在右侧设置中恢复。`;
+      else if (!visible) reason = '当前为非支持站点：默认不显示悬浮球，零遮挡页面右下角控件。';
+      document.getElementById('stage-status').textContent = reason;
+      document.getElementById('stage-rule').textContent = visible ? '显示悬浮球' : '已隐藏';
+
+      document.querySelectorAll('.fab-mode-option').forEach((btn) => {
+        btn.setAttribute('aria-checked', String(btn.dataset.mode === state.mode));
+      });
+      document.querySelectorAll('[data-site]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.site === state.site);
+      });
+
+      const wrap = document.getElementById('hidden-hosts-wrap');
+      const chips = document.getElementById('hidden-chips');
+      wrap.hidden = state.hiddenHosts.length === 0;
+      chips.innerHTML = '';
+      state.hiddenHosts.forEach((host) => {
+        const chip = document.createElement('span');
+        chip.className = 'fab-host-chip';
+        const text = document.createElement('span');
+        text.textContent = host;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', `恢复 ${host} 的悬浮球`);
+        remove.onclick = () => {
+          state.hiddenHosts = state.hiddenHosts.filter((h) => h !== host);
+          render();
+        };
+        chip.append(text, remove);
+        chips.appendChild(chip);
+      });
+    }
+
+    document.querySelectorAll('[data-site]').forEach((btn) => {
+      btn.onclick = () => {
+        state.site = btn.dataset.site;
+        state.hiddenThisPage = false;
+        state.menuOpen = false;
+        render();
+      };
+    });
+    document.querySelectorAll('.fab-mode-option').forEach((btn) => {
+      btn.onclick = () => { state.mode = btn.dataset.mode; render(); };
+    });
+    dismissBtn.onclick = (e) => {
+      e.stopPropagation();
+      state.menuOpen = !state.menuOpen;
+      render();
+    };
+    document.getElementById('fab-btn').oncontextmenu = (e) => {
+      e.preventDefault();
+      state.menuOpen = true;
+      render();
+    };
+    document.getElementById('menu-hide-page').onclick = () => {
+      state.hiddenThisPage = true;
+      state.menuOpen = false;
+      render();
+    };
+    document.getElementById('menu-hide-site').onclick = () => {
+      if (!state.hiddenHosts.includes(state.site)) state.hiddenHosts.push(state.site);
+      state.menuOpen = false;
+      render();
+    };
+    document.getElementById('btn-restore-all').onclick = () => {
+      state.hiddenHosts = [];
+      render();
+    };
+    document.getElementById('btn-fullscreen').onclick = (e) => {
+      state.fullscreen = !state.fullscreen;
+      e.currentTarget.classList.toggle('active', state.fullscreen);
+      render();
+    };
+    document.getElementById('btn-theme').onclick = (e) => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      document.documentElement.dataset.theme = next;
+      e.currentTarget.textContent = next === 'dark' ? '切到浅色' : '切到深色';
+    };
+    document.getElementById('btn-narrow').onclick = (e) => {
+      const grid = document.getElementById('demo-grid');
+      const narrow = grid.classList.toggle('narrow-mode');
+      e.currentTarget.classList.toggle('active', narrow);
+    };
+    document.addEventListener('click', (e) => {
+      if (!state.menuOpen) return;
+      if (!fabAnchor.contains(e.target)) {
+        state.menuOpen = false;
+        render();
+      }
+    });
+    render();
+  </script>
+</body>
+</html>

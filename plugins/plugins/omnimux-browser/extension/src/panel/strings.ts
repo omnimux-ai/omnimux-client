@@ -70,7 +70,24 @@ export interface PanelCopy {
     autoResumeSessionHelp: string
     pageFeaturesSection: string
     fabToggle: string
-    fabToggleHelp: string
+    fabModeLabels: {
+      supported: string
+      all: string
+      off: string
+    }
+    fabModeHelp: {
+      supported: string
+      all: string
+      off: string
+    }
+    fabHiddenSitesLabel: string
+    fabHiddenSitesRestoreAll: string
+    fabHiddenSiteRemove: (host: string) => string
+    shortcutTitle: string
+    shortcutHelp: string
+    shortcutUnset: string
+    shortcutCustomize: string
+    shortcutFirefoxHint: string
     mediaHoverToggle: string
     mediaHoverToggleHelp: string
     velocityToggle: string
@@ -350,7 +367,24 @@ const EN: PanelCopy = {
     autoResumeSessionHelp: 'Auto-resume session for matching page URL',
     pageFeaturesSection: 'Page features',
     fabToggle: 'Floating ball',
-    fabToggleHelp: 'Show the OmniMux companion ball in the bottom-right corner of every page',
+    fabModeLabels: {
+      supported: 'Supported',
+      all: 'All sites',
+      off: 'Hidden',
+    },
+    fabModeHelp: {
+      supported: 'Shown on X and TikTok by default. Open the side panel from the toolbar or shortcut on other sites.',
+      all: 'Shown in the bottom-right corner on all sites. Hide specific sites from the ball menu.',
+      off: 'Hidden on all webpages. Open the side panel from the toolbar icon or shortcut anytime.',
+    },
+    fabHiddenSitesLabel: 'Hidden on these sites',
+    fabHiddenSitesRestoreAll: 'Restore all',
+    fabHiddenSiteRemove: (host) => `Show floating ball on ${host}`,
+    shortcutTitle: 'Side panel shortcut',
+    shortcutHelp: 'Open or close the side panel on any webpage',
+    shortcutUnset: 'Not set',
+    shortcutCustomize: 'Customize',
+    shortcutFirefoxHint: 'Customize in browser extension shortcut settings',
     mediaHoverToggle: 'Image hover bar',
     mediaHoverToggleHelp: 'Enable the OmniMux capsule toolbar that appears when the pointer hovers over a page image or video',
     velocityToggle: 'X velocity badge',
@@ -643,7 +677,24 @@ const ZH: PanelCopy = {
     autoResumeSessionHelp: '重开同网址标签页时自动恢复对应会话',
     pageFeaturesSection: '页面功能',
     fabToggle: '悬浮球',
-    fabToggleHelp: '控制网页右下角全局悬浮球是否显示',
+    fabModeLabels: {
+      supported: '支持网站',
+      all: '所有网站',
+      off: '始终隐藏',
+    },
+    fabModeHelp: {
+      supported: '默认仅在 X 和 TikTok 显示，其他网站可用快捷键打开',
+      all: '在全部网页右下角显示，可在悬浮球菜单按站隐藏',
+      off: '不在网页显示，可随时从工具栏或快捷键打开侧栏',
+    },
+    fabHiddenSitesLabel: '已隐藏悬浮球的网站',
+    fabHiddenSitesRestoreAll: '恢复全部',
+    fabHiddenSiteRemove: (host) => `恢复 ${host} 的悬浮球`,
+    shortcutTitle: '呼出侧边栏快捷键',
+    shortcutHelp: '任意网页打开或收起侧栏',
+    shortcutUnset: '未设置',
+    shortcutCustomize: '修改',
+    shortcutFirefoxHint: '可在浏览器扩展快捷键设置中修改',
     mediaHoverToggle: '图片悬浮栏',
     mediaHoverToggleHelp: '鼠标悬停在图片或视频上时显示操作工具栏',
     velocityToggle: 'X 热度角标',

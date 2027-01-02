@@ -14,6 +14,7 @@ interface ExtensionManifest {
     }
   }
   sidebar_action?: { default_panel?: string; open_at_install?: boolean }
+  commands?: Record<string, { suggested_key?: { default?: string; mac?: string }; description?: string }>
 }
 
 async function readJson<T>(relativePath: string): Promise<T> {
@@ -32,6 +33,8 @@ describe('Firefox build contract', () => {
     expect(firefoxManifest.version).toBe(chromeManifest.version)
     expect(firefoxManifest.permissions).toContain('notifications')
     expect(firefoxManifest.content_security_policy.extension_pages).toContain('https://raw.githubusercontent.com')
+    expect(chromeManifest.commands?._execute_action?.suggested_key?.default).toBe('Alt+Shift+O')
+    expect(firefoxManifest.commands?._execute_sidebar_action?.suggested_key?.default).toBe('Alt+Shift+O')
   })
 
   it('uses a Firefox event page, sidebar, and AMO data-transmission declaration', async () => {

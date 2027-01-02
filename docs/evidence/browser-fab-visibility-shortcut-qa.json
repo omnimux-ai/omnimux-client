@@ -1,0 +1,72 @@
+{
+  "task": "browser-fab-visibility-shortcut",
+  "issue": 1861,
+  "verifiedAt": "2027-01-02T08:05:20Z",
+  "baseCommit": "0969a0c194f5613631866298a8156ba9ad333ee5",
+  "stylesUnchangedSinceVisualPass": true,
+  "harness": "isolated Chromium (Chrome for Testing via playwright-core) loading unpacked extension/dist with synthetic HTTPS routes for example.com, x.com, and tiktok.com",
+  "checks": [
+    {
+      "name": "default-site-filtering",
+      "exampleComDisplay": "none",
+      "tiktokComDisplay": "flex",
+      "xComDisplay": "flex",
+      "passed": true
+    },
+    {
+      "name": "hover-dismiss-and-opaque-quick-menu",
+      "idleDismissOpacity": "0",
+      "hoverDismissOpacity": "1",
+      "menuHiddenAfterClick": false,
+      "menuBackdropFilter": "none",
+      "menuBackground": "rgb(24, 24, 27)",
+      "menuInViewport": true,
+      "passed": true
+    },
+    {
+      "name": "hide-for-now-resets-on-reload",
+      "displayAfterHide": "none",
+      "displayAfterReload": "flex",
+      "passed": true
+    },
+    {
+      "name": "hide-on-site-persists-without-page-localstorage",
+      "displayAfterHide": "none",
+      "displayAfterReload": "none",
+      "pageLocalStorageHiddenHosts": null,
+      "settingsChipVisible": "x.com",
+      "displayAfterSettingsRestore": "flex",
+      "passed": true
+    },
+    {
+      "name": "settings-three-modes-and-shortcut",
+      "initialSelectedMode": "supported",
+      "exampleComDisplayInAllMode": "flex",
+      "exampleComDisplayInOffMode": "none",
+      "xComDisplayInOffMode": "none",
+      "chromeCommandsGetAll": [{ "name": "_execute_action", "shortcut": "⌥⇧O" }],
+      "renderedShortcutText": "⌥⇧O",
+      "hasCustomizeButton": true,
+      "passed": true
+    },
+    {
+      "name": "settings-viewports-and-themes",
+      "dark420OverflowX": false,
+      "light420OverflowX": false,
+      "light360OverflowX": false,
+      "passed": true
+    }
+  ],
+  "notes": [
+    "Visual inspection of real-settings-narrow.png caught a single orphaned character on the default supported help text at 360px; shortened zh copy in strings.ts, rebuilt Chrome and Firefox bundles, and re-captured real-settings-dark/light/narrow.png.",
+    "Headless Chrome for Testing rejected document.documentElement.requestFullscreen() with TypeError: not granted; fullscreen auto-hide and exit recovery are covered by unit tests dispatching fullscreenchange/webkitfullscreenchange.",
+    "Pre-existing observation (out of scope): legacy boolean toggle tracks inside .settings rely on data-theme=light and show dark knobs without light track borders under prefers-color-scheme: light only; left untouched per strict task scope.",
+    "Not tested live in Firefox browser runtime or OS-level global shortcut keystroke dispatch on a real focused Chrome window.",
+    "Re-ran after independent review fixes (dd8e824c8): extension tests 197/197 files (2015 passed, 1 expected fail), real Chromium E2E fab-visibility.e2e.spec.ts 1/1 passed, and genuine revert-fail/restore-pass regression checks recorded in specs/browser-fab-visibility-shortcut.spec.md."
+  ],
+  "summary": {
+    "totalChecks": 6,
+    "passed": 6,
+    "failed": 0
+  }
+}

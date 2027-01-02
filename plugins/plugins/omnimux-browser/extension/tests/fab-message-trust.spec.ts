@@ -5,7 +5,13 @@ import { hoverCopy } from '../src/content/media-hover/copy.ts'
 import { initFabCompanion } from '../src/content/fab-companion.ts'
 vi.mock('../src/content/page-sensor.ts', () => ({ getFullContext: () => ({}), detectPlatform: () => 'generic' }))
 vi.mock('../src/content/media-sniffer.ts', () => ({ sniffViewportMedia: () => [] }))
-vi.mock('../src/feature-flags.ts', () => ({ FEATURE_FLAG: { fab: 'fab' }, readFlag: async () => true, readFlagSync: () => true, subscribeFlag: () => () => {} }))
+vi.mock('../src/feature-flags.ts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../src/feature-flags.ts')>(),
+  FEATURE_FLAG: { fab: 'fab' },
+  readFlag: async () => true,
+  readFlagSync: () => true,
+  subscribeFlag: () => () => {},
+}))
 afterEach(() => {
   (window as any).__omnimux_fab_unsubscribe?.()
   document.getElementById('omnimux-companion-root')?.remove()
