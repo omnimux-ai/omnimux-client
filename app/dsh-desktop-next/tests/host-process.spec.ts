@@ -432,7 +432,21 @@ describe('desktop host process', () => {
     expect(() => host.setPowerSuspended(true)).not.toThrow()
     const lines = readFileSync(join(runtime, 'power.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
     expect(lines).toEqual([{ type: 'power-state', suspended: true }, { type: 'power-state', suspended: false }])
-    expect(diagnostic.mock.calls.map(([record]) => record.fields?.type)).not.toContain('power-state')
+    const ipcEvents = diagnostic.mock.calls.map(([record]) => record)
+      .filter(record => record.source === 'host.ipc' && (record.event.startsWith('control.') || record.fields?.type === 'power-state'))
+    expect(ipcEvents).toEqual([])
+    const liveHost = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, diagnostic)
+    hosts.push(liveHost)
+    await liveHost.start()
+    const internal = liveHost as unknown as { child?: { send: () => never } }
+    const sendSpy = vi.spyOn(internal.child!, 'send').mockImplementation(() => { throw new Error('channel closing') })
+    try {
+      expect(() => liveHost.setPowerSuspended(true)).not.toThrow()
+      expect(diagnostic).toHaveBeenCalledWith(expect.objectContaining({ source: 'host.process', event: 'power-state.dropped', level: 'warn' }))
+    } finally {
+      sendSpy.mockRestore()
+    }
   })
 
   it('retains only recent diagnostics from a noisy child', async () => {

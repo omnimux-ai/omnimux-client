@@ -63,13 +63,13 @@ it('keeps stream errors and early-consumer cancellation semantics intact', async
   expect(records().at(-1)).toMatchObject({ event: 'request.complete', fields: { outcome: 'consumer-closed' } })
 })
 
-it('defers HostHealth sampling until process readiness while still stopping it on disposal', async () => {
+it('leaves HostHealth lifecycle to the Desktop Host entry across plugin mount and reload disposal', async () => {
   const startSpy = vi.spyOn(hostHealth, 'start')
   const stopSpy = vi.spyOn(hostHealth, 'stop')
   const { fiber } = await environment()
   expect(startSpy).not.toHaveBeenCalled()
   await fiber.dispose()
-  expect(stopSpy).toHaveBeenCalledOnce()
+  expect(stopSpy).not.toHaveBeenCalled()
 })
 
 it('returns the identical tool result while recording execution metadata without arguments and content', async () => {

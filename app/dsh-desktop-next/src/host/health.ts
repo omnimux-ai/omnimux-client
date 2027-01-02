@@ -16,8 +16,10 @@ export const IDLE_SAMPLE_MS = 1000
 export const ACTIVE_SAMPLE_MS = 250
 /** Post-resume grace window so wake thaw latency is not reported as a runtime stall. */
 export const RESUME_GRACE_MS = 5_000
-/** Window gap treated as OS suspend/sleep, matching DesktopMemoryMonitor's heartbeat gap. */
-export const SUSPEND_WINDOW_GAP_MS = MEMORY_SAMPLE_INTERVAL_MS * 2
+/** Unannounced window/tick gap treated as OS suspend/sleep: normal 30s push plus 60s headroom. */
+export const SUSPEND_WINDOW_GAP_MS = MEMORY_SAMPLE_INTERVAL_MS * 3
+/** Maximum process CPU share during an unannounced long gap that still counts as OS suspend/sleep. */
+const SLEEP_CPU_SHARE = 0.25
 /** Lateness that counts as a stall: blocks from 1.5 s while idle and from 650 ms during activity are always seen. */
 const STALL_MS = { idle: 500, active: 400 } as const
 /** Share of the lateness the loop must have spent busy for the lateness to count as a block. */
@@ -71,12 +73,12 @@ export class HostHealth {
     this.schedule()
   }
 
-  /** Pause sampling across OS suspend/sleep and discard partial incident state spanning the sleep boundary. */
+  /** Pause sampling across OS suspend/sleep and reset any open incident spanning the sleep boundary. */
   suspend(): void {
     if (this.suspended) return
     this.suspended = true
     this.worst = undefined
-    this.incident = undefined
+    this.resetIncident('power-suspend')
     if (this.timer !== undefined) {
       clearTimeout(this.timer)
       this.timer = undefined
@@ -89,7 +91,7 @@ export class HostHealth {
     this.suspended = false
     this.tick = this.window = now
     this.worst = undefined
-    this.incident = undefined
+    this.resetIncident('power-resume')
     this.resumeGraceUntil = now.at + RESUME_GRACE_MS
     if (this.started && this.timer === undefined) this.schedule()
   }
@@ -121,11 +123,12 @@ export class HostHealth {
     if (this.suspended) return 0
     const now = this.read()
     const elapsed = now.at - this.window.at
-    // Guard unannounced sleeps or SIGSTOP races where ELU counts suspended wall time outside poll wait as busy.
-    if (elapsed > SUSPEND_WINDOW_GAP_MS) {
+    const windowCpu = now.cpu !== undefined && this.window.cpu !== undefined ? Math.max(0, now.cpu - this.window.cpu) : undefined
+    // Guard unannounced low-CPU sleeps or SIGSTOP races where ELU counts suspended wall time outside poll wait as busy.
+    if (elapsed > SUSPEND_WINDOW_GAP_MS && (windowCpu === undefined || windowCpu < elapsed * SLEEP_CPU_SHARE)) {
       this.window = this.tick = now
       this.worst = undefined
-      this.incident = undefined
+      this.resetIncident('suspend-gap')
       this.resumeGraceUntil = Math.max(this.resumeGraceUntil, now.at + RESUME_GRACE_MS)
       return 0
     }
@@ -159,11 +162,20 @@ export class HostHealth {
     clearTimeout(this.timer)
     this.timer = undefined
     this.activities.clear()
+    this.interval = IDLE_SAMPLE_MS
     this.started = false
     this.suspended = false
     this.resumeGraceUntil = -Infinity
     this.worst = undefined
     this.incident = undefined
+  }
+
+  private resetIncident(reason: 'power-suspend' | 'power-resume' | 'suspend-gap'): void {
+    if (this.incident === undefined) return
+    const { delayMs, sampleMs, windows } = this.incident
+    this.incident = undefined
+    this.record({ source: 'host.health', event: 'stall.reset', level: 'info', message: 'Host event loop incident reset',
+      fields: { reason, worstDelayMs: Math.round(delayMs), sampleMs, windows } })
   }
 
   private read(): Reading {
@@ -173,11 +185,12 @@ export class HostHealth {
   }
 
   private observe(now: Reading, interval: number): void {
-    if (this.suspended || now.at < this.resumeGraceUntil) return
+    if (this.suspended || this.tick.at < this.resumeGraceUntil) return
     const delayMs = now.at - this.tick.at - interval
     const threshold = interval === ACTIVE_SAMPLE_MS ? STALL_MS.active : STALL_MS.idle
-    if (delayMs < threshold || delayMs > SUSPEND_WINDOW_GAP_MS || now.busy - this.tick.busy < delayMs * BUSY_SHARE) return
+    if (delayMs < threshold || now.busy - this.tick.busy < delayMs * BUSY_SHARE) return
     const cpuMs = now.cpu !== undefined && this.tick.cpu !== undefined ? Math.max(0, now.cpu - this.tick.cpu) : undefined
+    if (delayMs > SUSPEND_WINDOW_GAP_MS && (cpuMs === undefined || cpuMs < delayMs * SLEEP_CPU_SHARE)) return
     if (this.worst === undefined || delayMs > this.worst.delayMs) {
       this.worst = cpuMs === undefined ? { delayMs, sampleMs: interval } : { delayMs, sampleMs: interval, cpuMs }
     }

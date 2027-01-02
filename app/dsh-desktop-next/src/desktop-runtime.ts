@@ -104,6 +104,8 @@ export class NextDesktopRuntime {
   private failureReportWrite: Promise<void> = Promise.resolve()
   /** Evidence appended after a saved report; awaited on close so a quitting Desktop still writes it. */
   private failureEvidenceWrite: Promise<void> = Promise.resolve()
+  /** Last OS suspend state so newly spawned or restarted Hosts pause stall sampling immediately. */
+  private powerSuspended = false
   /** Plugin operations journaled for failure reports, where the followed DSH release reports them. */
   private readonly operationHistory: ReturnType<NonNullable<typeof createOperationHistory>> | undefined
 
@@ -414,6 +416,7 @@ export class NextDesktopRuntime {
 
   /** Forward OS suspend/resume transitions so the Host event-loop sampler pauses across sleep. */
   setPowerSuspended(suspended: boolean): void {
+    this.powerSuspended = suspended
     this.hostProcess?.setPowerSuspended(suspended)
   }
 
@@ -711,6 +714,7 @@ export class NextDesktopRuntime {
         const watch = this.watchStartup(host, limit)
         try {
           const ready = await Promise.race([host.start(), watch.expired]).finally(() => { watch.settle() })
+          if (this.powerSuspended && !stopped) host.setPowerSuspended(true)
           const url = new URL(ready.url)
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1') throw new Error('Next Host must use loopback HTTP')
           if (!ready.injections) throw new Error('Next Host omitted Web boot injections')

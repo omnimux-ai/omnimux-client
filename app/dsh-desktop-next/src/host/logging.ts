@@ -14,7 +14,7 @@ import type { DesktopPreferences } from '../desktop-contract.ts'
 
 let preferences: Pick<DesktopPreferences, 'developerLogging' | 'logLevel'> = { developerLogging: false, logLevel: 'info' }
 let loggingContext: Context | undefined
-/** The Host's stall sampler: the logging plugin starts it, the 30-second memory push reads it. */
+/** The Host's stall sampler: the Desktop Host entry starts and stops it, and the 30-second memory push reads it. */
 export const hostHealth = new HostHealth(hostLog)
 let blocked = false
 let dropped = 0
@@ -86,7 +86,7 @@ export function installHostLogging(ctx: Context): void {
   // Started by host/index.ts at process.ready so cold module loading is not misreported as a runtime stall.
   const turns = new TurnDiagnostics(hostLog, hostHealth)
   observeMcp(ctx, hostLog)
-  ctx.effect(() => () => { turns.clear(); hostHealth.stop() }, 'Next Host health')
+  ctx.effect(() => () => { turns.clear() }, 'Next Host health')
   loggingContext = ctx
   ctx.effect(() => () => { if (loggingContext === ctx) loggingContext = undefined }, 'Next logging context')
   ctx.inject(['inspector'], child => {

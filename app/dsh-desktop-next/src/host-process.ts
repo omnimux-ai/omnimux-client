@@ -528,7 +528,11 @@ export class DesktopHostProcess {
   setPowerSuspended(suspended: boolean): void {
     const child = this.child
     if (child === undefined || !child.connected || this.stopping || this.failureReported) return
-    child.send({ type: 'power-state', suspended }, () => {})
+    try {
+      child.send({ type: 'power-state', suspended }, () => {})
+    } catch (error) {
+      this.diagnostic({ source: 'host.process', event: 'power-state.dropped', level: 'warn', pid: child.pid, error })
+    }
   }
 
   /** Acknowledge the live request gate before publishing browser access as enabled. */

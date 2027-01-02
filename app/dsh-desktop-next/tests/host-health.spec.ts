@@ -80,18 +80,27 @@ it('reports the window utilization the memory push carries', () => {
 it('ignores ELU-busy jumps across power suspend and wake grace, then resumes reporting stalls', () => {
   const { health, record, wait, block, suspendOutsidePoll, events } = sampler(true)
   health.start()
+  // Resuming before start() does not arm a timer prematurely.
+  health.stop()
+  health.resume()
+  expect(vi.getTimerCount()).toBe(0)
+  // Stale active interval from prior lifecycle is cleared by stop() even when suspend() arrives before start().
+  health.activity('session:old', true)
+  health.stop()
   health.suspend()
+  health.start()
+  expect(vi.getTimerCount()).toBe(0)
   suspendOutsidePoll(19_044)
   health.activity('session:during-sleep', true)
   health.activity('session:during-sleep', false)
   expect(vi.getTimerCount()).toBe(0)
   health.resume()
-  // Wake thaw latency inside the post-resume grace window does not trigger a false stall.
-  wait(200); suspendOutsidePoll(3_000); wait(800)
-  expect(health.sample()).toBe(0.75)
+  // Wake thaw starting inside the post-resume grace window and ending after it is still ignored.
+  wait(4_500); suspendOutsidePoll(3_000); wait(1_000)
+  expect(health.sample()).toBeCloseTo(3_000 / 8_500, 4)
   expect(events()).toEqual([])
-  // After the grace window expires, genuine stalls are detected again.
-  wait(2_000); block(1_200, 1_150); wait(1_000)
+  // After the grace window expires, genuine stalls are detected again at idle sampling interval.
+  wait(1_000); block(1_200, 1_150); wait(1_000)
   health.sample()
   expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
     source: 'host.health',
@@ -99,30 +108,58 @@ it('ignores ELU-busy jumps across power suspend and wake grace, then resumes rep
     level: 'warn',
     fields: expect.objectContaining({ delayMs: 1_200, sampleMs: IDLE_SAMPLE_MS, cpuMs: 1_150 }),
   }))
+  // Suspending during an open incident records stall.reset instead of dropping it silently.
+  health.suspend()
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    source: 'host.health',
+    event: 'stall.reset',
+    level: 'info',
+    fields: expect.objectContaining({ reason: 'power-suspend', worstDelayMs: 1_200 }),
+  }))
   health.stop()
 })
 
-it('resets windows and open incidents across unannounced gaps longer than 60 s', () => {
-  const { health, wait, block, suspendOutsidePoll, events } = sampler(true)
+it('resets windows and open incidents across unannounced low-CPU gaps >90 s while preserving genuine CPU stalls', () => {
+  const { health, record, wait, block, suspendOutsidePoll, events } = sampler(true)
   health.start()
-  // Unannounced sleep outside poll wait (matches SIGSTOP/lid-close IPC race): 977.9s ELU jump.
+  // Unannounced sleep outside poll wait (matches SIGSTOP/lid-close IPC race): 977.9s ELU jump with no CPU.
   wait(500); suspendOutsidePoll(977_959); wait(500)
   expect(health.sample()).toBe(0)
   expect(events()).toEqual([])
-  // An open incident followed by a multi-hour unannounced sleep resets silently instead of logging a huge recovery gap.
+  // Genuine stall detection resumes after the 5 s post-gap grace window.
   wait(5_000); block(1_200); wait(1_000)
   health.sample()
   expect(events()).toEqual(['stall.started'])
+  // An open incident followed by an unannounced low-CPU sleep >90 s emits stall.reset, not a multi-hour recovery.
   suspendOutsidePoll(120_000)
   expect(health.sample()).toBe(0)
-  expect(events()).toEqual(['stall.started'])
-  wait(6_000)
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    source: 'host.health',
+    event: 'stall.reset',
+    level: 'info',
+    fields: expect.objectContaining({ reason: 'suspend-gap', worstDelayMs: 1_200 }),
+  }))
+  // A genuine 35 s CPU-bound stall straddling the 30 s push boundary (~65 s elapsed) is preserved.
+  wait(5_000); wait(29_000); block(35_000, 34_500); wait(1_000)
   health.sample()
-  expect(events()).toEqual(['stall.started'])
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    event: 'stall.started',
+    fields: expect.objectContaining({ delayMs: 35_000, cpuMs: 34_500 }),
+  }))
+  // Even a >90 s stall with sustained high CPU is reported as a genuine stall instead of treated as sleep.
+  wait(1_000); block(95_000, 94_000); wait(1_000)
+  health.sample()
+  expect(events()).toEqual(['stall.started', 'stall.reset', 'stall.started'])
+  wait(5_000)
+  health.sample()
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    event: 'stall.recovered',
+    fields: expect.objectContaining({ worstDelayMs: 95_000, windows: 2 }),
+  }))
   health.stop()
 })
 
-it('reports cpuMs without suppressing low-CPU blocking delays and clears state on stop()', () => {
+it('reports cpuMs without suppressing low-CPU blocking delays, omits cpuMs when unavailable, and clears state on stop()', () => {
   const { health, record, wait, block, events } = sampler(true)
   health.start()
   wait(500); block(1_200, 18); wait(500)
@@ -138,6 +175,14 @@ it('reports cpuMs without suppressing low-CPU blocking delays and clears state o
   health.sample()
   expect(events()).toEqual(['stall.started'])
   health.stop()
+  const withoutCpu = sampler(false)
+  withoutCpu.health.start()
+  withoutCpu.wait(500); withoutCpu.block(1_200); withoutCpu.wait(500)
+  withoutCpu.health.sample()
+  const lastRecord = withoutCpu.record.mock.lastCall?.at(0)
+  expect(lastRecord?.event).toBe('stall.started')
+  expect(Object.hasOwn(lastRecord?.fields ?? {}, 'cpuMs')).toBe(false)
+  withoutCpu.health.stop()
 })
 
 it('summarizes failed model requests per turn, the final failure, and leaves cancellations and clean turns out', () => {

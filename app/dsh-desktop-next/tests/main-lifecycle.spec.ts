@@ -3082,7 +3082,12 @@ it('forwards powerMonitor suspend and resume transitions to the runtime', async 
   const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
   try {
     fixture.setPowerSuspended.mockClear()
-    const { powerMonitor } = await launchForQuit('darwin', { activeTasks: false, scheduledTasks: false })
+    const { app, powerMonitor } = await launchForQuit('darwin', { activeTasks: false, scheduledTasks: false })
+    powerMonitor.emit('suspend')
+    powerMonitor.emit('resume')
+    expect(fixture.setPowerSuspended.mock.calls).toEqual([[true], [false]])
+    app.quit()
+    await vi.waitFor(() => expect(fixture.close).toHaveBeenCalledOnce())
     powerMonitor.emit('suspend')
     powerMonitor.emit('resume')
     expect(fixture.setPowerSuspended.mock.calls).toEqual([[true], [false]])

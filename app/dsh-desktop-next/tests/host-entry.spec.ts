@@ -97,9 +97,11 @@ it('propagates queue and disposal failures without reporting a completed shutdow
   await expect(shutdownProfile({ runExclusive: operation => operation() }, dispose, signal)).rejects.toThrow('disposal failed')
 })
 
-it('runs post-boot GC asynchronously and reports rejection without blocking the caller', async () => {
+it('runs post-boot GC asynchronously and reports sync or async failures without blocking the caller', async () => {
   const optionsSeen: unknown[] = []
   const errors: unknown[] = []
+  expect(() => runPostBootGc(undefined, error => { errors.push(error) })).not.toThrow()
+  expect(errors).toEqual([])
   const deferred = Promise.withResolvers<void>()
   runPostBootGc((options) => {
     optionsSeen.push(options)
@@ -110,5 +112,7 @@ it('runs post-boot GC asynchronously and reports rejection without blocking the 
   const failure = new Error('gc failed')
   deferred.reject(failure)
   await new Promise(resolve => setImmediate(resolve))
-  expect(errors).toEqual([failure])
+  const syncFailure = new Error('sync gc failed')
+  runPostBootGc(() => { throw syncFailure }, error => { errors.push(error) })
+  expect(errors).toEqual([failure, syncFailure])
 })
