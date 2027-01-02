@@ -12,6 +12,7 @@ import {
 } from './media-detector.ts';
 import { Button } from 'dsh-ui-kit/button';
 import { getGlobalAttachmentStore } from '@omnimux/client-shared/attachments-store';
+import { LIBRARY_STAGE_PROMPT_EVENT, resolveAttachmentAutoPrompt } from '@omnimux/client-shared/library-prompt';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
 import type { ConversationAttachment, DraftFileUpload } from './types.ts';
 import { PromptSlotChips } from './PromptSlotChips.tsx';
@@ -522,9 +523,23 @@ export const AttachmentTray: React.FC<AttachmentTrayProps> = (props) => {
 
   const handleRemoveOmnimux = useCallback(
     (attachmentId: string) => {
+      const removed = omnimuxAttachments.find((att) => att.id === attachmentId);
       store.removeAttachment(currentSessionId, attachmentId);
+      const autoPrompt = resolveAttachmentAutoPrompt(removed);
+      if (!autoPrompt || typeof window === 'undefined' || typeof window.CustomEvent !== 'function') {
+        return;
+      }
+      const remaining = store.getSnapshot(currentSessionId) || [];
+      if (remaining.some((att) => resolveAttachmentAutoPrompt(att) === autoPrompt)) {
+        return;
+      }
+      const explicitSessionId = currentSessionId && currentSessionId !== 'default' ? currentSessionId : undefined;
+      window.dispatchEvent(new window.CustomEvent(LIBRARY_STAGE_PROMPT_EVENT, {
+        detail: { prompt: autoPrompt, sessionId: explicitSessionId, mode: 'remove' },
+        cancelable: true,
+      }));
     },
-    [store, currentSessionId],
+    [store, currentSessionId, omnimuxAttachments],
   );
 
   const handleOpenOmnimux = useCallback((attachment: ConversationAttachment) => {

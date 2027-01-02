@@ -327,7 +327,8 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
         </span>
       </header>
 
-      <div className={`omx-cq-grid${hasAnyPreview ? ' has-preview' : ''}`} role={multiSelect ? 'group' : 'radiogroup'}>
+      <div className="omx-cq-body">
+        <div className={`omx-cq-grid${hasAnyPreview ? ' has-preview' : ''}`} role={multiSelect ? 'group' : 'radiogroup'}>
         {options.map((opt) => {
           const isSelected = selected.includes(opt.id)
           const showUnavailable = opt.previewStatus === 'unavailable' || (opt.previewUrl && failedPreviews.has(opt.id))
@@ -475,6 +476,7 @@ export function CreativeQuestionComposer({ pendingInteraction, store, t }) {
           />
         </div>
       ) : null}
+      </div>
 
       {error ? (
         <div className="omx-cq-error" role="alert">

@@ -512,6 +512,9 @@ export function AssetHubPanel(props) {
       return
     }
 
+    if (prompt) {
+      payload.metadata = { ...(payload.metadata || {}), autoPrompt: prompt }
+    }
     const result = attachmentStore.addAttachment(resolvedSessionId, payload)
     if (!result.ok) {
       if (result.reason === 'duplicate') {

@@ -1,7 +1,7 @@
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 
 const APPROVALS_PENDING_PATH = '/omnimux/approvals/pending'
-const APPROVALS_PREFIX = '/omnimux/approvals/'
+const APPROVALS_PREFIX = '/omnimux/approvals'
 const RESOLVE_PATH_RE = /^\/omnimux\/approvals\/([A-Za-z0-9_-]{8,128})\/resolve$/
 
 const RESPONSE_HEADERS = Object.freeze({

@@ -12,3 +12,4 @@ export declare function promptForCard(card: LibraryPromptCardInput | null | unde
 export declare function mergeLibraryPrompt(draft: unknown, prompt: unknown): string;
 export declare function removeLibraryPrompt(draft: unknown, prompt: unknown): string;
 export declare function draftContainsLibraryPrompt(draft: unknown, prompt: unknown): boolean;
+export declare function resolveAttachmentAutoPrompt(attachment: unknown): string;

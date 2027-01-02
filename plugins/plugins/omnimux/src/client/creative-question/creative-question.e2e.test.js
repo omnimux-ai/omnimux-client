@@ -370,3 +370,90 @@ test('NeedsYouIsland stays hidden onscreen, appears only offscreen, and scrolls/
     globalThis.document = prevDoc
   }
 })
+
+test('CreativeQuestionComposer wraps options/materials/custom in scrollable .omx-cq-body with pinned header/footer and narrow-screen layout guards', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>')
+  const prevWindow = globalThis.window
+  const prevDoc = globalThis.document
+  globalThis.window = dom.window
+  globalThis.document = dom.window.document
+
+  const { CreativeQuestionComposer } = compileJsxModule('CreativeQuestionComposer.jsx', {
+    'dsh-ui-kit': {
+      Button: ({ variant, size, shape, leadingIcon, trailingIcon, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, ...rest }, leadingIcon || null, children, trailingIcon || null),
+      IconButton: ({ variant, size, shape, children, ...rest }) => React.createElement('button', { type: 'button', 'data-variant': variant, 'data-icon-button': 'true', ...rest }, children),
+    },
+    './store.js': { getGlobalCreativeBriefStore: () => null },
+    '../composer-add/ProductPickerModal.jsx': { ProductPickerModal: () => null },
+    '../composer-add/AssetPickerModal.jsx': { AssetPickerModal: () => null },
+  })
+  const root = createRoot(dom.window.document.getElementById('root'))
+  try {
+    await act(async () => {
+      root.render(React.createElement(CreativeQuestionComposer, {
+        pendingInteraction: {
+          kind: OMNIMUX_CREATIVE_BRIEF_KIND,
+          request: {
+            id: 'brief-layout-1',
+            question: '选择视觉风格方向',
+            multiSelect: false,
+            allowMaterialPick: true,
+            allowCustom: true,
+            options: [
+              { id: 'opt-1', label: '风格一', previewUrl: 'https://cdn.example.com/1.png', previewStatus: 'ready' },
+              { id: 'opt-2', label: '风格二', previewUrl: 'https://cdn.example.com/2.png', previewStatus: 'ready' },
+              { id: 'opt-3', label: '风格三', previewUrl: 'https://cdn.example.com/3.png', previewStatus: 'ready' },
+            ],
+          },
+        },
+        store: { resolveBrief: async () => ({ ok: true }) },
+      }))
+    })
+
+    const card = dom.window.document.querySelector('.omx-cq-card')
+    assert.ok(card)
+    const head = dom.window.document.querySelector('.omx-cq-head')
+    const body = dom.window.document.querySelector('.omx-cq-body')
+    const footer = dom.window.document.querySelector('.omx-cq-footer')
+    assert.ok(head && body && footer)
+    assert.equal(head.parentElement, card)
+    assert.equal(body.parentElement, card)
+    assert.equal(footer.parentElement, card)
+    assert.ok(body.querySelector('.omx-cq-grid'))
+    assert.ok(body.querySelector('.omx-cq-materials'))
+    assert.ok(body.querySelector('.omx-cq-custom'))
+
+    const styles = readFileSync(join(here, '../styles.js'), 'utf8')
+    const blockOf = (selector) => {
+      const start = styles.indexOf(`${selector} {`)
+      assert.ok(start >= 0, `missing CSS block for ${selector}`)
+      const end = styles.indexOf('}', start)
+      return styles.slice(start, end + 1)
+    }
+    const cqCardCss = blockOf('.omx-cq-card')
+    assert.match(cqCardCss, /box-sizing:\s*border-box/)
+    assert.match(cqCardCss, /min-width:\s*0/)
+    assert.match(cqCardCss, /max-width:/)
+    assert.match(cqCardCss, /max-height:/)
+    assert.match(cqCardCss, /overflow:\s*hidden/)
+
+    const cqBodyCss = blockOf('.omx-cq-body')
+    assert.match(cqBodyCss, /overflow-y:\s*auto/)
+    assert.match(cqBodyCss, /min-height:\s*0/)
+
+    const cqHeadCss = blockOf('.omx-cq-head')
+    assert.match(cqHeadCss, /flex:\s*none/)
+
+    const cqFooterCss = blockOf('.omx-cq-footer')
+    assert.match(cqFooterCss, /flex:\s*none/)
+
+    const approvalCardCss = blockOf('.omx-approval-card')
+    assert.match(approvalCardCss, /box-sizing:\s*border-box/)
+    assert.match(approvalCardCss, /min-width:\s*0/)
+    assert.match(approvalCardCss, /max-height:/)
+  } finally {
+    await act(async () => root.unmount())
+    globalThis.window = prevWindow
+    globalThis.document = prevDoc
+  }
+})

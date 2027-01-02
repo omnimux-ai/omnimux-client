@@ -248,3 +248,68 @@ test('falls back to standard ask when no UI client is connected and enforces HTT
   unsub()
   coordinator.disposeAll()
 })
+
+test('registers approval prefix route without trailing slash matching DSH WebServer segment semantics', async () => {
+  const routes = []
+  const dshLikeWebServer = {
+    routes,
+    register(spec) {
+      routes.push(spec)
+      return () => {
+        const idx = routes.indexOf(spec)
+        if (idx >= 0) routes.splice(idx, 1)
+      }
+    },
+    find(path) {
+      const exact = routes.find((r) => r.kind === 'exact' && r.path === path)
+      if (exact) return exact
+      return routes.find((r) => (
+        r.kind === 'prefix' && (path === r.path || path.startsWith(`${r.path}/`))
+      )) || null
+    },
+  }
+  const bus = createHubEventBus()
+  const unsub = bus.subscribe(() => {})
+  const coordinator = createInteractiveConfirmCoordinator({ hubEvents: bus })
+  const guard = createRuntimeSecurityGuard({
+    homeDir: '/home/tester',
+    dshHomeDir: '/home/tester/.dsh',
+    interactiveConfirm: coordinator,
+  })
+  const disposeRoutes = registerInteractiveConfirmRoutes(dshLikeWebServer, {
+    interactiveConfirm: coordinator,
+    getConnection: () => ({ requestRejection: () => undefined }),
+  })
+
+  try {
+    for (const route of routes) {
+      if (route.kind === 'prefix') {
+        assert.equal(route.path.endsWith('/'), false, `prefix route must not end with '/': ${route.path}`)
+      }
+    }
+    const p = guard.evaluatePreExecute({
+      name: 'omnimux_publish_create',
+      agent: { session: { id: 's-dsh-approval' } },
+      arguments: { provider: 'tiktok_direct', account_ids: ['1'] },
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    const item = coordinator.listPending('s-dsh-approval')[0]
+    assert.ok(item)
+
+    const resolveRoute = dshLikeWebServer.find(`/omnimux/approvals/${item.id}/resolve`)
+    assert.ok(resolveRoute, 'DSH WebServer prefix match must resolve /omnimux/approvals/:id/resolve')
+    const res = await callRoute(resolveRoute, {
+      method: 'POST',
+      url: `/omnimux/approvals/${item.id}/resolve`,
+      body: { decision: 'allow' },
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.ok, true)
+    assert.equal(res.body.decision, 'allow')
+    assert.equal(await p, null)
+  } finally {
+    disposeRoutes()
+    coordinator.disposeAll()
+    unsub()
+  }
+})
