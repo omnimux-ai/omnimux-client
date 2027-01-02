@@ -184,7 +184,15 @@ import { IndexedDbChunkStore, MemoryChunkStore } from "../../../core/render-cach
 import { sharedPlaybackGate } from "../../../core/playback/playback-gate";
 import { getSeekAnchorService } from "./preview/seek-anchor-service";
 import { createScrubVideoReleaser } from "./preview/scrub-video-release";
-import { createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
+import { bitmapByteSize, createBitmapCache, followBitmapBudget, type PreviewBitmapCache } from "./preview/bitmap-cache";
+import {
+  createGpuLayerBitmap,
+  ensureDrawableCanvasSize,
+  formatMultiTrackFrameError,
+  hasDrawableDimensions,
+  pinCacheKey,
+  storeBitmapWithoutOverwrite,
+} from "./preview/multitrack-frame-guard";
 import { NativeImageLeaseManager, type NativeImageLease } from "./preview/native-image-lease";
 import {
   planNativeCompositingPass,
@@ -1956,7 +1964,12 @@ export const Preview: React.FC = () => {
     >
   >(new Map());
 
-  const imageBitmapCacheRef = useRef<PreviewBitmapCache>(createBitmapCache(0.4));
+  const inFlightImagePinnedCountsRef = useRef<Map<string, number>>(new Map());
+  const imageBitmapCacheRef = useRef<PreviewBitmapCache>(
+    createBitmapCache(0.4, {
+      isPinned: (key) => (inFlightImagePinnedCountsRef.current.get(key) ?? 0) > 0,
+    }),
+  );
   const failedImageDecodesRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
@@ -5728,8 +5741,12 @@ export const Preview: React.FC = () => {
                 }
               }
             } catch (error) {
-              console.error("[Preview] Frame error:", error);
               input[Symbol.dispose]?.();
+              if (!isActive) return;
+              console.error(
+                "[Preview] Frame error:",
+                formatMultiTrackFrameError(error, "single-clip"),
+              );
               pause();
             }
           };
@@ -6113,13 +6130,26 @@ export const Preview: React.FC = () => {
 
       for (const track of visualTracks) {
         for (const clip of track.clips) {
+          if (!isActive) return;
           if (imageBitmapCacheRef.current.has(clip.id)) continue;
 
           const mediaItem = getMediaItem(clip.mediaId);
           if (mediaItem?.type === "image" && mediaItem.blob) {
             try {
               const bitmap = await createMediaImageBitmap(mediaItem);
-              imageBitmapCacheRef.current.set(clip.id, bitmap);
+              if (!isActive) {
+                bitmap.close();
+                return;
+              }
+              const stored = storeBitmapWithoutOverwrite(
+                imageBitmapCacheRef.current,
+                clip.id,
+                bitmap,
+                (key) => (inFlightImagePinnedCountsRef.current.get(key) ?? 0) > 0,
+              );
+              if (stored === "rejected") {
+                bitmap.close();
+              }
             } catch (error) {
               console.warn(
                 `[Preview] Failed to pre-cache image clip ${clip.id}:`,
@@ -6224,14 +6254,24 @@ export const Preview: React.FC = () => {
         return;
       }
 
+      const drawableSize = ensureDrawableCanvasSize(
+        canvas,
+        previewRes.width,
+        previewRes.height,
+      );
+      if (!drawableSize) {
+        pause();
+        return;
+      }
+
       if (
         !offscreenCanvasRef.current ||
-        offscreenCanvasRef.current.width !== canvas.width ||
-        offscreenCanvasRef.current.height !== canvas.height
+        offscreenCanvasRef.current.width !== drawableSize.width ||
+        offscreenCanvasRef.current.height !== drawableSize.height
       ) {
         offscreenCanvasRef.current = new OffscreenCanvas(
-          canvas.width,
-          canvas.height,
+          drawableSize.width,
+          drawableSize.height,
         );
         offscreenCtxRef.current = offscreenCanvasRef.current.getContext(
           "2d",
@@ -6362,22 +6402,26 @@ export const Preview: React.FC = () => {
                 }
                 return;
               }
-              try {
-                mainCtx.drawImage(cachedBitmap, 0, 0, canvas.width, canvas.height);
-              } finally {
+              if (!hasDrawableDimensions(cachedBitmap) || !hasDrawableDimensions(canvas)) {
                 cachedBitmap.close();
+              } else {
+                try {
+                  mainCtx.drawImage(cachedBitmap, 0, 0, canvas.width, canvas.height);
+                } finally {
+                  cachedBitmap.close();
+                }
+                lastCachedFrameIndex = cachedFrameIndex;
+                lastLiveFrame = -1;
+                renderCacheService.logFrame(currentPlayhead, "cache");
+                frameCount++;
+                presentCadence.presented(performance.now(), rateRef.current);
+                markFramePainted();
+                masterClock.reportVideoTime(currentPlayhead);
+                lastFrameTimestamp = performance.now();
+                isProcessingFrame = false;
+                if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
+                return;
               }
-              lastCachedFrameIndex = cachedFrameIndex;
-              lastLiveFrame = -1;
-              renderCacheService.logFrame(currentPlayhead, "cache");
-              frameCount++;
-          presentCadence.presented(performance.now(), rateRef.current);
-              markFramePainted();
-              masterClock.reportVideoTime(currentPlayhead);
-              lastFrameTimestamp = performance.now();
-              isProcessingFrame = false;
-              if (isActive) animationRef.current = requestAnimationFrame(processMultiTrackFrame);
-              return;
             }
           }
           if (lastCachedFrameIndex !== -1) heldPicture = null;
@@ -6711,7 +6755,10 @@ export const Preview: React.FC = () => {
                     );
                   }
 
-                  mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
+                  const offscreen = offscreenCanvasRef.current;
+                  if (offscreen && hasDrawableDimensions(offscreen) && hasDrawableDimensions(canvas)) {
+                    mainCtx.drawImage(offscreen, 0, 0);
+                  }
 
                   frameCount++;
                   lastLiveFrame = liveFrame;
@@ -6760,13 +6807,23 @@ export const Preview: React.FC = () => {
           const useGPUFrames =
             rendererRef.current?.type === "webgpu" && !activeTextNeedsSubject;
 
+          const framePinReleases: Array<() => void> = [];
           const imageClipFrames: Array<{
             clip: (typeof sortedClips)[0]["clip"];
             transform: ClipTransform;
             frame: ImageBitmap;
             cleanup: () => void;
           }> = [];
+          const validFrames: Array<{
+            clip: (typeof sortedClips)[0]["clip"];
+            transform: ClipTransform;
+            frame: ImageBitmap | HTMLCanvasElement | OffscreenCanvas;
+            cleanup: () => void;
+          }> = [];
+          const tempBitmaps: ImageBitmap[] = [];
+          let multiTrackSubjectFrame: ImageBitmap | null = null;
 
+          try {
           const videoClipPromises: Array<
             Promise<{
               clip: (typeof sortedClips)[0]["clip"];
@@ -6824,7 +6881,25 @@ export const Preview: React.FC = () => {
 
             const clipMedia = getMediaItem(clip.mediaId);
             if (clipMedia?.type === "image") {
+              frameStage = "image-decode";
               let cachedBitmap = imageBitmapCacheRef.current.get(clip.id);
+              let ownsCachedBitmap = false;
+              if (cachedBitmap) {
+                if (hasDrawableDimensions(cachedBitmap)) {
+                  framePinReleases.push(
+                    pinCacheKey(
+                      inFlightImagePinnedCountsRef.current,
+                      clip.id,
+                      imageBitmapCacheRef.current,
+                    ),
+                  );
+                } else {
+                  if ((inFlightImagePinnedCountsRef.current.get(clip.id) ?? 0) === 0) {
+                    imageBitmapCacheRef.current.delete(clip.id);
+                  }
+                  cachedBitmap = undefined;
+                }
+              }
               if (
                 !cachedBitmap &&
                 clipMedia?.type === "image" &&
@@ -6832,27 +6907,83 @@ export const Preview: React.FC = () => {
                 !failedImageDecodesRef.current.has(clip.id)
               ) {
                 try {
-                  cachedBitmap = await createMediaImageBitmap(clipMedia);
-                  imageBitmapCacheRef.current.set(clip.id, cachedBitmap);
+                  const decoded = await createMediaImageBitmap(clipMedia);
+                  if (!isActive) {
+                    decoded.close();
+                    continue;
+                  }
+                  const existing = imageBitmapCacheRef.current.get(clip.id);
+                  if (existing && hasDrawableDimensions(existing)) {
+                    decoded.close();
+                    cachedBitmap = existing;
+                    framePinReleases.push(
+                      pinCacheKey(
+                        inFlightImagePinnedCountsRef.current,
+                        clip.id,
+                        imageBitmapCacheRef.current,
+                      ),
+                    );
+                  } else if (bitmapByteSize(decoded) > imageBitmapCacheRef.current.maxBytes) {
+                    // Keep oversized stills frame-local so they do not evict the entire cache.
+                    cachedBitmap = decoded;
+                    ownsCachedBitmap = true;
+                  } else {
+                    const releasePin = pinCacheKey(
+                      inFlightImagePinnedCountsRef.current,
+                      clip.id,
+                      imageBitmapCacheRef.current,
+                    );
+                    let stored = false;
+                    try {
+                      stored = imageBitmapCacheRef.current.set(clip.id, decoded);
+                    } catch (setError) {
+                      releasePin();
+                      decoded.close();
+                      throw setError;
+                    }
+                    if (stored) {
+                      framePinReleases.push(releasePin);
+                      cachedBitmap = decoded;
+                    } else {
+                      releasePin();
+                      cachedBitmap = decoded;
+                      ownsCachedBitmap = true;
+                    }
+                  }
                 } catch (error) {
                   failedImageDecodesRef.current.add(clip.id);
                   console.warn(
                     `[Preview] On-demand image decode failed for clip ${clip.id}:`,
-                    error,
+                    formatMultiTrackFrameError(error, "image-decode"),
                   );
                 }
               }
-              if (cachedBitmap) {
-                const processed = clipNeedsFrameProcessing(clip.id, clip)
-                  ? await applyEffectsToFrame(clip.id, cachedBitmap, { clip, time: currentPlayhead })
-                  : cachedBitmap;
+              if (cachedBitmap && hasDrawableDimensions(cachedBitmap)) {
+                let pendingOwned = ownsCachedBitmap ? cachedBitmap : null;
+                let processed: ImageBitmap;
+                try {
+                  processed = clipNeedsFrameProcessing(clip.id, clip)
+                    ? await applyEffectsToFrame(clip.id, cachedBitmap, { clip, time: currentPlayhead })
+                    : cachedBitmap;
+                } catch (effectError) {
+                  pendingOwned?.close();
+                  pendingOwned = null;
+                  throw effectError;
+                }
                 if (!isActive) {
                   if (processed !== cachedBitmap) processed.close();
+                  pendingOwned?.close();
+                  pendingOwned = null;
                   continue;
                 }
+                const ownedSource = pendingOwned;
+                pendingOwned = null;
                 imageClipFrames.push({ clip, transform, frame: processed, cleanup: () => {
                   if (processed !== cachedBitmap) processed.close();
+                  ownedSource?.close();
                 } });
+              } else if (ownsCachedBitmap && cachedBitmap) {
+                cachedBitmap.close();
               }
               continue;
             }
@@ -6950,7 +7081,13 @@ export const Preview: React.FC = () => {
             (f): f is NonNullable<typeof f> => f !== null,
           );
 
-          const validFrames = [...imageClipFrames, ...validVideoFrames];
+          validFrames.push(...imageClipFrames, ...validVideoFrames);
+          imageClipFrames.length = 0;
+
+          if (!isActive) {
+            isProcessingFrame = false;
+            return;
+          }
 
           if (
             validFrames.length > 0 ||
@@ -7014,28 +7151,26 @@ export const Preview: React.FC = () => {
 
             if (useGPU) {
               const gpuLayers: GPULayer[] = [];
-              const tempBitmaps: ImageBitmap[] = [];
 
               for (const { originalIndex } of allRenderableTracks) {
+                if (!isActive) break;
                 const trackFrames = validFrames.filter(
                   (frame) =>
                     clipToTrackIndex.get(frame.clip.id) === originalIndex,
                 );
                 for (const { transform, frame } of trackFrames) {
-                  if (frame instanceof ImageBitmap) {
-                    gpuLayers.push({
-                      bitmap: frame,
-                      transform,
-                    });
-                  } else {
-                    const bitmap = await createImageBitmap(frame);
-                    tempBitmaps.push(bitmap);
-                    gpuLayers.push({ bitmap, transform });
-                  }
+                  if (!isActive) break;
+                  const gpuFrame = await createGpuLayerBitmap(frame);
+                  if (!gpuFrame) continue;
+                  if (gpuFrame.owned) tempBitmaps.push(gpuFrame.bitmap);
+                  gpuLayers.push({
+                    bitmap: gpuFrame.bitmap,
+                    transform,
+                  });
                 }
               }
 
-              if (gpuLayers.length > 0) {
+              if (gpuLayers.length > 0 && isActive) {
                 const gpuResult = await renderAllLayersWithGPU(
                   rendererRef.current!,
                   gpuLayers,
@@ -7043,8 +7178,13 @@ export const Preview: React.FC = () => {
                   canvas.height,
                 );
                 if (gpuResult) {
-                  ctx.drawImage(gpuResult, 0, 0, canvas.width, canvas.height);
-                  gpuResult.close();
+                  try {
+                    if (hasDrawableDimensions(gpuResult)) {
+                      ctx.drawImage(gpuResult, 0, 0, canvas.width, canvas.height);
+                    }
+                  } finally {
+                    gpuResult.close();
+                  }
                 } else {
                   for (const layer of gpuLayers) {
                     drawFrameWithTransform(
@@ -7057,12 +7197,7 @@ export const Preview: React.FC = () => {
                   }
                 }
               }
-
-              for (const bitmap of tempBitmaps) {
-                bitmap.close();
-              }
             } else {
-              let subjectFrame: ImageBitmap | null = null;
               for (const { track, originalIndex } of allRenderableTracks) {
                 const trackFrames = validFrames.filter(
                   (frame) =>
@@ -7079,8 +7214,9 @@ export const Preview: React.FC = () => {
                     currentPlayhead,
                   );
                   if (activeTextNeedsSubject) {
-                    subjectFrame?.close();
-                    subjectFrame = await captureSubjectFrame(
+                    multiTrackSubjectFrame?.close();
+                    multiTrackSubjectFrame = null;
+                    multiTrackSubjectFrame = await captureSubjectFrame(
                       ctx,
                       canvas.width,
                       canvas.height,
@@ -7116,7 +7252,7 @@ export const Preview: React.FC = () => {
                     canvas.width,
                     canvas.height,
                     currentPlayhead,
-                    subjectFrame,
+                    multiTrackSubjectFrame,
                     true,
                     getBehindSubjectStreamId(
                       timelineTracksRef.current,
@@ -7126,11 +7262,6 @@ export const Preview: React.FC = () => {
                   );
                 }
               }
-              subjectFrame?.close();
-            }
-
-            for (const frame of validFrames) {
-              frame.cleanup();
             }
 
             if ((project.particleEffects?.length ?? 0) > 0) {
@@ -7149,15 +7280,54 @@ export const Preview: React.FC = () => {
               validFrames.length === activeClips.length
                 ? { time: currentPlayhead, clipIds: activeClipIds }
                 : null;
-            mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
+            frameStage = "present";
+            const offscreen = offscreenCanvasRef.current;
+            if (offscreen && hasDrawableDimensions(offscreen) && hasDrawableDimensions(canvas)) {
+              mainCtx.drawImage(offscreen, 0, 0);
+            }
           } else if (
             !transitionInfoMulti &&
             canHoldLayerFrame(heldPicture, currentPlayhead, activeClipIds)
           ) {
-            mainCtx.drawImage(offscreenCanvasRef.current!, 0, 0);
+            frameStage = "present";
+            const offscreen = offscreenCanvasRef.current;
+            if (offscreen && hasDrawableDimensions(offscreen) && hasDrawableDimensions(canvas)) {
+              mainCtx.drawImage(offscreen, 0, 0);
+            }
           } else {
             heldPicture = null;
             fillPreviewBackground(mainCtx, currentPlayhead, canvas.width, canvas.height);
+          }
+          } finally {
+            multiTrackSubjectFrame?.close();
+            multiTrackSubjectFrame = null;
+            for (const bitmap of tempBitmaps) {
+              try {
+                bitmap.close();
+              } catch {
+                // Already closed.
+              }
+            }
+            tempBitmaps.length = 0;
+            for (const frame of imageClipFrames) {
+              try {
+                frame.cleanup();
+              } catch {
+                // Already released.
+              }
+            }
+            imageClipFrames.length = 0;
+            for (const frame of validFrames) {
+              try {
+                frame.cleanup();
+              } catch {
+                // Already released.
+              }
+            }
+            validFrames.length = 0;
+            while (framePinReleases.length > 0) {
+              framePinReleases.pop()?.();
+            }
           }
 
           // Always draw subtitles on mainCtx once so held offscreen pictures never bake stale captions.
@@ -7194,8 +7364,11 @@ export const Preview: React.FC = () => {
           }
         } catch (error) {
           isProcessingFrame = false;
-          console.error("[Preview] Multi-track frame error:", error);
+          if (!isActive) return;
+          console.error("[Preview] Multi-track frame error:", formatMultiTrackFrameError(error, frameStage));
           cleanupSessionPlayback();
+          cleanupAudioResources();
+          masterClock.pause();
           pause();
         }
       };
