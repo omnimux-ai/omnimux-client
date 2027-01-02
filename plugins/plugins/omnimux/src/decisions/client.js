@@ -1,5 +1,5 @@
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
-import { OmnimuxError } from '../errors/omnimux-error.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors/omnimux-error.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
 
 export const DEFAULT_JEV_MODEL = 'jev'
@@ -103,20 +103,21 @@ export async function postDecisions(deps, body, options = {}) {
       // ignore
     }
 
-    if (json) {
-      const classification = classifyQuotaFailure({ status: res.status, body: json })
-      if (classification.kind === 'quota-exceeded') {
-        throw new OmnimuxError('quota-exceeded', classification.message, { status: res.status, details: classification })
-      }
-      if (classification.kind === 'needs-omnimux') {
-        throw new OmnimuxError('needs-omnimux', classification.message, { status: res.status })
-      }
-      if (classification.kind === 'channel-unavailable') {
-        throw new OmnimuxError(classification.code, classification.message, {
-          status: res.status,
-          retryable: classification.retryable,
-        })
-      }
+    const classification = classifyQuotaFailure({ status: res.status, body: json ?? text })
+    if (classification.kind === 'client-version-too-old') {
+      throw clientVersionTooOldError(classification, { status: res.status })
+    }
+    if (classification.kind === 'quota-exceeded') {
+      throw new OmnimuxError('quota-exceeded', classification.message, { status: res.status, details: classification })
+    }
+    if (classification.kind === 'needs-omnimux') {
+      throw new OmnimuxError('needs-omnimux', classification.message, { status: res.status })
+    }
+    if (classification.kind === 'channel-unavailable') {
+      throw new OmnimuxError(classification.code, classification.message, {
+        status: res.status,
+        retryable: classification.retryable,
+      })
     }
 
     let errMsg = `Gateway decisions API failed with status ${res.status}`

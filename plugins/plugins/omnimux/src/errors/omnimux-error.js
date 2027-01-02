@@ -67,6 +67,38 @@ export class OmnimuxError extends Error {
 }
 
 /**
+ * Build the non-retryable `client-version-too-old` error from a
+ * `classifyQuotaFailure` result without making `quota-classifier.js` import
+ * this module (keeps the classifier browser-clean and cycle-free).
+ *
+ * @param {{ message?: string, status?: number, minVersion?: string }} classified
+ * @param {{ status?: number, details?: Record<string, unknown> }} [options]
+ * @returns {OmnimuxError}
+ */
+export function clientVersionTooOldError(classified, options = {}) {
+  const status = typeof options.status === 'number' && Number.isFinite(options.status)
+    ? options.status
+    : (typeof classified?.status === 'number' && Number.isFinite(classified.status) ? classified.status : undefined)
+  const details = {
+    ...(options.details && typeof options.details === 'object' ? options.details : {}),
+    ...(typeof classified?.minVersion === 'string' && classified.minVersion.trim()
+      ? { minVersion: classified.minVersion.trim() }
+      : {}),
+  }
+  return new OmnimuxError(
+    'client-version-too-old',
+    typeof classified?.message === 'string' && classified.message.trim()
+      ? classified.message.trim()
+      : '当前 OmniMux 客户端版本过旧，请升级后再试。',
+    {
+      ...(status !== undefined ? { status } : {}),
+      retryable: false,
+      ...(Object.keys(details).length > 0 ? { details } : {}),
+    },
+  )
+}
+
+/**
  * Project any thrown error into a self-healing structured tool error envelope
  * without discarding existing error codes, messages, or upstream details.
  *

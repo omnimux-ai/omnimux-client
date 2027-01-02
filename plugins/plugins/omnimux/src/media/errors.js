@@ -1,1 +1,1 @@
-export { OmnimuxError, unwrapAdapterError } from '../errors/omnimux-error.js'
+export { OmnimuxError, clientVersionTooOldError, unwrapAdapterError } from '../errors/omnimux-error.js'

@@ -1,6 +1,6 @@
 import { resolveExplicitOfficialApiKey } from '../auth/api-key.js'
 import { classifyQuotaFailure } from '../errors/quota-classifier.js'
-import { OmnimuxError } from '../errors/omnimux-error.js'
+import { OmnimuxError, clientVersionTooOldError } from '../errors/omnimux-error.js'
 import { readBoundedBody } from '../media/read-bounded-body.js'
 
 export const READER_MODEL = 'jina-reader-v1'
@@ -115,6 +115,9 @@ export async function postReader(deps, args, exec = {}) {
       body: json ?? raw,
       message: detail,
     })
+    if (classified.kind === 'client-version-too-old') {
+      throw clientVersionTooOldError(classified, { status: response.status })
+    }
     if (classified.kind === 'needs-omnimux' || classified.kind === 'quota-exceeded' || classified.kind === 'channel-unavailable') {
       const isChannelUnavailable = classified.kind === 'channel-unavailable'
       const message = isChannelUnavailable
