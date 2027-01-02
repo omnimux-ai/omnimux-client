@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -410,6 +411,28 @@ describe('desktop host process', () => {
     expect(diagnostic.mock.calls.map(([record]) => record.fields?.type)).not.toContain('memory')
     await host.stop()
     expect(exited).toHaveBeenCalledExactlyOnceWith({ code: 0, signal: null, expected: true }, expect.any(Number))
+  })
+
+  it('forwards power-state suspend/resume notices only while a live Host is connected', async () => {
+    const runtime = projectWithHost(HTTP_HOST.replace("  if (message.type !== 'shutdown') return", `
+      if (message.type === 'power-state') {
+        writeFileSync(join(process.argv[3], 'power.jsonl'), JSON.stringify(message) + '\\n', { flag: 'a' })
+        return
+      }
+      if (message.type !== 'shutdown') return`))
+    const diagnostic = vi.fn()
+    const host = new DesktopHostProcess(process.execPath, runtime, runtime, undefined, process.env, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, diagnostic)
+    hosts.push(host)
+    expect(() => host.setPowerSuspended(true)).not.toThrow()
+    await host.start()
+    host.setPowerSuspended(true)
+    host.setPowerSuspended(false)
+    await host.stop()
+    expect(() => host.setPowerSuspended(true)).not.toThrow()
+    const lines = readFileSync(join(runtime, 'power.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
+    expect(lines).toEqual([{ type: 'power-state', suspended: true }, { type: 'power-state', suspended: false }])
+    expect(diagnostic.mock.calls.map(([record]) => record.fields?.type)).not.toContain('power-state')
   })
 
   it('retains only recent diagnostics from a noisy child', async () => {

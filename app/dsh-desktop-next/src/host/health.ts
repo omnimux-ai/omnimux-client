@@ -10,9 +10,14 @@
  */
 import { performance } from 'node:perf_hooks'
 import type { LogInput } from '../log-record.ts'
+import { MEMORY_SAMPLE_INTERVAL_MS } from '../memory-monitor.ts'
 
 export const IDLE_SAMPLE_MS = 1000
 export const ACTIVE_SAMPLE_MS = 250
+/** Post-resume grace window so wake thaw latency is not reported as a runtime stall. */
+export const RESUME_GRACE_MS = 5_000
+/** Window gap treated as OS suspend/sleep, matching DesktopMemoryMonitor's heartbeat gap. */
+export const SUSPEND_WINDOW_GAP_MS = MEMORY_SAMPLE_INTERVAL_MS * 2
 /** Lateness that counts as a stall: blocks from 1.5 s while idle and from 650 ms during activity are always seen. */
 const STALL_MS = { idle: 500, active: 400 } as const
 /** Share of the lateness the loop must have spent busy for the lateness to count as a block. */
@@ -24,17 +29,29 @@ export interface HealthClock {
   now(): number
   /** Milliseconds the event loop has spent outside its idle wait since it started. */
   busy(): number
+  /** Optional process CPU milliseconds (user + system) to distinguish CPU-bound stalls from OS freezes or blocking I/O. */
+  cpu?(): number
 }
 
-const PROCESS_CLOCK: HealthClock = { now: () => performance.now(), busy: () => performance.eventLoopUtilization().active }
+const PROCESS_CLOCK: HealthClock = {
+  now: () => performance.now(),
+  busy: () => performance.eventLoopUtilization().active,
+  cpu: () => {
+    const usage = process.cpuUsage()
+    return (usage.user + usage.system) / 1000
+  },
+}
 
-interface Reading { readonly at: number; readonly busy: number }
-interface Stall { delayMs: number; sampleMs: number }
+interface Reading { readonly at: number; readonly busy: number; readonly cpu?: number }
+interface Stall { delayMs: number; sampleMs: number; cpuMs?: number }
 
 export class HostHealth {
   private readonly activities = new Set<string>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private interval = IDLE_SAMPLE_MS
+  private started = false
+  private suspended = false
+  private resumeGraceUntil = -Infinity
   private tick: Reading
   private window: Reading
   /** The worst stall of the current window. */
@@ -45,12 +62,36 @@ export class HostHealth {
     this.tick = this.window = this.read()
   }
 
-  /** Start sampling; the Host's logging plugin calls this when it mounts. */
+  /** Start sampling; the Desktop Host calls this at `process.ready` so cold boot is not reported as a stall. */
   start(): void {
-    if (this.timer !== undefined) return
+    this.started = true
+    if (this.timer !== undefined || this.suspended) return
     this.interval = this.activities.size > 0 ? ACTIVE_SAMPLE_MS : IDLE_SAMPLE_MS
-    this.tick = this.read()
+    this.tick = this.window = this.read()
     this.schedule()
+  }
+
+  /** Pause sampling across OS suspend/sleep and discard partial incident state spanning the sleep boundary. */
+  suspend(): void {
+    if (this.suspended) return
+    this.suspended = true
+    this.worst = undefined
+    this.incident = undefined
+    if (this.timer !== undefined) {
+      clearTimeout(this.timer)
+      this.timer = undefined
+    }
+  }
+
+  /** Resume sampling after OS wake with a brief grace window and clean baseline readings. */
+  resume(): void {
+    const now = this.read()
+    this.suspended = false
+    this.tick = this.window = now
+    this.worst = undefined
+    this.incident = undefined
+    this.resumeGraceUntil = now.at + RESUME_GRACE_MS
+    if (this.started && this.timer === undefined) this.schedule()
   }
 
   /**
@@ -62,7 +103,7 @@ export class HostHealth {
     if (active) this.activities.add(key); else this.activities.delete(key)
     const interval = this.activities.size > 0 ? ACTIVE_SAMPLE_MS : IDLE_SAMPLE_MS
     if (interval === this.interval) return
-    if (this.timer === undefined) { this.interval = interval; return }
+    if (this.timer === undefined || this.suspended) { this.interval = interval; return }
     // The pending sample may already be overdue when the activity ends: count it before switching.
     const now = this.read()
     this.observe(now, this.interval)
@@ -77,8 +118,17 @@ export class HostHealth {
    * @returns The window's event-loop utilization, which the push carries to the Desktop.
    */
   sample(): number {
+    if (this.suspended) return 0
     const now = this.read()
     const elapsed = now.at - this.window.at
+    // Guard unannounced sleeps or SIGSTOP races where ELU counts suspended wall time outside poll wait as busy.
+    if (elapsed > SUSPEND_WINDOW_GAP_MS) {
+      this.window = this.tick = now
+      this.worst = undefined
+      this.incident = undefined
+      this.resumeGraceUntil = Math.max(this.resumeGraceUntil, now.at + RESUME_GRACE_MS)
+      return 0
+    }
     const utilization = elapsed > 0 ? Math.round(Math.min(1, Math.max(0, (now.busy - this.window.busy) / elapsed)) * 10_000) / 10_000 : 0
     this.window = now
     const worst = this.worst
@@ -86,7 +136,12 @@ export class HostHealth {
     if (worst !== undefined && this.incident === undefined) {
       this.incident = { ...worst, windows: 1 }
       this.record({ source: 'host.health', event: 'stall.started', level: 'warn', message: 'Host event loop stalled',
-        fields: { delayMs: Math.round(worst.delayMs), sampleMs: worst.sampleMs, utilization } })
+        fields: {
+          delayMs: Math.round(worst.delayMs),
+          sampleMs: worst.sampleMs,
+          utilization,
+          ...(worst.cpuMs === undefined ? {} : { cpuMs: Math.round(worst.cpuMs) }),
+        } })
     } else if (worst !== undefined && this.incident !== undefined) {
       this.incident.windows++
       if (worst.delayMs > this.incident.delayMs) Object.assign(this.incident, worst)
@@ -104,20 +159,34 @@ export class HostHealth {
     clearTimeout(this.timer)
     this.timer = undefined
     this.activities.clear()
+    this.started = false
+    this.suspended = false
+    this.resumeGraceUntil = -Infinity
+    this.worst = undefined
+    this.incident = undefined
   }
 
-  private read(): Reading { return { at: this.clock.now(), busy: this.clock.busy() } }
+  private read(): Reading {
+    return this.clock.cpu === undefined
+      ? { at: this.clock.now(), busy: this.clock.busy() }
+      : { at: this.clock.now(), busy: this.clock.busy(), cpu: this.clock.cpu() }
+  }
 
   private observe(now: Reading, interval: number): void {
+    if (this.suspended || now.at < this.resumeGraceUntil) return
     const delayMs = now.at - this.tick.at - interval
     const threshold = interval === ACTIVE_SAMPLE_MS ? STALL_MS.active : STALL_MS.idle
-    if (delayMs < threshold || now.busy - this.tick.busy < delayMs * BUSY_SHARE) return
-    if (this.worst === undefined || delayMs > this.worst.delayMs) this.worst = { delayMs, sampleMs: interval }
+    if (delayMs < threshold || delayMs > SUSPEND_WINDOW_GAP_MS || now.busy - this.tick.busy < delayMs * BUSY_SHARE) return
+    const cpuMs = now.cpu !== undefined && this.tick.cpu !== undefined ? Math.max(0, now.cpu - this.tick.cpu) : undefined
+    if (this.worst === undefined || delayMs > this.worst.delayMs) {
+      this.worst = cpuMs === undefined ? { delayMs, sampleMs: interval } : { delayMs, sampleMs: interval, cpuMs }
+    }
   }
 
   private schedule(): void {
     const interval = this.interval
     this.timer = setTimeout(() => {
+      if (this.suspended || !this.started) return
       const now = this.read()
       this.observe(now, interval)
       this.tick = now

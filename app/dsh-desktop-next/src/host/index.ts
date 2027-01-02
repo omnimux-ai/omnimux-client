@@ -33,6 +33,20 @@ import { readStartupEntries } from './startup-entries.ts'
 import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 
 type ReloadQueue = { runExclusive(operation: () => Promise<void>): Promise<void> }
+type ExposeGc = (options?: { execution?: 'sync' | 'async' }) => unknown
+
+/** Trigger post-boot collection asynchronously to avoid a synchronous stop-the-world pause on the Host loop. */
+export function runPostBootGc(
+  gc: ExposeGc | undefined = (globalThis as { gc?: ExposeGc }).gc,
+  onError: (error: unknown) => void = error => hostLog({ source: 'host', event: 'post-boot-gc.failed', level: 'warn', error }),
+): void {
+  if (typeof gc !== 'function') return
+  try {
+    void Promise.resolve(gc({ execution: 'async' })).catch(onError)
+  } catch (error) {
+    onError(error)
+  }
+}
 
 export async function shutdownProfile(
   reload: ReloadQueue | undefined, dispose: () => Promise<void>, disconnected: AbortSignal,
@@ -172,6 +186,13 @@ export async function main(): Promise<void> {
   let quitInspection: ReturnType<typeof installDesktopQuitInspection> | undefined
   process.on('message', (value: unknown) => {
     if (dragResources?.receive(value) === true) return
+    if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'power-state') {
+      const notice = value as { suspended?: unknown }
+      if (typeof notice.suspended !== 'boolean') return
+      if (notice.suspended) hostHealth.suspend()
+      else hostHealth.resume()
+      return
+    }
     if (typeof value === 'object' && value !== null && 'type' in value && value.type === 'logging-config') {
       const request = value as { requestId?: unknown; developerLogging?: unknown; logLevel?: unknown }
       if (!Number.isSafeInteger(request.requestId) || typeof request.developerLogging !== 'boolean' || !['debug', 'info', 'warn', 'error'].includes(String(request.logLevel))) return
@@ -273,9 +294,10 @@ export async function main(): Promise<void> {
   hostLog({ source: 'host', event: 'process.ready' })
   await send({ type: 'ready', url: hostLaunchUrl(ctx, `http://127.0.0.1:${ctx.webServer.port}`),
     injections: webIndexInjections(ctx) })
+  if (!stopping) hostHealth.start()
   postBootGcTimer = setTimeout(() => {
     postBootGcTimer = undefined
-    if (!stopping && typeof globalThis.gc === 'function') globalThis.gc()
+    if (!stopping) runPostBootGc()
   }, 2500)
   postBootGcTimer.unref?.()
   postReadyTimer = setImmediate(() => {

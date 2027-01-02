@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { main, shutdownProfile } from '../src/host/index.ts'
+import { main, runPostBootGc, shutdownProfile } from '../src/host/index.ts'
 
 const hostProcess = process as unknown as { noAsar?: boolean }
 
@@ -95,4 +95,20 @@ it('propagates queue and disposal failures without reporting a completed shutdow
     .rejects.toThrow('reload failed')
   expect(dispose).not.toHaveBeenCalled()
   await expect(shutdownProfile({ runExclusive: operation => operation() }, dispose, signal)).rejects.toThrow('disposal failed')
+})
+
+it('runs post-boot GC asynchronously and reports rejection without blocking the caller', async () => {
+  const optionsSeen: unknown[] = []
+  const errors: unknown[] = []
+  const deferred = Promise.withResolvers<void>()
+  runPostBootGc((options) => {
+    optionsSeen.push(options)
+    return deferred.promise
+  }, error => { errors.push(error) })
+  expect(optionsSeen).toEqual([{ execution: 'async' }])
+  expect(errors).toEqual([])
+  const failure = new Error('gc failed')
+  deferred.reject(failure)
+  await new Promise(resolve => setImmediate(resolve))
+  expect(errors).toEqual([failure])
 })

@@ -6,17 +6,21 @@ import { DesktopMemoryMonitor } from '../src/memory-monitor.ts'
 afterEach(() => { vi.useRealTimers() })
 
 /** A sampler on fake timers, with clocks the test moves: `block` keeps the loop busy, `pause` leaves it idle. */
-function sampler() {
+function sampler(withCpu = false) {
   vi.useFakeTimers()
-  const clock = { at: 0, busy: 0 }
+  const clock = { at: 0, busy: 0, cpu: 0 }
   const record = vi.fn()
-  const health = new HostHealth(record, { now: () => clock.at, busy: () => clock.busy })
+  const health = new HostHealth(record, withCpu
+    ? { now: () => clock.at, busy: () => clock.busy, cpu: () => clock.cpu }
+    : { now: () => clock.at, busy: () => clock.busy })
   const wait = (ms: number) => { for (let step = 0; step < ms; step += 10) { clock.at += 10; vi.advanceTimersByTime(10) } }
   /** The loop is busy for `ms`, so the next sample fires that much late. */
-  const block = (ms: number) => { clock.at += ms; clock.busy += ms }
+  const block = (ms: number, cpuMs = ms) => { clock.at += ms; clock.busy += ms; clock.cpu += cpuMs }
   /** The process is suspended or its timer coalesced: time passes, the loop does nothing. */
   const pause = (ms: number) => { clock.at += ms }
-  return { health, record, clock, wait, block, pause, events: () => record.mock.calls.map(([input]) => input.event) }
+  /** OS suspend outside poll wait: monotonic time and ELU active advance together while CPU does not. */
+  const suspendOutsidePoll = (ms: number) => { clock.at += ms; clock.busy += ms }
+  return { health, record, clock, wait, block, pause, suspendOutsidePoll, events: () => record.mock.calls.map(([input]) => input.event) }
 }
 
 it('reports one incident across stalled windows, with its worst delay, and samples slowly when idle', () => {
@@ -71,6 +75,69 @@ it('reports the window utilization the memory push carries', () => {
   wait(10_000); block(5000); wait(5000)
   expect(health.sample()).toBe(0.25)
   expect(health.sample()).toBe(0)
+})
+
+it('ignores ELU-busy jumps across power suspend and wake grace, then resumes reporting stalls', () => {
+  const { health, record, wait, block, suspendOutsidePoll, events } = sampler(true)
+  health.start()
+  health.suspend()
+  suspendOutsidePoll(19_044)
+  health.activity('session:during-sleep', true)
+  health.activity('session:during-sleep', false)
+  expect(vi.getTimerCount()).toBe(0)
+  health.resume()
+  // Wake thaw latency inside the post-resume grace window does not trigger a false stall.
+  wait(200); suspendOutsidePoll(3_000); wait(800)
+  expect(health.sample()).toBe(0.75)
+  expect(events()).toEqual([])
+  // After the grace window expires, genuine stalls are detected again.
+  wait(2_000); block(1_200, 1_150); wait(1_000)
+  health.sample()
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    source: 'host.health',
+    event: 'stall.started',
+    level: 'warn',
+    fields: expect.objectContaining({ delayMs: 1_200, sampleMs: IDLE_SAMPLE_MS, cpuMs: 1_150 }),
+  }))
+  health.stop()
+})
+
+it('resets windows and open incidents across unannounced gaps longer than 60 s', () => {
+  const { health, wait, block, suspendOutsidePoll, events } = sampler(true)
+  health.start()
+  // Unannounced sleep outside poll wait (matches SIGSTOP/lid-close IPC race): 977.9s ELU jump.
+  wait(500); suspendOutsidePoll(977_959); wait(500)
+  expect(health.sample()).toBe(0)
+  expect(events()).toEqual([])
+  // An open incident followed by a multi-hour unannounced sleep resets silently instead of logging a huge recovery gap.
+  wait(5_000); block(1_200); wait(1_000)
+  health.sample()
+  expect(events()).toEqual(['stall.started'])
+  suspendOutsidePoll(120_000)
+  expect(health.sample()).toBe(0)
+  expect(events()).toEqual(['stall.started'])
+  wait(6_000)
+  health.sample()
+  expect(events()).toEqual(['stall.started'])
+  health.stop()
+})
+
+it('reports cpuMs without suppressing low-CPU blocking delays and clears state on stop()', () => {
+  const { health, record, wait, block, events } = sampler(true)
+  health.start()
+  wait(500); block(1_200, 18); wait(500)
+  health.sample()
+  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({
+    event: 'stall.started',
+    fields: expect.objectContaining({ delayMs: 1_200, cpuMs: 18 }),
+  }))
+  health.stop()
+  // Restarting after stop() must not emit a stale stall.recovered from the prior lifecycle.
+  health.start()
+  wait(5_000)
+  health.sample()
+  expect(events()).toEqual(['stall.started'])
+  health.stop()
 })
 
 it('summarizes failed model requests per turn, the final failure, and leaves cancellations and clean turns out', () => {

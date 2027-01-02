@@ -412,6 +412,11 @@ export class NextDesktopRuntime {
     return resources === undefined ? Promise.reject(new Error('File drag Host unavailable')) : resources.resolve(address, signal)
   }
 
+  /** Forward OS suspend/resume transitions so the Host event-loop sampler pauses across sleep. */
+  setPowerSuspended(suspended: boolean): void {
+    this.hostProcess?.setPowerSuspended(suspended)
+  }
+
   /**
    * Ask the running Host what quitting now would interrupt.
    * @returns The Host's answer, or undefined while no Host is ready, when nothing can be running.

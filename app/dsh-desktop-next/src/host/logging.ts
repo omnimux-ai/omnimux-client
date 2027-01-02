@@ -83,7 +83,7 @@ export function auditHostPlugins(ctx: Context): void {
 
 /** Resources follow the capabilities fiber across reload and shutdown. */
 export function installHostLogging(ctx: Context): void {
-  hostHealth.start()
+  // Started by host/index.ts at process.ready so cold module loading is not misreported as a runtime stall.
   const turns = new TurnDiagnostics(hostLog, hostHealth)
   observeMcp(ctx, hostLog)
   ctx.effect(() => () => { turns.clear(); hostHealth.stop() }, 'Next Host health')

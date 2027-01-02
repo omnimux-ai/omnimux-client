@@ -524,6 +524,13 @@ export class DesktopHostProcess {
     } finally { end(); clearTimeout(timer); this.loggingRequests.delete(requestId) }
   }
 
+  /** Notify the Host of OS suspend/resume transitions without failing callers when no Host is connected. */
+  setPowerSuspended(suspended: boolean): void {
+    const child = this.child
+    if (child === undefined || !child.connected || this.stopping || this.failureReported) return
+    child.send({ type: 'power-state', suspended }, () => {})
+  }
+
   /** Acknowledge the live request gate before publishing browser access as enabled. */
   async setBrowserAccess(enabled: boolean): Promise<void> {
     const child = this.child

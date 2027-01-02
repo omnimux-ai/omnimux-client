@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import { configureHostLogging, installHostLogging } from '../src/host/logging.ts'
+import { configureHostLogging, hostHealth, installHostLogging } from '../src/host/logging.ts'
 import { HOST_LOG_PREFIX } from '../src/log-record.ts'
 
 const contexts: Context[] = []
@@ -61,6 +61,15 @@ it('keeps stream errors and early-consumer cancellation semantics intact', async
   await stream.next(); await stream.return()
   expect(disposed).toHaveBeenCalledOnce()
   expect(records().at(-1)).toMatchObject({ event: 'request.complete', fields: { outcome: 'consumer-closed' } })
+})
+
+it('defers HostHealth sampling until process readiness while still stopping it on disposal', async () => {
+  const startSpy = vi.spyOn(hostHealth, 'start')
+  const stopSpy = vi.spyOn(hostHealth, 'stop')
+  const { fiber } = await environment()
+  expect(startSpy).not.toHaveBeenCalled()
+  await fiber.dispose()
+  expect(stopSpy).toHaveBeenCalledOnce()
 })
 
 it('returns the identical tool result while recording execution metadata without arguments and content', async () => {
