@@ -47,6 +47,7 @@ export function CoverDropzone(props) {
   }
   const handleDrop = (event) => {
     event.preventDefault()
+    event.stopPropagation()
     const dropped = Array.from(event.dataTransfer?.files || [])
     const paths = dropped.map((file) => (typeof file.path === 'string' ? file.path : '')).filter(Boolean)
     onAddPaths(paths)

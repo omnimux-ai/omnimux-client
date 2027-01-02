@@ -11,33 +11,89 @@ export const MODAL_STYLES = `
   position: fixed;
   inset: 0;
   z-index: 1000;
+  container-type: inline-size;
   display: flex;
   align-items: center;
   justify-content: center;
   pointer-events: none;
   background-color: var(--dsw-alias-bg-mask-drop, var(--dsw-alias-bg-mask-1));
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
   animation: omx-att-fade-in var(--omnimux-motion-dur-fast, 140ms) var(--omnimux-motion-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) forwards;
 }
+.omx-att-drop-mask--scoped {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+}
 .omx-att-drop-wrap {
+  position: absolute;
+  inset: 12px;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 0 40px;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 28px 44px;
+  border: 1.5px dashed var(--omnimux-accent-ring, var(--dsw-alias-border-l3));
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--omnimux-accent-solid, var(--dsw-alias-brand-primary)) 8%, transparent);
   color: var(--dsw-alias-label-primary);
   text-align: center;
 }
+.omx-att-drop-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--omnimux-accent-solid, var(--dsw-alias-brand-primary));
+}
 .omx-att-drop-title {
-  font: var(--dsw-font-l-20, 600 20px/28px inherit);
+  font: var(--dsw-font-l-20, 600 18px/26px inherit);
+  text-wrap: balance;
 }
 .omx-att-drop-desc {
-  margin-top: 12px;
-  font: var(--dsw-font-s-14, 400 14px/20px inherit);
-  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-s-14, 400 13px/19px inherit);
+  color: var(--dsw-alias-label-secondary);
   white-space: pre-wrap;
+  text-wrap: balance;
 }
 .omx-att-drop-mask--blocked .omx-att-drop-wrap {
-  opacity: 0.72;
+  border-color: var(--dsw-alias-border-l3);
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+}
+.omx-att-drop-mask--blocked .omx-att-drop-icon {
   color: var(--dsw-alias-label-tertiary);
+}
+@container (max-width: 420px) {
+  .omx-att-drop-wrap {
+    inset: 8px;
+    padding: 0 20px 40px;
+    gap: 8px;
+  }
+  .omx-att-drop-icon {
+    width: 38px;
+    height: 38px;
+  }
+  .omx-att-drop-title {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .omx-att-drop-desc {
+    font-size: 12px;
+    line-height: 18px;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .omx-att-drop-mask {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--dsw-alias-bg-base);
+  }
 }
 .omx-att-preview {
   position: fixed;

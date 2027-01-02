@@ -972,6 +972,7 @@ export const AssetsPanel: React.FC = () => {
   const handleDrop = useCallback(
     async (e: React.DragEvent) => {
       e.preventDefault();
+      e.stopPropagation();
       setIsDragOver(false);
 
       // Snapshot dataTransfer synchronously — it becomes inert after the first await.
