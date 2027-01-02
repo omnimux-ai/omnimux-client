@@ -213,12 +213,33 @@ export function createAccountActions({
   }
 
   async function listAccounts(filter = {}) {
+    const wantsOfficial =
+      filter.includeOfficial === true ||
+      filter.includeOfficial === 'true' ||
+      filter.includeOfficial === '1' ||
+      filter.runtimeKind === 'official_api'
+    const platformExcludesOfficial = Boolean(
+      filter.platform && filter.platform !== 'all' && filter.platform !== 'tiktok',
+    )
+    const shouldFetchOfficial = Boolean(
+      wantsOfficial &&
+      !platformExcludesOfficial &&
+      officialService &&
+      typeof officialService.listAccounts === 'function',
+    )
     const [filteredLocal, allLocal, officialRes] = await Promise.all([
       filter.runtimeKind === 'official_api' ? Promise.resolve([]) : accountsStore.list(filter),
       accountsStore.list(),
-      officialService && typeof officialService.listAccounts === 'function'
-        ? officialService.listAccounts(filter)
-        : Promise.resolve({ available: false, signedIn: false, accounts: [] }),
+      shouldFetchOfficial
+        ? officialService.listAccounts({
+            ...filter,
+            allowCache: filter.forceRefresh !== true && filter.allowCache !== false,
+          })
+        : Promise.resolve({
+            available: Boolean(officialService?.isAvailable?.()),
+            signedIn: false,
+            accounts: [],
+          }),
     ])
     const enrichedLocal = await enrichAccounts(filteredLocal)
     const officialAccounts = Array.isArray(officialRes?.accounts) ? officialRes.accounts : []

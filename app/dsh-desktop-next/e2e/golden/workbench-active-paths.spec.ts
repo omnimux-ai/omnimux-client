@@ -274,6 +274,7 @@ it('prefills and undoes replication from the visible homepage trend card, then o
     const socialDir = join(sandbox.desktopNextHome, 'omnimux', 'social')
     await mkdir(socialDir, { recursive: true, mode: 0o700 })
     await writeFile(join(socialDir, 'config.json'), JSON.stringify({
+      localMatrixEnabled: true,
       agentPath: join(
         sandbox.tmpDir,
         `isolated-browser-${'x'.repeat(150)}`,
@@ -313,6 +314,10 @@ it('prefills and undoes replication from the visible homepage trend card, then o
     session.oracle.assertClean('after routing chat to the scripted gateway')
 
     await assertSocialAnalytics(session, gateway)
+    expect(
+      gateway.getRequests().filter(({ method, pathname }) => method === 'GET' && pathname === '/api/social/v1/accounts').length,
+      'opening analytics in Matrix Mode never polls official social accounts',
+    ).toBe(0)
     expect(gateway.getUnexpectedRequests().map(({ method, pathname }) => ({ method, pathname }))).toEqual([])
     await session.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
   } catch (error) {

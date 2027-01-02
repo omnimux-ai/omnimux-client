@@ -212,7 +212,7 @@ export function SocialStage({ t, visible = true, tab, scope }) {
     triggerAutoSetup,
     startSidecar,
     cancelSetup,
-  } = useSocialData({ visible, t })
+  } = useSocialData({ visible, t, loadOfficialAccounts: activeTab === 'accounts' })
 
   useEffect(() => {
     if (!wsSettingsOpen || !visible || typeof document === 'undefined') return undefined

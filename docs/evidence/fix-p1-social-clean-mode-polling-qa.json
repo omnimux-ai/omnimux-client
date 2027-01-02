@@ -1,0 +1,63 @@
+{
+  "spec": "specs/fix-p1-social-clean-mode-polling.spec.md",
+  "issues": [1879, 1880],
+  "mode": "unit-plus-jsdom-plus-isolated-electron-golden-e2e",
+  "timestamp": "2027-01-02T11:09:00Z",
+  "checks": {
+    "omnimux_social_full_suite": {
+      "command": "corepack pnpm --dir plugins --filter omnimux-social test",
+      "pass": true,
+      "tests": 481,
+      "suites": 131,
+      "failed": 0,
+      "skipped": 0
+    },
+    "omnimux_social_official_unit": {
+      "command": "node --test plugins/plugins/omnimux-social/src/official/official-tiktok.test.js",
+      "pass": true,
+      "tests": 6,
+      "failed": 0
+    },
+    "omnimux_social_official_e2e_jsdom": {
+      "command": "node --test plugins/plugins/omnimux-social/src/client/official-tiktok-api.e2e.test.js",
+      "pass": true,
+      "tests": 3,
+      "failed": 0,
+      "zhCleanModeTabs": ["内容发布", "账号管理", "增长复盘"],
+      "maxOfficialCallsOnMount": 1
+    },
+    "golden_workbench_active_paths": {
+      "command": "OMNIMUX_E2E_BACKGROUND=hidden corepack yarn e2e:golden e2e/golden/workbench-active-paths.spec.ts",
+      "pass": true,
+      "durationMs": 24219,
+      "officialAccountsCalls": 0,
+      "unexpectedRequests": 0,
+      "localMatrixEnabled": true,
+      "analyticsLabelPattern": "^(?:增长复盘|Analytics)$",
+      "scheduleLabelPattern": "^(?:内容排期|Schedule)$"
+    },
+    "golden_internal_plugin_records": {
+      "command": "OMNIMUX_E2E_BACKGROUND=hidden corepack yarn e2e:golden e2e/golden/internal-plugin-records.spec.ts",
+      "pass": true,
+      "durationMs": 45938,
+      "officialAccountsCallsOnActivation": 0,
+      "officialAccountsCallsAfterCleanModeOpenAndLocalXDraftMax": 1,
+      "additionalOfficialAccountsCallsOnRestartAndLocalList": 0,
+      "unexpectedRequests": 0
+    }
+  },
+  "revertRestoreProof": {
+    "f06_ttTitleNavAnalytics": {
+      "revertedFailure": "AssertionError: '数据分析' !== '增长复盘'",
+      "revertedExitCode": 1,
+      "restoredPass": "3/3",
+      "restoredExitCode": 0
+    },
+    "f07_accountActionsDefaultLazy": {
+      "revertedFailure": "AssertionError: actual: 1, expected: 0",
+      "revertedExitCode": 1,
+      "restoredPass": "6/6",
+      "restoredExitCode": 0
+    }
+  }
+}
