@@ -292,3 +292,95 @@ test('getBilingualFallbackQuery returns focused alphabetic English peers and pre
   assert.equal(getBilingualFallbackQuery('!!!'), '')
   assert.equal(getBilingualFallbackQuery(''), '')
 })
+
+test('warm lighting, study, restaurant, and cafe clusters match focused items with word-boundary guards', () => {
+  const catalog = [
+    { id: 'warm-portrait', title: 'Warm Light Portrait' },
+    { id: 'amber-glow', title: 'Amber Glow Close-up' },
+    { id: 'golden-candle', title: 'Golden Hour Candle' },
+    { id: 'soft-zh', title: '古偶唯美柔光' },
+    { id: 'noise-chamber', title: 'Chamber Music Hall' },
+    { id: 'study-ava', title: 'Ava in the Study' },
+    { id: 'home-office', title: 'Home Office Desk Setup' },
+    { id: 'library', title: 'Library Reading' },
+    { id: 'noise-desktop', title: 'Desktop App Demo' },
+    { id: 'noise-studio', title: 'Studio Portrait' },
+    { id: 'noise-studying', title: 'Student Studying' },
+    { id: 'restaurant', title: 'Fine Dining Restaurant' },
+    { id: 'dining-room', title: 'Cozy Dining Room' },
+    { id: 'cafe', title: 'Dorothy Storyteller Cafe' },
+    { id: 'cafe-latte', title: 'Cafe Latte Pour' },
+    { id: 'coffee-shop', title: 'Coffee Shop Vlog' },
+    { id: 'bathroom', title: 'Modern Bathroom Interior' },
+  ]
+  const searchIds = (q) => rankCatalogItems(catalog, q, { getFields: (it) => [{ text: it.title, weight: 6 }] }).map((r) => r.item.id)
+
+  for (const q of ['暖光', '柔光', '暖调']) {
+    const hits = searchIds(q)
+    for (const expected of ['warm-portrait', 'amber-glow', 'golden-candle', 'soft-zh']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    assert.equal(hits.includes('noise-chamber'), false, `${q} must not match Chamber via substring amber`)
+  }
+
+  for (const q of ['书房', '书桌']) {
+    const hits = searchIds(q)
+    for (const expected of ['study-ava', 'home-office', 'library']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    for (const blocked of ['noise-desktop', 'noise-studio', 'noise-studying', 'bathroom']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
+  }
+
+  // '居家办公' also emits substring lexicon term '居家' (in the generic scene/studio cluster);
+  // keep 'desk'/'study' boundary guards strict and verify study/home-office hits stay ranked above 'noise-studio'.
+  const homeOfficeHits = searchIds('居家办公')
+  for (const expected of ['study-ava', 'home-office', 'library']) {
+    assert.ok(homeOfficeHits.includes(expected), `expected 居家办公 to match ${expected}, got ${JSON.stringify(homeOfficeHits)}`)
+  }
+  for (const blocked of ['noise-desktop', 'noise-studying']) {
+    assert.equal(homeOfficeHits.includes(blocked), false, `居家办公 must not match ${blocked}`)
+  }
+  // '居家' also sits in the generic scene cluster ('studio'/'interior'), so verify 'home-office' ranks above both.
+  for (const generic of ['noise-studio', 'bathroom']) {
+    const genericIdx = homeOfficeHits.indexOf(generic)
+    if (genericIdx !== -1) {
+      assert.ok(homeOfficeHits.indexOf('home-office') < genericIdx, `home-office must rank before ${generic} for 居家办公`)
+    }
+  }
+
+  for (const q of ['餐厅', '饭店', '西餐厅']) {
+    const hits = searchIds(q)
+    for (const expected of ['restaurant', 'dining-room']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    for (const blocked of ['cafe', 'bathroom']) {
+      assert.equal(hits.includes(blocked), false, `${q} must not match ${blocked}`)
+    }
+  }
+
+  for (const q of ['咖啡馆', '咖啡厅']) {
+    const hits = searchIds(q)
+    for (const expected of ['cafe-latte', 'coffee-shop']) {
+      assert.ok(hits.includes(expected), `expected ${q} to match ${expected}, got ${JSON.stringify(hits)}`)
+    }
+    assert.equal(hits.includes('restaurant'), false, `${q} must not match Fine Dining Restaurant`)
+  }
+
+  for (const [query, expectedFallback] of [
+    ['暖光', 'warm light'],
+    ['柔光', 'soft light'],
+    ['烛光', 'candlelight'],
+    ['书房', 'study'],
+    ['书桌', 'desk'],
+    ['居家办公', 'home office'],
+    ['餐厅', 'restaurant'],
+    ['饭店', 'restaurant'],
+    ['餐桌', 'dining room'],
+    ['咖啡馆', 'cafe'],
+    ['咖啡厅', 'cafe'],
+  ]) {
+    assert.equal(getBilingualFallbackQuery(query), expectedFallback, `unexpected fallback for ${query}`)
+  }
+})

@@ -1,4 +1,4 @@
-// Generated from @omnimux/host-kit; source-sha256: fcde1b6919c5c152d5e535471f648ca2bfdd5e65ef04e666d50952224f815b30
+// Generated from @omnimux/host-kit; source-sha256: a8bd7cc10ca93b0f1f508255db37a416958036ab407f2db4980798c90cc8507c
 
 // src/ssrf.js
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -2265,7 +2265,10 @@ var BILINGUAL_SYNONYM_GROUPS = Object.freeze([
   Object.freeze(["\u5367\u5BA4", "\u5E8A\u54C1", "bedroom", "bed"]),
   Object.freeze(["\u6D74\u5BA4", "\u536B\u751F\u95F4", "bathroom"]),
   Object.freeze(["\u9633\u53F0", "\u9732\u53F0", "terrace", "balcony"]),
-  Object.freeze(["\u5496\u5561\u9986", "\u9910\u5385", "cafe"]),
+  Object.freeze(["\u5496\u5561\u9986", "\u5496\u5561\u5385", "cafe", "coffee shop"]),
+  Object.freeze(["\u9910\u5385", "\u996D\u5E97", "\u9910\u684C", "\u897F\u9910\u5385", "restaurant", "dining room", "dining", "bistro"]),
+  Object.freeze(["\u4E66\u623F", "\u4E66\u684C", "\u5C45\u5BB6\u529E\u516C", "study", "study room", "home office", "desk", "library"]),
+  Object.freeze(["\u6696\u5149", "\u6696\u8C03", "\u6696\u8272", "\u6696\u8272\u8C03", "\u6696\u9EC4", "\u67D4\u5149", "\u6C1B\u56F4\u5149", "\u70DB\u5149", "warm light", "warm lighting", "warm tone", "warm glow", "soft light", "golden hour", "amber", "candlelight"]),
   Object.freeze(["\u6D77\u8FB9", "beach"]),
   Object.freeze(["\u8857\u5934", "street"]),
   Object.freeze(["\u573A\u666F", "\u80CC\u666F", "\u5BA4\u5185", "\u6444\u5F71\u68DA", "\u5C45\u5BB6", "\u5BB6\u5C45", "\u5BB6\u88C5", "scene", "background", "studio", "indoor", "interior"]),
@@ -2338,6 +2341,23 @@ var FALLBACK_TERM_MAP = /* @__PURE__ */ new Map([
   ["\u5BA2\u5385", "living room"],
   ["\u5367\u5BA4", "bedroom"],
   ["\u6D74\u5BA4", "bathroom"],
+  ["\u5496\u5561\u9986", "cafe"],
+  ["\u5496\u5561\u5385", "cafe"],
+  ["\u9910\u5385", "restaurant"],
+  ["\u996D\u5E97", "restaurant"],
+  ["\u9910\u684C", "dining room"],
+  ["\u897F\u9910\u5385", "restaurant"],
+  ["\u4E66\u623F", "study"],
+  ["\u4E66\u684C", "desk"],
+  ["\u5C45\u5BB6\u529E\u516C", "home office"],
+  ["\u6696\u5149", "warm light"],
+  ["\u6696\u8C03", "warm light"],
+  ["\u6696\u8272", "warm light"],
+  ["\u6696\u8272\u8C03", "warm light"],
+  ["\u6696\u9EC4", "warm light"],
+  ["\u67D4\u5149", "soft light"],
+  ["\u6C1B\u56F4\u5149", "warm lighting"],
+  ["\u70DB\u5149", "candlelight"],
   ["\u591A\u5DF4\u80FA", "dopamine"],
   ["\u51AC\u5B63", "winter"],
   ["\u590F\u65E5", "summer"],
