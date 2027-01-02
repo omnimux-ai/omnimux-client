@@ -13,11 +13,12 @@ import { pickMediaUrls, pickTaskStatus, taskDetailUrl, taskPathFor } from './ven
 import { assertGuardOutput } from '../catalog/contract/submit-guard/index.js'
 import { recordMediaCollectionFailure, updateMediaTaskRecord } from './task-store.js'
 import { appendMediaTaskLog } from './task-log.js'
-
-const STALE_SKIP_SENTINEL = Symbol('omnimux.stale-skip-only')
+import { isUnknownTaskError } from './task-deadline.js'
 import { getModelChannelGroups } from '../catalog/serving/channel-groups.js'
 import { resolveCurrentSnapshot } from '../catalog/cloud/current.js'
 import { findSnapshotModel, snapshotGroupRatio } from '../catalog/cloud/view.js'
+
+const STALE_SKIP_SENTINEL = Symbol('omnimux.stale-skip-only')
 
 /**
  * Split a routing candidate `model@wireGroup` into its two halves.
@@ -218,7 +219,7 @@ export async function finishMediaTask(capability, route, input) {
           fallback = { url: fallbackUrls[0], urls: fallbackUrls }
         }
       } catch (lookupError) {
-        const isDefinitiveAbsence = lookupError?.status === 404 || lookupError?.status === 410
+        const isDefinitiveAbsence = isUnknownTaskError(lookupError)
         void appendMediaTaskLog({
           event: 'retrieve.detail-fallback-failed',
           taskRef: input.taskRef,

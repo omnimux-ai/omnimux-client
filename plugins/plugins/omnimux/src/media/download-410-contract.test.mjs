@@ -392,6 +392,84 @@ describe('media artifact download HTTP 410 contract', () => {
     })
   })
 
+  it('keeps the task recoverable when the detail lookup answers 404 with a classified channel or quota failure', async () => {
+    const cases = [
+      [{ error: { code: 'CHANNEL_UNAVAILABLE', message: 'channel temporarily unavailable' } }, 'CHANNEL_UNAVAILABLE'],
+      [{ error: { code: 'insufficient_user_quota', message: 'quota exceeded' } }, 'quota-exceeded'],
+    ]
+    for (const [detailBody, expectedCode] of cases) {
+      await withIsolatedHome(async (home) => {
+        const staleUrl = 'https://api.omnimux.ai/v1/images/task_image_410_fixture/content'
+        const record = seedImageTask({ requestKey: `req-detail-404-${expectedCode}`, artifact: { sourceUrl: staleUrl } })
+        await assert.rejects(
+          () => executeOmnimuxMedia('image', {
+            taskId: record.upstreamTaskId,
+            dest: join(home, 'objects.png'),
+            wait: true,
+            env: { OMNIMUX_API_KEY: 'sk-fixture' },
+            fetcher: async (url) => {
+              const target = String(url)
+              if (target === staleUrl) return goneResponse()
+              if (target.endsWith(`/images/generations/${record.upstreamTaskId}`)) {
+                return jsonResponse({ status: 'succeeded', data: { url: staleUrl } })
+              }
+              if (target === `https://api.omnimux.ai/v1/tasks/${record.upstreamTaskId}`) {
+                return jsonResponse(detailBody, 404)
+              }
+              throw new Error(`unexpected request: ${target}`)
+            },
+          }),
+          { code: expectedCode },
+        )
+        const reloaded = getMediaTaskRecord(record.taskRef)
+        assert.equal(reloaded.status, 'submitted', `${expectedCode} on a 404 must not mark the task permanently failed`)
+        assert.equal(reloaded.collectionErrorCode, expectedCode)
+        assert.equal(canRecoverMediaTask(reloaded), true)
+        await flushMediaTaskLog()
+        assert.ok(readLoggedEvents().includes('retrieve.detail-fallback-failed'))
+      })
+    }
+  })
+
+  it('never promotes the second layer of a multi-layer detail record when the first layer is the dead url', async () => {
+    await withIsolatedHome(async (home) => {
+      const dest = join(home, 'objects.png')
+      const staleUrl = 'https://api.omnimux.ai/v1/images/task_image_410_fixture/content'
+      const layer2Url = 'https://cdn.example.test/generated/layer-2.png'
+      let layer2Requested = false
+      await assert.rejects(
+        () => executeOmnimuxMedia('image', {
+          taskId: 'task_image_410_fixture',
+          dest,
+          wait: true,
+          env: { OMNIMUX_API_KEY: 'sk-fixture' },
+          fetcher: async (url) => {
+            const target = String(url)
+            if (target.endsWith('/images/generations/task_image_410_fixture')) {
+              return jsonResponse({ status: 'succeeded', data: { url: staleUrl } })
+            }
+            if (target === staleUrl) return goneResponse()
+            if (target === 'https://api.omnimux.ai/v1/tasks/task_image_410_fixture') {
+              return jsonResponse({
+                task_id: 'task_image_410_fixture',
+                status: 'SUCCESS',
+                data: { data: { result_data: [{ url: staleUrl }, { url: layer2Url }] } },
+              })
+            }
+            if (target === layer2Url) {
+              layer2Requested = true
+              return new Response(PNG_BYTES, { status: 200, headers: { 'content-type': 'image/png' } })
+            }
+            throw new Error(`unexpected request: ${target}`)
+          },
+        }),
+        { code: 'omnimux-artifact-unavailable', status: 410, retryable: false },
+      )
+      assert.equal(layer2Requested, false, 'layer 2 must not be downloaded as the primary output')
+      assert.equal(existsSync(dest), false)
+    })
+  })
+
   it('marks HTTP 410 terminal across task-store helpers and synchronous submit failure handling', async () => {
     assert.equal(isTerminalMediaFailure({ code: 'omnimux-artifact-unavailable' }), true)
     await withIsolatedHome(async (home) => {
