@@ -1037,3 +1037,49 @@ test('useComposerDocking: 恢复纯滚动自动吸底——顶部输入框滚出
     env.restore()
   }
 })
+
+test('useComposerDocking: releaseDockedItem clears dockedItem without invoking onUndock so re-clicking re-docks', async () => {
+  const env = withDom()
+  const root = createRoot(document.querySelector('#seat'))
+  let hookApi = null
+  let undockCalls = 0
+  const item = { id: 'tpl-reclick-1', title: '街头麦克风真实试用' }
+
+  function TestHarness() {
+    const guideRef = useRef(null)
+    hookApi = useComposerDocking({
+      hostRef: guideRef,
+      onUndock: () => { undockCalls += 1 },
+    })
+    return React.createElement('div', { ref: guideRef }, 'ReleaseDockedItemTest')
+  }
+
+  try {
+    await act(async () => {
+      root.render(React.createElement(TestHarness))
+    })
+    let firstDocked = false
+    await act(async () => {
+      firstDocked = hookApi.dock(item, { force: true })
+    })
+    assert.equal(firstDocked, true)
+    assert.equal(hookApi.dockedItem?.id, item.id)
+
+    await act(async () => {
+      hookApi.releaseDockedItem()
+    })
+    assert.equal(hookApi.dockedItem, null)
+    assert.equal(undockCalls, 0)
+
+    let secondDocked = false
+    await act(async () => {
+      secondDocked = hookApi.dock(item, { force: true })
+    })
+    assert.equal(secondDocked, true)
+    assert.equal(hookApi.dockedItem?.id, item.id)
+    assert.equal(undockCalls, 0)
+  } finally {
+    await act(async () => root.unmount())
+    env.restore()
+  }
+})

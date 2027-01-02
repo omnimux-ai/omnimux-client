@@ -435,7 +435,7 @@ test('E2E: 非空白活跃对话中点击「精选」应用卡与模板卡挂入
     assert.match(attachedBlock, /手机与网页交互实机演示/)
     assert.match(attachedBlock, /巨型商品撞屏与荒诞追逐/)
 
-    // 3. 在输入框托盘直接点第 2 张卡片的「×」移除 -> 托盘少 1 项且右侧对应卡片实时取消勾选
+    // 3. 在输入框托盘直接点第 2 张卡片的「×」移除 -> 托盘少 1 项、右侧对应卡片取消勾选且同步撤回该卡片自动预填的提示词
     const removeBtn2 = trayCards[1].querySelector('.omx-att-card__remove-btn')
     assert.ok(removeBtn2, '托盘缩略图卡片应提供移除按钮')
     await env.clickElement(removeBtn2)
@@ -443,12 +443,13 @@ test('E2E: 非空白活跃对话中点击「精选」应用卡与模板卡挂入
     assert.equal(appCard2.getAttribute('aria-checked'), 'false')
     assert.equal(appCard1.getAttribute('aria-checked'), 'true')
     assert.equal(tplCard.getAttribute('aria-checked'), 'true')
+    assert.equal(env.getDraft(), `${appPrompt1}\n${tplPrompt}`)
 
     // 4. 在右侧工作台再次点击已选中的第 1 张卡片 -> 同时撤下托盘附件并移除对应提示词行
     await env.clickElement(appCard1)
     assert.equal(env.doc.querySelectorAll('[data-omnimux-attachments-dock="true"] .omx-att-card').length, 1)
     assert.equal(appCard1.getAttribute('aria-checked'), 'false')
-    assert.equal(env.getDraft(), `${appPrompt2}\n${tplPrompt}`)
+    assert.equal(env.getDraft(), tplPrompt)
 
     // 5. 清空草稿但未移除托盘附件 -> 已选模板卡仍保留在托盘并维持勾选态
     await env.updateDraft('')

@@ -1,7 +1,7 @@
 import { readJsonBody, requestRejection, sendJson } from '../http/server.js'
 
 const BRIEFS_PENDING_PATH = '/omnimux/creative-briefs/pending'
-const BRIEFS_PREFIX = '/omnimux/creative-briefs/'
+const BRIEFS_PREFIX = '/omnimux/creative-briefs'
 const RESOLVE_PATH_RE = /^\/omnimux\/creative-briefs\/([A-Za-z0-9_-]{8,128})\/resolve$/
 
 const RESPONSE_HEADERS = Object.freeze({

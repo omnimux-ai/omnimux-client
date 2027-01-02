@@ -332,6 +332,10 @@ export function useComposerDocking({ hostRef, onUndock } = {}) {
   const suppressRef = useRef(false)
   const suppressTimerRef = useRef(null)
 
+  const releaseDockedItem = useCallback(() => {
+    setDockedItem(null)
+  }, [])
+
   const undock = useCallback(() => {
     if (jumpingTimerRef.current) clearTimeout(jumpingTimerRef.current)
     if (suppressTimerRef.current) clearTimeout(suppressTimerRef.current)
@@ -774,6 +778,7 @@ export function useComposerDocking({ hostRef, onUndock } = {}) {
     pin,
     holdScroll,
     undock,
+    releaseDockedItem,
     isDocked: Boolean((dockedItem && placement === 'docked') || placement === 'docked' || pinnedRef.current),
   }
 }

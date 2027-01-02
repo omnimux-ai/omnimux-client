@@ -1533,6 +1533,7 @@ describe('UX overhaul regression: omnimux-assets', () => {
         export function mergeLibraryPrompt(draft, prompt) { return draft ? draft + '\\n' + prompt : prompt }
         export function removeLibraryPrompt(draft) { return String(draft || '') }
         export function draftContainsLibraryPrompt() { return false }
+        export function resolveAttachmentAutoPrompt() { return '' }
       `,
       '@omnimux/client-shared/skill-event': `
         export function publishActiveSkill() { return null }

@@ -536,6 +536,7 @@ export function adaptCardToAttachmentPayload(card) {
   const lane = card.lane || raw.lane || (card.trending ? 'trending' : (raw.price !== undefined || raw.sellingPoints ? 'products' : 'featured'))
   const entityId = String(card.id || raw.id || raw.appId || `entity-${Date.now()}`)
   const title = String(card.title || raw.title || raw.name || '创作素材')
+  const explicitAutoPrompt = String(card?.autoPrompt || raw?.autoPrompt || '').trim()
 
   // 契约铁律：技能点击仅运行或追加 Prompt，绝不生成物理附件载荷
   if (lane === 'skills' || card.type === 'skill') {
@@ -569,6 +570,7 @@ export function adaptCardToAttachmentPayload(card) {
           details: raw,
         },
         product: raw,
+        ...(explicitAutoPrompt ? { autoPrompt: explicitAutoPrompt } : {}),
       },
     }
   }
@@ -607,6 +609,7 @@ export function adaptCardToAttachmentPayload(card) {
           details: trendingData,
         },
         trending: trendingData,
+        ...(explicitAutoPrompt ? { autoPrompt: explicitAutoPrompt } : {}),
       },
     }
   }
@@ -632,6 +635,7 @@ export function adaptCardToAttachmentPayload(card) {
         duration: raw.duration,
         summary: `素材资产：${title} (${raw.type || ext})`,
         asset: raw,
+        ...(explicitAutoPrompt ? { autoPrompt: explicitAutoPrompt } : {}),
       },
     }
   }
@@ -671,6 +675,7 @@ export function adaptCardToAttachmentPayload(card) {
           details: raw,
         },
         inspiration: raw,
+        ...(explicitAutoPrompt ? { autoPrompt: explicitAutoPrompt } : {}),
       },
     }
   }
@@ -719,6 +724,7 @@ export function adaptCardToAttachmentPayload(card) {
       coverUrl: previewUrl,
       ...(previewVideoUrl ? { previewVideoUrl, media_url: previewVideoUrl, media_type: 'video' } : {}),
       prompt: resolvedPrompt,
+      ...((explicitAutoPrompt || resolvedPrompt) ? { autoPrompt: explicitAutoPrompt || resolvedPrompt } : {}),
       workflow: raw.workflow || raw.manifest?.workflowBinding,
       sourcePlatform: raw.sourcePlatform || 'omnimux',
       summary: resolvedPrompt ? `精选模板：${resolvedTitle}；${resolvedPrompt}` : `精选模板：${resolvedTitle}`,

@@ -325,4 +325,89 @@ describe('omnimux_ask_creative_brief tool contract & host flow', () => {
     assert.equal(r2.status, 'cancelled')
     assert.equal(coordinator.listPending('s-dispose').length, 0)
   })
+
+  it('registers prefix route without trailing slash matching DSH WebServer segment semantics', async () => {
+    const routes = []
+    const dshLikeWebServer = {
+      routes,
+      register(route) {
+        routes.push(route)
+        return () => {
+          const idx = routes.indexOf(route)
+          if (idx >= 0) routes.splice(idx, 1)
+        }
+      },
+      match(pathname) {
+        const exact = routes.find((r) => r.kind === 'exact' && r.path === pathname)
+        if (exact) return exact
+        return routes.find((r) => (
+          r.kind === 'prefix' && (pathname === r.path || pathname.startsWith(`${r.path}/`))
+        )) || null
+      },
+    }
+    const hubEvents = createHubEventBus()
+    hubEvents.subscribe(() => {})
+    const { tool, coordinator } = setupTool({ hubEvents })
+    const disposeRoutes = registerCreativeBriefRoutes(dshLikeWebServer, {
+      creativeBrief: coordinator,
+      getConnection: () => ({ requestRejection: () => undefined }),
+    })
+
+    try {
+      for (const route of routes) {
+        if (route.kind === 'prefix') {
+          assert.equal(route.path.endsWith('/'), false, `prefix route must not end with '/': ${route.path}`)
+        }
+      }
+
+      const submitPromise = tool.execute(
+        {
+          question: 'Confirm direction',
+          options: [{ id: 'warm', label: 'Warm tea room' }],
+        },
+        { agent: { session: { id: 'sess-dsh-submit' } } },
+      )
+      const pendingRes = await callRoute(dshLikeWebServer, {
+        method: 'GET',
+        url: '/omnimux/creative-briefs/pending?sessionId=sess-dsh-submit',
+      })
+      assert.equal(pendingRes.status, 200)
+      const briefId = pendingRes.json.briefs[0].id
+      const submitRes = await callRoute(dshLikeWebServer, {
+        method: 'POST',
+        url: `/omnimux/creative-briefs/${briefId}/resolve`,
+        body: { selected: ['warm'], cancelled: false },
+      })
+      assert.equal(submitRes.status, 200)
+      assert.equal(submitRes.json.status, 'submitted')
+      const submitOut = await submitPromise
+      assert.equal(submitOut.status, 'submitted')
+
+      const cancelPromise = tool.execute(
+        {
+          question: 'Confirm cancel direction',
+          options: [{ id: 'cool', label: 'Cool studio' }],
+        },
+        { agent: { session: { id: 'sess-dsh-cancel' } } },
+      )
+      const cancelPending = await callRoute(dshLikeWebServer, {
+        method: 'GET',
+        url: '/omnimux/creative-briefs/pending?sessionId=sess-dsh-cancel',
+      })
+      assert.equal(cancelPending.status, 200)
+      const cancelId = cancelPending.json.briefs[0].id
+      const cancelRes = await callRoute(dshLikeWebServer, {
+        method: 'POST',
+        url: `/omnimux/creative-briefs/${cancelId}/resolve`,
+        body: { selected: [], custom: '', attachments: [], cancelled: true },
+      })
+      assert.equal(cancelRes.status, 200)
+      assert.equal(cancelRes.json.status, 'cancelled')
+      const cancelOut = await cancelPromise
+      assert.equal(cancelOut.status, 'cancelled')
+    } finally {
+      disposeRoutes()
+      coordinator.disposeAll()
+    }
+  })
 })

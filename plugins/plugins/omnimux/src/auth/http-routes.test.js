@@ -499,9 +499,9 @@ describe('auth http dispatcher', () => {
       'exact:/omnimux/workbench/rpc/ack',
       'exact:/omnimux/session-model',
       'exact:/omnimux/creative-briefs/pending',
-      'prefix:/omnimux/creative-briefs/',
+      'prefix:/omnimux/creative-briefs',
       'exact:/omnimux/approvals/pending',
-      'prefix:/omnimux/approvals/',
+      'prefix:/omnimux/approvals',
       'prefix:/omnimux/trash',
       'exact:/omnimux/session-failure',
       'exact:/omnimux/session-rewind/preview',
@@ -531,6 +531,11 @@ describe('auth http dispatcher', () => {
     assert.equal(seen.status, 200)
     assert.deepEqual(JSON.parse(seen.chunks.join('')), { results: [] })
     assert.deepEqual(observedSessionIds, ['sess-522'])
+    for (const route of routes) {
+      if (route.kind === 'prefix') {
+        assert.equal(route.path.endsWith('/'), false, `prefix route must not end with '/': ${route.path}`)
+      }
+    }
   })
 
   it('apply still registers the video tool when webServer is absent', () => {

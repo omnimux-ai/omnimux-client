@@ -8,7 +8,7 @@ import { UrlToVideoModal } from './UrlToVideoModal.jsx'
 import { RecreateViralAdsModal } from './RecreateViralAdsModal.jsx'
 import { BulkCreateAdsModal } from './BulkCreateAdsModal.jsx'
 import { CreativePresetsModal } from '@omnimux/client-shared/presets'
-import { ExploreTemplatesSection, attachCardToConversation, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
+import { ExploreTemplatesSection, attachCardToConversation, buildCardAttachmentPayload, removeCardFromConversation } from './templates/ExploreTemplatesSection.jsx'
 import { LIBRARY_STAGE_PROMPT_EVENT, mergeLibraryPrompt, removeLibraryPrompt } from '@omnimux/client-shared/library-prompt'
 import { useComposerDocking, ICON_CHEVRON_DOWN } from './useComposerDocking.js'
 import { getRightSidebarCollapsedSnapshot, getSplitCompactSnapshot, subscribeSplitCompactLayout } from '@omnimux/client-shared/split-compact-layout'
@@ -168,11 +168,54 @@ function BlankSessionGuide({
     dock,
     holdScroll,
     undock,
+    releaseDockedItem,
     isDocked,
   } = useComposerDocking({
     hostRef: guideRef,
     onUndock: handleUndock,
   })
+  const hadDockedAttachmentRef = useRef(false)
+
+  useEffect(() => {
+    hadDockedAttachmentRef.current = false
+    if (!dockedItem || typeof window === 'undefined') return undefined
+    const attStore = window.__omnimuxAttachments
+    if (!attStore || typeof attStore.getSnapshot !== 'function' || typeof attStore.subscribe !== 'function') {
+      return undefined
+    }
+    const targetPayload = buildCardAttachmentPayload(dockedItem)
+    const targetId = String(
+      targetPayload?.entityId || dockedItem.id || dockedItem.entityId || dockedItem.template?.id || dockedItem.trending?.id || '',
+    )
+    if (!targetId) return undefined
+    const matchesTarget = (att) => {
+      if (!att || String(att.entityId || '') !== targetId) return false
+      if (targetPayload?.sourcePlugin && att.sourcePlugin && targetPayload.sourcePlugin !== att.sourcePlugin) return false
+      if (targetPayload?.kind && att.kind && targetPayload.kind !== att.kind) return false
+      return true
+    }
+    const check = () => {
+      const primaryRows = attStore.getSnapshot(sessionId) || []
+      const defaultRows = sessionId && sessionId !== 'default' ? (attStore.getSnapshot('default') || []) : []
+      const present = primaryRows.some(matchesTarget) || defaultRows.some(matchesTarget)
+      if (present) {
+        hadDockedAttachmentRef.current = true
+      } else if (hadDockedAttachmentRef.current) {
+        hadDockedAttachmentRef.current = false
+        releaseDockedItem()
+      }
+    }
+    check()
+    const unsubs = [attStore.subscribe(sessionId, check)]
+    if (sessionId && sessionId !== 'default') {
+      unsubs.push(attStore.subscribe('default', check))
+    }
+    return () => {
+      for (const off of unsubs) {
+        if (typeof off === 'function') off()
+      }
+    }
+  }, [dockedItem, sessionId, releaseDockedItem])
 
   const isSessionActive = () => {
     if (!mounted.current) return false
@@ -399,8 +442,8 @@ function BlankSessionGuide({
     if (type === 'skill') {
       store?.clear?.(sessionId)
     } else if (attachmentItem) {
-      // 2. 如果是素材类卡片：将卡片挂载为附件上下文
-      attachCardToConversation(attachmentItem)
+      // 2. 如果是素材类卡片：将卡片挂载为附件上下文，并记录随卡片预填的提示词供移除同步
+      attachCardToConversation(prompt ? { ...attachmentItem, autoPrompt: prompt } : attachmentItem)
     }
 
     // 3. 调度输入框停靠：显式传递 force: true 确保坚决吸底，不被误判为 inline
