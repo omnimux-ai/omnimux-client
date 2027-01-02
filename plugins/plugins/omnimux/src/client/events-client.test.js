@@ -643,3 +643,42 @@ it('skips hidden or collapsed windows on explicit non-review RPCs and opens expa
   assert.equal(heartbeats.at(-1)?.surface?.panelOpen, false)
   assert.equal(heartbeats.at(-1)?.reason, 'panel-collapsed')
 })
+
+it('expandIfCollapsed allows explicit RPC to open a collapsed panel while auto remains blocked', async (t) => {
+  const prevDocument = globalThis.document
+  globalThis.document = { visibilityState: 'visible' }
+  t.after(() => {
+    if (prevDocument === undefined) delete globalThis.document
+    else globalThis.document = prevDocument
+  })
+  const sessionId = 'expand-rpc-session'
+  const opens = []
+  const acks = []
+  const client = createEventsClient({
+    fetch: async (_url, { body }) => { acks.push(JSON.parse(body)); return { ok: true } },
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ sessionId, reason: 'panel-collapsed', surface: { tabId: 'omnimux-assets:library', panelOpen: false } }),
+      open: async (request) => { opens.push(request); return true },
+    }),
+  })
+  t.after(() => client.disconnect())
+
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'explicit-expand', sessionId, tabId: 'omnimux-workflow:canvas', expandIfCollapsed: true },
+  })
+  assert.equal(opens.length, 1)
+  assert.equal(opens[0].tabId, 'omnimux-workflow:canvas')
+  assert.notEqual(opens[0].reveal, false)
+  assert.equal(acks.at(-1)?.applied, true)
+  assert.equal(acks.at(-1)?.code, 'opened')
+
+  await client.notifyMessageForTests({
+    type: 'omnimux:workbench:rpc',
+    payload: { requestId: 'auto-expand-blocked', sessionId, tabId: 'omnimux-workflow:canvas', auto: true, expandIfCollapsed: true },
+  })
+  assert.equal(opens.length, 1)
+  assert.equal(acks.at(-1)?.applied, false)
+  assert.equal(acks.at(-1)?.code, 'panel-collapsed')
+})

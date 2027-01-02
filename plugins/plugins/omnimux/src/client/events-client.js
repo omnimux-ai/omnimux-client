@@ -122,7 +122,7 @@ export function createEventsClient(options = {}) {
 
   async function handleRpc(payload) {
     const requestGeneration = generation
-    const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto } = payload
+    const { requestId, tabId, path, view, meta, highlightIds, sessionId: rawSessionId, auto, expandIfCollapsed } = payload
     const wb = getWorkbench()
     const socialAnalytics = isSocialAnalyticsView(tabId, view)
     const reviewSignal = reviewConnection.signal
@@ -150,7 +150,7 @@ export function createEventsClient(options = {}) {
       return uiContext?.surface?.panelOpen === false && uiContext?.reason !== 'no-workbench'
     }
     const hiddenTarget = auto !== true && isHidden()
-    const collapsedTarget = auto !== true && !isBackgroundSession && panelCollapsed()
+    const collapsedTarget = auto !== true && expandIfCollapsed !== true && !isBackgroundSession && panelCollapsed()
     const isReviewForeground = () => !isBackgroundSession && !isHidden()
       && readSession() === reviewSession && !panelCollapsed()
     const reviewOptions = socialAnalytics ? {

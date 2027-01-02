@@ -19,6 +19,7 @@ import {
   DEFAULT_THUMB_FALLBACK_RATIO,
 } from './assistantMessageMediaEnhancer.ts';
 import { getGlobalMediaViewerStore } from '@omnimux/client-shared/media-viewer-store';
+import { CHAT_MEDIA_TAIL_CSS } from './chat-media-tail-styles.js';
 
 test('assistantMessageMediaEnhancer: extractFilename extracts valid media filenames', () => {
   // Query param path
@@ -793,5 +794,29 @@ test('image and video tails open fullscreen preview when host is mounted while c
   } finally {
     unregister();
   }
+});
+
+test('chat media tail single-card preserves natural aspect ratio without 180px cover crop', () => {
+  const cardBlock = CHAT_MEDIA_TAIL_CSS.match(/\.omx-chat-media-tail__card\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(cardBlock, /width:\s*fit-content/);
+  assert.match(cardBlock, /max-width:\s*100%/);
+
+  const singleMediaBlock = CHAT_MEDIA_TAIL_CSS.match(
+    /\.omx-chat-media-tail__card\s*>\s*\.omx-chat-media-tail__img,\s*\.omx-chat-media-tail__card\s*>\s*\.omx-chat-media-tail__video\s*\{[^}]*\}/,
+  )?.[0] ?? '';
+  assert.match(singleMediaBlock, /height:\s*auto/);
+  assert.match(singleMediaBlock, /width:\s*auto/);
+  assert.match(singleMediaBlock, /max-height:\s*min\(360px,\s*48vh\)/);
+  assert.match(singleMediaBlock, /object-fit:\s*contain/);
+  assert.doesNotMatch(singleMediaBlock, /height:\s*180px/);
+  assert.doesNotMatch(singleMediaBlock, /object-fit:\s*cover/);
+
+  const gridImgBlock = CHAT_MEDIA_TAIL_CSS.match(/\.omx-chat-media-tail__grid\s+\.omx-chat-media-tail__img\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(gridImgBlock, /height:\s*140px/);
+  assert.match(gridImgBlock, /object-fit:\s*cover/);
+
+  const canvasBtnBlock = CHAT_MEDIA_TAIL_CSS.match(/\.omx-chat-media-tail__canvas-btn\s*\{[^}]*\}/)?.[0] ?? '';
+  assert.match(canvasBtnBlock, /max-width:\s*calc\(100%\s*-\s*20px\)/);
+  assert.match(canvasBtnBlock, /white-space:\s*nowrap/);
 });
 

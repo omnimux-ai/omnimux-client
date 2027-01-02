@@ -596,3 +596,74 @@ it('enriches client-reported panel-collapsed and window-hidden acks with retryab
   assert.equal(socialCollapsed.retryable, false)
   assert.match(socialCollapsed.message, /展开右侧栏|手动打开/)
 })
+
+it('expandIfCollapsed bypasses panel-collapsed on workbench_open_tab and expands a collapsed sidebar end-to-end', async (t) => {
+  const { tools, ctx } = captureTools()
+  const bus = createHubEventBus()
+  const mailbox = createWorkbenchMailbox({ hubEvents: bus })
+  const sessionId = 'expand-session'
+  let expanded = false
+  const openedTabs = []
+  const sidebarRight = {
+    isExpanded: () => expanded,
+    toggleExpanded: () => { expanded = !expanded },
+    active: () => openedTabs.at(-1) ?? null,
+    open: (tabId) => { openedTabs.push({ id: `t_${openedTabs.length + 1}`, kind: tabId }) },
+    focus: () => {},
+  }
+  const viewport = {
+    schemaVersion: 1,
+    ok: true,
+    capturedAt: Date.now(),
+    sessionId,
+    surface: { tabId: 'omnimux-assets:library', panelOpen: false },
+  }
+  mailbox.updateViewport(viewport)
+
+  const rpcPayloads = []
+  const client = createEventsClient({
+    fetch: async (_url, { body }) => mailbox.handleRpcAck(JSON.parse(body)),
+    getWorkbench: () => ({
+      getCurrentSessionId: () => sessionId,
+      getUiContext: () => ({ ...viewport, surface: { ...viewport.surface, panelOpen: expanded } }),
+      open: async (opts) => {
+        rpcPayloads.push(opts)
+        if (opts.reveal !== false && !sidebarRight.isExpanded()) {
+          sidebarRight.toggleExpanded()
+        }
+        sidebarRight.open(opts.tabId)
+        return true
+      },
+    }),
+  })
+  const unsubscribe = bus.subscribe((event) => {
+    if (event.type === 'omnimux:workbench:rpc') rpcPayloads.push({ wire: event.payload })
+    void client.notifyMessageForTests(event)
+  })
+  t.after(() => { unsubscribe(); client.disconnect() })
+
+  mountWorkbenchTools(ctx, { mailbox })
+  const openTool = tools.get('workbench_open_tab')
+  assert.equal(openTool.parameters.properties.expandIfCollapsed?.type, 'boolean')
+
+  // Default (omitted) still refuses when collapsed.
+  const refused = await openTool.execute({
+    tabId: 'omnimux-workflow:canvas',
+    reason: '默认未传展开参数时保持收起',
+  }, { agent: { session: { id: sessionId } } })
+  assert.equal(refused.applied, false)
+  assert.equal(refused.code, 'panel-collapsed')
+  assert.equal(expanded, false)
+
+  // Explicit expandIfCollapsed: true forwards flag, bypasses guard, and expands sidebar.
+  const allowed = await openTool.execute({
+    tabId: 'omnimux-workflow:canvas',
+    reason: '用户明确要求打开创作画布查看',
+    expandIfCollapsed: true,
+  }, { agent: { session: { id: sessionId } } })
+  assert.equal(allowed.applied, true)
+  assert.equal(allowed.code, 'opened')
+  assert.equal(rpcPayloads.find((p) => p.wire)?.wire?.expandIfCollapsed, true)
+  assert.equal(expanded, true)
+  assert.equal(openedTabs.at(-1)?.kind, 'omnimux-workflow:canvas')
+})

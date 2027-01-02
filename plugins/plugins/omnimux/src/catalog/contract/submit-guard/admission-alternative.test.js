@@ -283,4 +283,142 @@ describe('submit-guard same-family alternative model suggestions', () => {
     assert.equal(rejectedUnknownMeta.ok, false)
     assert.ok(rejectedUnknownMeta.details?.suggestedModels?.includes('gemini-4-av'))
   })
+
+  it('prevents A <-> B same-family ping-pong on missing operation, lists declared operations, and resolves legacy image_edit to image_to_image', () => {
+    const base = getRuntimeContractIndex().snapshot
+    const makeImageModel = (id, ops) => ({
+      id,
+      displayName: id,
+      enableGroups: ['default'],
+      defaultGroup: 'default',
+      groupOrder: ['default'],
+      supportedEndpointTypes: ['openai'],
+      billing: { mode: 'tiered_expr', modelPrice: 0, modelRatio: 1, quotaType: 0, expr: 'tier("image", u("image_count") * 0.03)' },
+      contract: {
+        model_id: id,
+        schemaVersion: '2.0',
+        contractVersion: 'v2-pingpong-test',
+        execution_status: 'live',
+        family: 'image',
+        status: 'documented',
+        operation_ids: ops.map((o) => o.id),
+        operations: ops,
+      },
+    })
+    const t2i = {
+      id: 'text_to_image',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }],
+      output: { type: 'image' },
+    }
+    const i2i = {
+      id: 'image_to_image',
+      executable: true,
+      inputs: [
+        { slot: 'prompt', type: 'text', required: false },
+        { slot: 'reference_image', type: 'image', min: 1, max: 14 },
+      ],
+      output: { type: 'image' },
+    }
+    const multiRef = {
+      id: 'multi_reference',
+      executable: true,
+      inputs: [
+        { slot: 'prompt', type: 'text', required: false },
+        { slot: 'reference_image', type: 'image', min: 1, max: 14 },
+      ],
+      output: { type: 'image' },
+    }
+
+    const pingPongSnapshot = {
+      ...base,
+      models: [
+        ...base.models.filter((row) => !['nano-banana-3', 'nano-banana-2-lite', 'nano-banana-multi'].includes(row.id)),
+        makeImageModel('nano-banana-3', [t2i, i2i]),
+        makeImageModel('nano-banana-2-lite', [t2i, i2i]),
+      ],
+    }
+    const rtNoMulti = getRuntimeContractIndex({ snapshot: pingPongSnapshot })
+    const refAsset = [{ type: 'image', pathOrUrl: 'https://example.test/bottle.png', mime: 'image/png', sizeBytes: 1024 }]
+
+    // Explicit multi_reference on nano-banana-3 must NOT suggest nano-banana-2-lite (and vice versa).
+    const rej3 = guardSubmit(
+      { model: 'nano-banana-3', operation: 'multi_reference', prompt: 'swap background', references: refAsset },
+      { index: rtNoMulti.index, snapshot: pingPongSnapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' },
+    )
+    assert.equal(rej3.ok, false)
+    assert.equal(rej3.code, GUARD_CODES.OPERATION_NOT_ON_MODEL)
+    assert.match(rej3.message, /supported operation\(s\) on "nano-banana-3": text_to_image, image_to_image/)
+    assert.deepEqual(rej3.details?.declaredOperations, ['text_to_image', 'image_to_image'])
+    assert.equal(rej3.details?.suggestedModels, undefined)
+
+    const rejLite = guardSubmit(
+      { model: 'nano-banana-2-lite', operation: 'multi_reference', prompt: 'swap background', references: refAsset },
+      { index: rtNoMulti.index, snapshot: pingPongSnapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' },
+    )
+    assert.equal(rejLite.ok, false)
+    assert.equal(rejLite.code, GUARD_CODES.OPERATION_NOT_ON_MODEL)
+    assert.match(rejLite.message, /supported operation\(s\) on "nano-banana-2-lite": text_to_image, image_to_image/)
+    assert.equal(rejLite.details?.suggestedModels, undefined)
+
+    // When a same-family sibling DOES declare multi_reference, suggest only that sibling.
+    const withMultiSnapshot = {
+      ...pingPongSnapshot,
+      models: [...pingPongSnapshot.models, makeImageModel('nano-banana-multi', [t2i, multiRef])],
+    }
+    const rtWithMulti = getRuntimeContractIndex({ snapshot: withMultiSnapshot })
+    const rejWithMulti = guardSubmit(
+      { model: 'nano-banana-3', operation: 'multi_reference', prompt: 'swap background', references: refAsset },
+      { index: rtWithMulti.index, snapshot: withMultiSnapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' },
+    )
+    assert.equal(rejWithMulti.ok, false)
+    assert.deepEqual(rejWithMulti.details?.suggestedModels, ['nano-banana-multi'])
+
+    // Legacy image_edit resolves to image_to_image on Contract v2 models that declare image_to_image only.
+    const legacyEdit = guardSubmit(
+      { model: 'nano-banana-3', operation: 'image_edit', prompt: 'swap background', references: refAsset },
+      { index: rtNoMulti.index, snapshot: pingPongSnapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' },
+    )
+    assert.equal(legacyEdit.ok, true, legacyEdit.message ?? legacyEdit.code)
+    assert.equal(legacyEdit.operationId, 'image_to_image')
+
+    // Legacy image_edit keeps mapping to multi_reference when the model declares multi_reference (e.g. gpt-image-2.5).
+    const baseRt = getRuntimeContractIndex()
+    const gptEdit = guardSubmit(
+      { model: 'gpt-image-2.5', operation: 'image_edit', prompt: 'swap background', references: refAsset },
+      { index: baseRt.index, snapshot: baseRt.snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' },
+    )
+    assert.equal(gptEdit.ok, true, gptEdit.message ?? gptEdit.code)
+    assert.equal(gptEdit.operationId, 'multi_reference')
+
+    // Property: requireExactOperation never returns a sibling lacking the requested operation.
+    const allModels = baseRt.index.all()
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: allModels.length - 1 }),
+        fc.constantFrom('text_to_image', 'image_to_image', 'multi_reference', 'text_to_video', 'end_frame'),
+        (modelIdx, opId) => {
+          const model = allModels.at(modelIdx)
+          const suggestions = findReadySameFamilyModels(baseRt.index, model, {
+            operationId: opId,
+            requireExactOperation: true,
+            profiles: baseRt.index.profiles,
+            snapshot: baseRt.snapshot,
+          })
+          for (const id of suggestions) {
+            const candidate = baseRt.index.get(id)
+            const ops = [
+              ...(candidate.operations ?? []),
+              ...Object.values(candidate.effectiveVideoOperations ?? {}).flat(),
+            ].filter((o) => o && o.listed)
+            assert.ok(
+              ops.some((o) => o.id === opId || (Array.isArray(o.aliases) && o.aliases.includes(opId))),
+              `suggested ${id} lacks required operation ${opId}`,
+            )
+          }
+        },
+      ),
+      { numRuns: 50 },
+    )
+  })
 })

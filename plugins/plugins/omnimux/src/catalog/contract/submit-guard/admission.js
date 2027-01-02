@@ -127,12 +127,32 @@ export function admitOperation(model, operationId, profiles, opts = {}) {
       opId = aliased.id
     }
   }
+  if (!op && rawOp === 'image_edit') {
+    const i2i = (model.operations ?? []).find((candidate) => candidate && candidate.id === 'image_to_image')
+    if (i2i) {
+      op = i2i
+      opId = i2i.id
+    }
+  }
   if (!op) {
-    return fail(GUARD_CODES.OPERATION_NOT_ON_MODEL, `operation "${opId}" not declared on model "${model.id}"`, {
-      modelId: model.id,
-      operationId: opId,
-      requestedOperationId: rawOp,
-    })
+    const declaredOperations = [...new Set(
+      (model.operations ?? [])
+        .filter((o) => o && typeof o.id === 'string' && (!requireListed || o.listed))
+        .map((o) => o.id),
+    )]
+    const opsHint = declaredOperations.length > 0
+      ? `; supported operation(s) on "${model.id}": ${declaredOperations.join(', ')}`
+      : ''
+    return fail(
+      GUARD_CODES.OPERATION_NOT_ON_MODEL,
+      `operation "${opId}" not declared on model "${model.id}"${opsHint}`,
+      {
+        modelId: model.id,
+        operationId: opId,
+        requestedOperationId: rawOp,
+        ...(declaredOperations.length > 0 ? { declaredOperations } : {}),
+      },
+    )
   }
 
   if (requireListed && !op.listed) {
@@ -378,6 +398,8 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
   const requestedOpId = typeof opts.operationId === 'string' && opts.operationId.trim()
     ? mapLegacyOperation(opts.operationId.trim())
     : ''
+  const rawRequestedOp = typeof opts.rawOperationId === 'string' ? opts.rawOperationId.trim() : ''
+  const requireExactOperation = opts.requireExactOperation === true
   const requestedOp = requestedOpId
     ? modelOps.find((o) => o && (o.id === requestedOpId || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId))))
     : undefined
@@ -427,13 +449,20 @@ export function findReadySameFamilyModels(index, model, opts = {}) {
     matches.push({
       id: candidate.id,
       exactOp: Boolean(requestedOpId && readyOps.some((o) =>
-        o.id === requestedOpId || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId)))),
+        o.id === requestedOpId
+        || (Array.isArray(o.aliases) && o.aliases.includes(requestedOpId))
+        || (rawRequestedOp === 'image_edit' && o.id === 'image_to_image'))),
     })
   }
 
-  const finalMatches = requestedOpId && matches.some((entry) => entry.exactOp)
-    ? matches.filter((entry) => entry.exactOp)
-    : matches
+  let finalMatches
+  if (requireExactOperation && requestedOpId) {
+    finalMatches = matches.filter((entry) => entry.exactOp)
+  } else {
+    finalMatches = requestedOpId && matches.some((entry) => entry.exactOp)
+      ? matches.filter((entry) => entry.exactOp)
+      : matches
+  }
   finalMatches.sort((a, b) => Number(b.exactOp) - Number(a.exactOp) || a.id.localeCompare(b.id))
   return finalMatches.slice(0, MAX_SUGGESTED_FAMILY_MODELS).map((entry) => entry.id)
 }
