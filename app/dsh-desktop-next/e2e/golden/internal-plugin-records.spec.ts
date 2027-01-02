@@ -150,7 +150,12 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     current = await launch()
     await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
     await assertProductBundleStates(current.page, true)
+    const countOfficialAccountRequests = () => gateway!.getRequests()
+      .filter(({ method, pathname }) => method === 'GET' && pathname === '/api/social/v1/accounts').length
+    expect(countOfficialAccountRequests(), 'plugin activation without opening Social Ops makes zero official account requests').toBe(0)
     const records = await writeInternalRecords(current.page)
+    const callsAfterInitialSocialOpen = countOfficialAccountRequests()
+    expect(callsAfterInitialSocialOpen, 'opening Clean Mode Social Ops fires at most one deduplicated official account request').toBeLessThanOrEqual(1)
     await current.close({ allowedDiagnosticPatterns: BOTS_E2E_DIAGNOSTIC_PATTERNS })
 
     current = await launch({
@@ -161,6 +166,7 @@ it('activates all opt-in product bundles and preserves local plugin data in the 
     await current.page.locator('[data-omnimux-rail-item="home"]').waitFor({ state: 'visible', timeout: 30_000 })
     await assertProductBundleStates(current.page, true)
     await assertInternalRecords(current.page, records)
+    expect(countOfficialAccountRequests(), 'restart and unparameterized GET /omnimux/social/accounts make zero official account requests').toBe(callsAfterInitialSocialOpen)
     const data = { stage: 'golden-stage', dwellMs: 400 }
     const accepted = await hostJson(current.page, '/omnimux-analytics/event', { name: 'stage-close', ...data })
     expect(accepted).toEqual({ accepted: true, queued: true })

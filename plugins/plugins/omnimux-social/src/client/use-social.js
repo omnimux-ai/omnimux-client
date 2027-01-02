@@ -35,7 +35,7 @@ function buildSeenTerminalMap(list) {
   return map
 }
 
-export function useSocialData({ visible, t }) {
+export function useSocialData({ visible, t, loadOfficialAccounts = false }) {
   const [overview, setOverview] = useState(null)
   const [accounts, setAccounts] = useState([])
   const [groups, setGroups] = useState([])
@@ -175,6 +175,9 @@ export function useSocialData({ visible, t }) {
   const outageToastShownRef = useRef(false)
   const autoEnsureTriedRef = useRef(false)
   const unmountedRef = useRef(false)
+  const loadOfficialRef = useRef(Boolean(loadOfficialAccounts))
+  const prevLoadOfficialRef = useRef(Boolean(loadOfficialAccounts))
+  loadOfficialRef.current = Boolean(loadOfficialAccounts)
 
   useEffect(() => {
     unmountedRef.current = false
@@ -229,13 +232,18 @@ export function useSocialData({ visible, t }) {
     }
 
     try {
-      const [ovRes, accRes, pubRes, riskRes, devRes] = await Promise.all([
+      const [ovRes, pubRes, riskRes, devRes] = await Promise.all([
         api.getOverview(),
-        api.listAccounts().catch(catchSub({ accounts: [], groups: [] })),
         api.listPublishRecords().catch(catchSub({ records: [] })),
         api.getRiskOverview().catch(catchSub({ riskOverview: null })),
         api.listDevices().catch(catchSub({ devices: [], toolchain: null, leases: {} })),
       ])
+      if (unmountedRef.current) return ovRes
+      const includeOfficial = Boolean(
+        loadOfficialRef.current || ovRes?.workspace?.localMatrixEnabled === false,
+      )
+      const accRes = await api.listAccounts(includeOfficial ? { includeOfficial: true } : undefined)
+        .catch(catchSub({ accounts: [], groups: [] }))
       if (unmountedRef.current) return ovRes
 
       setOverview(ovRes)
@@ -587,6 +595,13 @@ export function useSocialData({ visible, t }) {
       notify(err instanceof Error ? err.message : t('errorOperation'), true)
     }
   }, [notify, reloadAll, t])
+
+  useEffect(() => {
+    const prev = prevLoadOfficialRef.current
+    prevLoadOfficialRef.current = Boolean(loadOfficialAccounts)
+    if (!visible || !hasSettled || prev || !loadOfficialAccounts) return
+    void reloadAll({ silent: true })
+  }, [visible, hasSettled, loadOfficialAccounts, reloadAll])
 
   const overviewLoading = Boolean((loading && !overview) || (visible && !hasSettled && !loadError && !overview))
 

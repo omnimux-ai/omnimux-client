@@ -633,6 +633,16 @@ export class ScriptedGateway {
       return
     }
 
+    if (method === 'GET' && pathname === '/api/social/v1/accounts') {
+      const user = this.authenticateBearer(req)
+      if (!user) {
+        sendJson(res, 401, { success: false, message: 'unauthorized' })
+        return
+      }
+      sendJson(res, 200, { success: true, accounts: [] })
+      return
+    }
+
     if (method === 'GET' && pathname === '/apps/catalog.json') {
       sendJson(res, 200, { version: 1, apps: [] })
       return

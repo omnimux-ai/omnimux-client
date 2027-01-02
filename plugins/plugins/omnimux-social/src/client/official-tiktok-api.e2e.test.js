@@ -11,7 +11,7 @@ import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createHttpHandler } from '../http-routes.js'
 import { apply } from '../index.js'
-import { en } from './locales.js'
+import { en, zh } from './locales.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const require = createRequire(import.meta.url)
@@ -86,6 +86,11 @@ function loadClientModule(relPath) {
 
 const { SocialStage } = loadClientModule('./SocialStage.jsx')
 const tEn = (key) => (typeof en[key] === 'string' ? en[key] : key)
+const zhEntries = new Map(Object.entries(zh))
+const tZh = (key) => {
+  const value = zhEntries.get(key)
+  return typeof value === 'string' ? value : key
+}
 const originalFetch = globalThis.fetch
 
 async function flushUi(rounds = 12) {
@@ -472,5 +477,46 @@ describe('Official TikTok API channel & dual view modes E2E', () => {
     assert.equal(hostEl.querySelector('[data-tt-check="duet"]'), null)
     assert.equal(hostEl.querySelector('[data-tt-check="stitch"]'), null)
     assert.ok(hostEl.querySelector('[data-tt-check="comment"]'))
+  })
+
+  it('aligns Clean Mode analytics tab label across zh/en locales and makes at most one official account call on mount', async () => {
+    assert.equal(zh.ttTitleNavAnalytics, '增长复盘')
+    assert.equal(zh.ttTitleNavAnalytics, zh.tabAnalytics)
+    assert.equal(en.ttTitleNavAnalytics, 'Analytics')
+    assert.equal(en.ttTitleNavAnalytics, en.tabAnalytics)
+    for (const label of [
+      zh.ttTitleNavPublish,
+      zh.ttTitleNavAccounts,
+      zh.ttTitleNavAnalytics,
+      zh.tabPublish,
+      zh.tabAccounts,
+      zh.tabAnalytics,
+      en.ttTitleNavPublish,
+      en.ttTitleNavAccounts,
+      en.ttTitleNavAnalytics,
+      en.tabPublish,
+      en.tabAccounts,
+      en.tabAnalytics,
+    ]) {
+      assert.equal(label.includes('·'), false, `unexpected middot in nav label: ${label}`)
+    }
+
+    const { seam } = makeFakeSeamState()
+    let seamListCalls = 0
+    const origListAccounts = seam.listAccounts
+    seam.listAccounts = async (args) => {
+      seamListCalls += 1
+      return origListAccounts(args)
+    }
+    const { hostEl, root } = await mountApp(seam)
+
+    act(() => {
+      root.render(h(SocialStage, { t: tZh, visible: true, tab: { id: 'omnimux-social:workbench', meta: {} } }))
+    })
+    await waitForSelector(hostEl, '[data-official-onboarding="true"]')
+    await flushUi(15)
+    const zhCleanTabs = [...hostEl.querySelectorAll('.omnimux-social-tabs-wrap [role="tab"]')].map((el) => el.textContent.trim())
+    assert.deepEqual(zhCleanTabs, ['内容发布', '账号管理', '增长复盘'])
+    assert.equal(seamListCalls <= 1, true, `expected <= 1 official listAccounts call on Clean Mode mount, got ${seamListCalls}`)
   })
 })

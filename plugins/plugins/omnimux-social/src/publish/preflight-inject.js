@@ -225,8 +225,11 @@ export function createPreflightInjectStage({
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     const adapter = adapters.get(record.platform)
-    const ctxData = await runtime.loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
+    const ctxData = await runtime.loadRuntimeContext({
+      platform: record.platform,
+      accountIds: targets.map((t) => t.accountId),
+    })
     const explicitSingleTask = Boolean(taskId)
 
     let latestRecord = record
@@ -256,8 +259,11 @@ export function createPreflightInjectStage({
     const record = await recordsStore.getById(recordId)
     if (!record) throw new SocialError('not-found', `Publish record "${recordId}" not found`)
     const adapter = adapters.get(record.platform)
-    const ctxData = await runtime.loadRuntimeContext()
     const targets = selectTargetTasks(record, taskId)
+    const ctxData = await runtime.loadRuntimeContext({
+      platform: record.platform,
+      accountIds: targets.map((t) => t.accountId),
+    })
     const explicitSingleTask = Boolean(taskId)
 
     let latestRecord = record

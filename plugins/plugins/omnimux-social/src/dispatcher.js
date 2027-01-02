@@ -177,9 +177,8 @@ export function createSocialDispatcher(deps) {
   }
 
   async function getOverview() {
-    const [runtime, accounts, localAccounts, team, driverCtx, devices, records, deviceHostStatus, cfg, plansRes] = await Promise.all([
+    const [runtime, localAccounts, team, driverCtx, devices, records, deviceHostStatus, cfg, plansRes] = await Promise.all([
       driver.getRuntimeStatus(),
-      accountActions.listAccounts(),
       accountsStore.list().catch(() => []),
       teamClient.getStatus(),
       riskController ? ctx.safeLoadDriverContext() : Promise.resolve({ profiles: [], proxies: [] }),
@@ -191,7 +190,6 @@ export function createSocialDispatcher(deps) {
         ? automation.listPlans().catch(() => ({ plans: [] }))
         : Promise.resolve({ plans: [] }),
     ])
-    const rows = accounts.accounts || []
     const localRows = Array.isArray(localAccounts) ? localAccounts : []
     const plansList = Array.isArray(plansRes?.plans) ? plansRes.plans : (Array.isArray(plansRes) ? plansRes : [])
     const hasLocalMatrixEntities = Boolean(
@@ -202,6 +200,10 @@ export function createSocialDispatcher(deps) {
     )
     const localMatrixPreference = typeof cfg?.localMatrixEnabled === 'boolean' ? cfg.localMatrixEnabled : null
     const localMatrixEnabled = localMatrixPreference !== null ? localMatrixPreference : hasLocalMatrixEntities
+    // Only fetch remote official TikTok accounts on overview when Clean Mode is active; Matrix Mode stays lazy.
+    const accounts = await accountActions.listAccounts(localMatrixEnabled ? {} : { includeOfficial: true })
+    const cachedOfficial = localMatrixEnabled ? officialService?.getCachedAccounts?.() : null
+    const rows = accounts.accounts || []
     const summary = {
       accountsTotal: rows.length,
       activeAccounts: rows.filter((a) => a.status === 'active').length,
@@ -226,7 +228,7 @@ export function createSocialDispatcher(deps) {
         localMatrixPreference,
         hasLocalMatrixEntities,
         officialApiAvailable: Boolean(officialService?.isAvailable?.()),
-        officialSignedIn: Boolean(accounts.officialStatus?.signedIn),
+        officialSignedIn: Boolean(accounts.officialStatus?.signedIn || cachedOfficial?.signedIn),
       },
       residentSessions: getResidentSessions(),
       accountStats: summary,
@@ -955,7 +957,7 @@ export function createSocialDispatcher(deps) {
     if (!officialService) {
       return { ok: true, available: false, signedIn: false, accounts: [] }
     }
-    const res = await officialService.listAccounts()
+    const res = await officialService.listAccounts({ forceRefresh: true })
     return { ok: true, ...res }
   }
 
