@@ -17,7 +17,10 @@ import {
 // 显式 .ts 扩展名：node --test 的 type-stripping 不做 TS 扩展名解析
 } from './materialNode.ts';
 import { NodeSpecRegistry } from '../specs/registry.ts';
-import { isVideoDerivedLineageTarget } from '../videoTools/lineageOrigins.ts';
+import {
+  isVideoDerivedLineageTarget,
+  listActiveVideoLineageOrigins,
+} from '../videoTools/lineageOrigins.ts';
 
 export { MATERIAL_TOOLS, MATERIAL_TOOL_INPUT_TYPES };
 
@@ -181,4 +184,47 @@ export function isNodeConnectionValid(
   }
 
   return targetRequirements.acceptedTypes.includes(sourceInfo.materialType);
+}
+
+/** Format an actionable explanation when isNodeConnectionValid rejects an edge. */
+export function describeConnectionTypeContractRejection(
+  sourceNode: { type?: string; data?: Record<string, unknown> },
+  targetNode: { type?: string; data?: Record<string, unknown> },
+): string {
+  const sourceInfo = getNodeOutputInfo(sourceNode);
+  const targetRequirements = getNodeInputRequirements(targetNode);
+  const targetData = targetNode.data ?? {};
+  const sourceType = sourceInfo.nodeType || 'unknown';
+  const sourceLabel = sourceInfo.materialType
+    ? `${sourceType}/${sourceInfo.materialType}`
+    : sourceInfo.materialTypes && sourceInfo.materialTypes.length > 0
+      ? `${sourceType}/${sourceInfo.materialTypes.join('|')}`
+      : sourceType;
+  const targetType = targetRequirements.nodeType || 'unknown';
+  const targetMaterialType = typeof targetData.materialType === 'string' && targetData.materialType
+    ? targetData.materialType
+    : undefined;
+  const targetLabel = targetMaterialType ? `${targetType}/${targetMaterialType}` : targetType;
+  const accepted = targetRequirements.acceptedTypes.length > 0
+    ? targetRequirements.acceptedTypes.join(', ')
+    : 'none';
+
+  if (sourceInfo.nodeType === 'group' && !sourceInfo.hasOutput) {
+    return `group source ${sourceLabel} has no output for ${targetLabel}`;
+  }
+  if (sourceInfo.materialType === 'document') {
+    return `document -> ${targetLabel} is not allowed; document inputs connect only to material/video (video-generation)`;
+  }
+  if (targetType === 'material' && targetMaterialType === 'image' && sourceInfo.materialType === 'video') {
+    const allowedOrigins = listActiveVideoLineageOrigins('image');
+    const originLabel = typeof targetData.origin === 'string' && targetData.origin.trim()
+      ? targetData.origin.trim()
+      : 'none';
+    const targetKind = resolveNodeKind(targetData);
+    if (sourceType !== 'material') {
+      return `${sourceLabel} -> ${targetLabel} is rejected; video-derived image lineage requires a material/video source node (target accepted [${accepted}])`;
+    }
+    return `video -> image is rejected for ${targetLabel} (nodeKind=${targetKind}, origin=${originLabel}); accepted [${accepted}]. For a video-derived frame/screenshot lineage edge, use an import image node with origin in [${allowedOrigins.join(', ')}] (via workflow_node_add, workflow_graph_mutate, or workflow_node_update).`;
+  }
+  return `${sourceLabel} -> ${targetLabel} is not allowed; target accepted [${accepted}]`;
 }

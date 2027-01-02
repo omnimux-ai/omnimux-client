@@ -175,9 +175,12 @@ function planAndSave(
     context,
   );
   if (plan.status !== 'allowed') {
+    const detail = typeof plan.reasonMeta?.detail === 'string' && plan.reasonMeta.detail
+      ? `: ${plan.reasonMeta.detail}`
+      : '';
     return envelope(
       'mutation-rejected',
-      `mutation rejected by canvas validation: ${plan.reasonCode ?? 'unknown'}`,
+      `mutation rejected by canvas validation: ${plan.reasonCode ?? 'unknown'}${detail}`,
       { reasonCode: plan.reasonCode },
     );
   }

@@ -227,11 +227,11 @@ superseded_by: null
 | 执行工作区或指定节点，使用与界面相同的[线路检查](canvas-generation.md#执行和恢复)。已受理任务按原标识恢复。用 `execution_id` 查询或等待已有执行；支持传入 `max_parallel`（1 到 16 整数，默认随工作区默认 4）覆盖单次运行并行度，以及 `dry_run`、`max_points`、`allow_unknown_cost` 做生前子图预算估算与拦截；就绪拒绝、终态失败与 `nodes[]` 摘要携带可选结构化 `errorDetail`（含 `model`/`group`/`operation`/`supportedOperations`/`suggestedGroups`/`pricing`） | 顶部「运行」及节点生成按钮 / `POST /workspaces/:id/executions` | `workflow_run` | L1 | `Implemented` | 否 |
 | 获取画布快照。用 `node_id` 查询指定节点及其分组生成选项；用 `include_diagnostics: true` 执行零 LLM 确定性图诊断 | 画布加载与节点配置 | `workflow_snapshot` | L1 | `Implemented` | 否 |
 | 创建新工作区与画布；支持可选 `max_parallel`（1 到 16 整数，默认 4）、`bind`（默认仅绑定当前会话）与 `open_canvas` | 新建工作区按钮 | `workflow_create` | L1 | `Implemented` | 否 |
-| 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
-| 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）与 `patch.relink`（恢复断链或重链既有媒体节点），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
+| 向画布添加物料/AI生成节点（支持通过 `source` 导入本地路径/URL/`assetId`/`fileId` 媒体、通过受控 `origin` 标注已启用的视频衍生 `import` 血缘来源并校验非文本 `content`） | 左侧物料库拖拽入画布 | `workflow_node_add` | L1 | `Implemented` | 否 |
+| 更新指定节点的参数与配置。线路分组的选择、默认值及参数校验遵循[画布生成契约](canvas-generation.md#选择和素材)。图片节点的生成方式由参考图绑定派生，不在 patch 中单独选择。支持 `patch.set_media`（将空/生成/导入媒体节点原地导入或替换为本地路径/URL/`assetId`/`fileId`）、`patch.relink`（恢复断链或重链既有媒体节点）与受控 `patch.origin`（仅限匹配的 `import` 节点，不可与 `set_media`/`relink` 混用），同时拒绝非文本节点误传 `patch.content`；可用 `patch.swap_reference_images` 交换有序参考图卡槽的起始图 | 节点右侧属性面板、导入/替换/重新链接与参考图卡槽的起始图设置 | `workflow_node_update` | L1 | `Implemented` | 否 |
 | 移除画布上的指定节点及其相连边 | 节点选中按 Delete 键 | `workflow_node_remove` | L1 | `Implemented` | 否（可撤销画布编辑） |
-| 单次原子批量增改删节点与连线（支持 `ref_id` 同批连线、`operation_id` 幂等、`expected_node_hashes` 实体指纹校验与事务内避障排布） | `PATCH /omnimux-workflow/api/workspaces/:id` | `workflow_graph_mutate` | L2 | `Implemented` | 否（可撤销与历史快照恢复） |
-| 通过自连、重复边、节点存在、环及固定端口校验后保存供给边，重算当前槽位 | 鼠标拖拽连线 | `workflow_connect` | L1 | `Implemented` | 否 |
+| 单次原子批量增改删节点与连线（支持 `ref_id` 同批连线、`origin` 受控视频衍生血缘标注、`operation_id` 幂等、`expected_node_hashes` 实体指纹校验与事务内避障排布） | `PATCH /omnimux-workflow/api/workspaces/:id` | `workflow_graph_mutate` | L2 | `Implemented` | 否（可撤销与历史快照恢复） |
+| 通过自连、重复边、节点存在、环及固定端口校验（含 `video -> image` 仅放行 `video_frame_capture` / `video_creative_intro_frame` 导入节点）后保存供给边并重算当前槽位；`type_contract` 拒绝时返回含源/目标类型、`nodeKind`、`origin`、允许类型与修复指引的可自愈明细 | 鼠标拖拽连线 | `workflow_connect` | L1 | `Implemented` | 否 |
 | 按当前具名槽筛选并绑定已有素材或桌面本地文件，添加和替换各写入一次 | 具名卡槽「添加」、预览「替换」、系统文件选择或拖入 | — | UI-Only | `UI-Only` | 豁免（桌面文件选择与画布撤销） |
 | 将系统本地文件直接拖放到无限画布空白处自动创建对应节点（`#1153`） | 画布外部文件拖放（`useCanvasFileDrop.ts` / `canvasDropPolicy.ts` / `tableFileParser.ts`） | — | UI-Only | `UI-Only` | 豁免（交互导入入口，Agent 创建节点走 `workflow_node_add`） |
 | 引用本次分配的提示词素材。已绑定上游文本以卡片展示 | 提示词 `@` 菜单和预览卡片 | — | UI-Only | `UI-Only` | 豁免（界面交互。连线操作见 `workflow_connect` 和 `workflow_disconnect`） |

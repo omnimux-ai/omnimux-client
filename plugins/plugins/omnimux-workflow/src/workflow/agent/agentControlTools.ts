@@ -20,7 +20,7 @@ export function createWorkflowConnectTool(deps: WorkflowAgentDeps): AgentToolSpe
   return {
     name: 'workflow_connect',
     description:
-      'Connect two nodes on the current or specified workflow canvas (source output → target input). Omit workspace_id to use the ui_context current canvas. Validated exactly like a manual drag connection: no self-connection, no duplicates, no cycles, and the source material type must be accepted by the target (edge validation uses the union of all tools of the target material type). On rejection the error message carries the reason code (self_connection / duplicate_edge / missing_node / cycle / type_contract).',
+      'Connect two canvas nodes (source output → target input). Omit workspace_id for ui_context canvas. Checks self-loop, duplicates, cycles, and type contract (video → image requires import node with origin video_frame_capture/video_creative_intro_frame); rejections include reasonCode and details.',
     parameters: objectParams({
       workspace_id: { type: 'string', description: WORKSPACE_ID_PARAM_DESC },
       source: { type: 'string', required: true, description: 'Source (upstream) node id' },
