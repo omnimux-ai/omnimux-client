@@ -10,28 +10,28 @@ export const TEXT_KEY_PROVIDERS = Object.freeze([
     label: 'Anthropic',
     quickLabel: 'Anthropic (Claude)',
     endpoint: 'https://api.anthropic.com',
-    models: Object.freeze(['claude-opus-5', 'claude-opus-4-6', 'claude-sonnet-4-6']),
+    models: Object.freeze(['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-haiku-5-5']),
   }),
   Object.freeze({
     id: 'openai',
     label: 'OpenAI',
     quickLabel: 'OpenAI (GPT)',
     endpoint: 'https://api.openai.com/v1',
-    models: Object.freeze(['gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.5', 'gpt-4o']),
+    models: Object.freeze(['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra']),
   }),
   Object.freeze({
     id: 'azure',
     label: 'Azure OpenAI',
     quickLabel: 'Azure OpenAI',
     endpoint: 'https://your-resource.openai.azure.com/openai/v1',
-    models: Object.freeze(['gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.5']),
+    models: Object.freeze(['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra']),
   }),
   Object.freeze({
     id: 'google',
     label: 'Google Gemini',
     quickLabel: 'Google Gemini',
     endpoint: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    models: Object.freeze(['gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.1-pro-preview']),
+    models: Object.freeze(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon', 'gemini-4-argon']),
   }),
   Object.freeze({
     id: 'ollama',
@@ -52,7 +52,7 @@ export const TEXT_KEY_PROVIDERS = Object.freeze([
     label: 'AIHubMix',
     quickLabel: 'AIHubMix',
     endpoint: 'https://aihubmix.com/v1',
-    models: Object.freeze(['claude-sonnet-4-6', 'gpt-5.6-sol', 'gemini-3.8-flash']),
+    models: Object.freeze(['claude-sonnet-5-6', 'gpt-6.2-sol', 'gemini-4-hydrogen']),
   }),
 ])
 

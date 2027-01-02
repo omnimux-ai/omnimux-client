@@ -43,7 +43,7 @@ describe('prompt-generator (Issue #2047)', () => {
     assert.match(prompt, /4K超清质感/)
   })
 
-  it('buildDirectGenerationPrompt synthesizes image prompt for GPT Image 2.5', () => {
+  it('buildDirectGenerationPrompt synthesizes image prompt for GPT Image 2.6', () => {
     const item = {
       title: '夏日沙滩泳装',
       content: '自然抓拍光影',
@@ -135,8 +135,8 @@ describe('prompt-generator (Issue #2047)', () => {
     assert.equal(defaultModelForMediaType('video'), 'seedance-2-5')
 
     assert.equal(defaultCategoryForMediaType('image'), GPT_IMAGE_CATEGORY)
-    assert.equal(defaultCategoryForMediaType('image'), 'GPT image2.5')
+    assert.equal(defaultCategoryForMediaType('image'), 'GPT image2.6')
     assert.equal(defaultModelForMediaType('image'), GPT_IMAGE_MODEL)
-    assert.equal(defaultModelForMediaType('image'), 'gpt-image-2.5')
+    assert.equal(defaultModelForMediaType('image'), 'gpt-image-2.6')
   })
 })

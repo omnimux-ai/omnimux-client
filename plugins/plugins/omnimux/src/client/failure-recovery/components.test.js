@@ -766,3 +766,117 @@ describe('FailedSendRecoveryBar', () => {
     assert.ok(bar.textContent.includes('草稿已完整保留'))
   })
 })
+
+describe('TurnFailureRecoveryCard channel-aware classification (F-02)', () => {
+  it('renders BYOK model_not_found copy without official rate-limit text or cooldown, and opens model picker', async () => {
+    await mountJsdom()
+    const dirSnapshot = {
+      groups: [
+        {
+          id: 'byok-openai',
+          name: 'OpenAI (BYOK)',
+          models: [
+            { id: 'gpt-6.1-sol', name: 'gpt-6.1-sol' },
+            { id: 'gpt-6.2-sol', name: 'gpt-6.2-sol' },
+          ],
+        },
+      ],
+    }
+    const directory = {
+      load: async () => {},
+      select: async () => ({ ok: true }),
+      store: { subscribe: () => () => {}, getSnapshot: () => dirSnapshot },
+    }
+    await act(async () => {
+      root.render(React.createElement(TurnFailureRecoveryCard, {
+        node: wrapTurnError({ seq: 101, turn: 1, step: 0, code: 'SERVER', message: '503 model_not_found: gpt-6.1-sol' }),
+        sessionId: 's-byok-mnf',
+        useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 1 }]]) }),
+        useProjection: () => 101,
+        t,
+        fetcher: async () => ({
+          ok: true,
+          json: async () => ({
+            ok: true,
+            failure: {
+              code: 'UNKNOWN_MODEL',
+              channelType: 'byok',
+              byokProvider: 'openai',
+              provider: 'byok-openai',
+              model: 'gpt-6.1-sol',
+              status: 503,
+            },
+          }),
+        }),
+        getModelDirectories: () => ({ directoryFor: () => directory }),
+      }))
+    })
+    await flush()
+
+    const card = dom.window.document.querySelector('[data-omx-fr-card]')
+    assert.ok(card)
+    assert.equal(card.getAttribute('data-omx-fr-category'), 'model_not_found')
+    assert.equal(dom.window.document.querySelector('[data-omx-fr-cooldown]'), null)
+    assert.equal(card.textContent.includes('官方通道请求排队过多'), false)
+    assert.equal(card.textContent.includes('当前模型暂时限流'), false)
+    assert.ok(card.textContent.includes(zh['failureRecovery.modelNotFoundTitle']))
+    assert.ok(card.textContent.includes('gpt-6.1-sol'))
+    assert.equal(card.textContent.includes('·'), false)
+
+    const switchBtn = [...card.querySelectorAll('button')]
+      .find((b) => b.textContent === zh['failureRecovery.switchModelAction'])
+    assert.ok(switchBtn)
+    await act(async () => { switchBtn.click() })
+    await flush()
+    assert.ok(dom.window.document.body.querySelector('[role="dialog"]'))
+  })
+
+  it('uses BYOK copy on genuine 429 rate_limit and avoids rate-limit copy on CHANNEL_UNAVAILABLE', async () => {
+    await mountJsdom()
+    await act(async () => {
+      root.render(React.createElement(TurnFailureRecoveryCard, {
+        node: wrapTurnError({ seq: 102, turn: 1, step: 0, code: 'RATE_LIMIT', message: '429 rate limited' }),
+        sessionId: 's-byok-rl',
+        useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 1 }]]) }),
+        useProjection: () => 102,
+        t,
+        fetcher: async () => ({
+          ok: true,
+          json: async () => ({
+            ok: true,
+            failure: { code: 'RATE_LIMIT', channelType: 'byok', provider: 'byok-openai', model: 'gpt-6.2-sol', status: 429 },
+          }),
+        }),
+      }))
+    })
+    await flush()
+    const rlCard = dom.window.document.querySelector('[data-omx-fr-card]')
+    assert.equal(rlCard.getAttribute('data-omx-fr-category'), 'rate_limit')
+    assert.equal(rlCard.textContent.includes('官方通道请求排队过多'), false)
+    assert.ok(rlCard.textContent.includes(zh['failureRecovery.rateLimitDescByok']))
+
+    await act(async () => {
+      root.render(React.createElement(TurnFailureRecoveryCard, {
+        key: 'ch-unavail',
+        node: wrapTurnError({ seq: 103, turn: 2, step: 0, code: 'CHANNEL_UNAVAILABLE', message: '无可用渠道' }),
+        sessionId: 's-ch',
+        useChat: (sel) => sel({ order: ['n1'], nodes: new Map([['n1', { turn: 2 }]]) }),
+        useProjection: () => 103,
+        t,
+        fetcher: async () => ({
+          ok: true,
+          json: async () => ({
+            ok: true,
+            failure: { code: 'CHANNEL_UNAVAILABLE', channelType: 'byok', provider: 'byok-openai', model: 'gpt-6.2-sol', status: 503 },
+          }),
+        }),
+      }))
+    })
+    await flush()
+    const chCard = dom.window.document.querySelector('[data-omx-fr-card]')
+    assert.equal(chCard.getAttribute('data-omx-fr-category'), 'channel_unavailable')
+    assert.equal(dom.window.document.querySelector('[data-omx-fr-cooldown]'), null)
+    assert.equal(chCard.textContent.includes('官方通道请求排队过多'), false)
+    assert.ok(chCard.textContent.includes(zh['failureRecovery.channelUnavailableTitle']))
+  })
+})

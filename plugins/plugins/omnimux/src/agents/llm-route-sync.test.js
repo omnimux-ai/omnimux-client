@@ -107,7 +107,7 @@ describe('llm-route-sync · subscription routes', () => {
     const credentials = createFakeCredentials([['llm-pi-ai/openai-codex', { kind: 'grant', payload: { type: 'oauth' } }]])
     const llm = {
       listModels: async (providerId) => providerId === 'openai-codex'
-        ? [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }, { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol' }]
+        ? [{ id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' }, { id: 'gpt-6.2-sol', name: 'GPT-6.2 Sol' }]
         : [],
     }
 
@@ -120,8 +120,8 @@ describe('llm-route-sync · subscription routes', () => {
 
     assert.equal(res.ok, true)
     assert.equal(res.providerId, 'openai-codex')
-    assert.equal(res.defaultModel, 'gpt-6.1-sol')
-    assert.deepEqual(res.models, ['gpt-5.6-sol', 'gpt-6.1-sol'])
+    assert.equal(res.defaultModel, 'gpt-6.2-sol')
+    assert.deepEqual(res.models, ['gpt-5.6-sol', 'gpt-6.2-sol'])
     assert.deepEqual(settings.userProviders['openai-codex'], { displayName: 'Codex', transport: 'sse' })
     assert.equal(settings.baseProviders.omnimux.apiKeyEnv, 'OMNIMUX_API_KEY')
   })

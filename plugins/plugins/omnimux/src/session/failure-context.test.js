@@ -87,11 +87,107 @@ describe('sanitizeFailureRecord', () => {
   })
 
   it('preserves canonical DSH failure codes', () => {
-    for (const code of ['CONTEXT_WINDOW_EXCEEDED', 'ACCOUNT_TOKEN_INVALID', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL']) {
+    for (const code of ['CONTEXT_WINDOW_EXCEEDED', 'ACCOUNT_TOKEN_INVALID', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL', 'UNKNOWN_MODEL', 'MODEL_NOT_FOUND']) {
       const tracker = createSessionFailureTracker()
       const saved = tracker.recordTurnEndError({ sessionId: 's-code', seq: 1, turn: 1, code })
       assert.equal(saved.code, code)
     }
+  })
+
+  it('normalizes HTTP 503 SERVER model_not_found to non-retryable UNKNOWN_MODEL in llm/stream while keeping transient SERVER intact', async () => {
+    const handlers = new Map()
+    const ctx = {
+      on(event, fn) {
+        handlers.set(event, fn)
+        return () => handlers.delete(event)
+      },
+      effect(factory) { factory() },
+    }
+    const tracker = mountSessionFailureTracker(ctx)
+    const streamHook = handlers.get('llm/stream')
+    assert.equal(typeof streamHook, 'function')
+
+    const collect = async (chunks) => {
+      const out = []
+      const iterable = streamHook({}, () => (async function* () {
+        for (const chunk of chunks) yield chunk
+      })())
+      for await (const chunk of iterable) out.push(chunk)
+      return out
+    }
+
+    const notFound = await collect([
+      { type: 'text', delta: '' },
+      {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: {
+            code: 'SERVER',
+            status: 503,
+            message: '503 {"error":{"message":"model_not_found: gpt-6.1-sol","type":"api_error"}}',
+          },
+        },
+      },
+    ])
+    assert.equal(notFound[1].reason.failure.code, 'UNKNOWN_MODEL')
+
+    const transient = await collect([
+      {
+        type: 'finish',
+        reason: {
+          kind: 'error',
+          failure: { code: 'SERVER', status: 503, message: '503 upstream gateway timeout' },
+        },
+      },
+    ])
+    assert.equal(transient[0].reason.failure.code, 'SERVER')
+
+    const thrownErr = Object.assign(new Error('503 model_not_found: gpt-6.1-sol'), {
+      code: 'SERVER',
+      status: 503,
+      failure: { code: 'SERVER', status: 503, message: '503 model_not_found: gpt-6.1-sol' },
+    })
+    await assert.rejects(
+      async () => {
+        const iterable = streamHook({}, () => (async function* () {
+          throw thrownErr
+        })())
+        for await (const _chunk of iterable) {
+          // drain
+        }
+      },
+      (err) => err.code === 'UNKNOWN_MODEL' && err.failure?.code === 'UNKNOWN_MODEL',
+    )
+
+    const transientThrown = Object.assign(new Error('503 upstream busy'), {
+      code: 'SERVER',
+      status: 503,
+    })
+    await assert.rejects(
+      async () => {
+        const iterable = streamHook({}, () => (async function* () {
+          throw transientThrown
+        })())
+        for await (const _chunk of iterable) {
+          // drain
+        }
+      },
+      (err) => err.code === 'SERVER',
+    )
+
+    const saved = tracker.recordTurnEndError({
+      sessionId: 's-mnf',
+      seq: 2,
+      turn: 1,
+      code: 'SERVER',
+      status: 503,
+      message: '503 model_not_found: gpt-6.1-sol',
+    })
+    assert.equal(saved.code, 'UNKNOWN_MODEL')
+
+    tracker.dispose()
+    assert.equal(handlers.size, 0)
   })
 })
 

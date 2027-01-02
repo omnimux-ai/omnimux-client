@@ -27,7 +27,7 @@ export const SUBSCRIPTION_PROVIDERS = Object.freeze({
     oauthMethods: Object.freeze(['browser', 'device_code']),
     // Pin SSE transport to avoid pi-ai's 15s WebSocket handshake timeout under proxies.
     profile: Object.freeze({ displayName: 'Codex', transport: 'sse' }),
-    preferredDefaultModels: Object.freeze(['gpt-6.1-sol', 'gpt-6-sol', 'gpt-5.6-sol', 'gpt-5.5']),
+    preferredDefaultModels: Object.freeze(['gpt-6.2-sol', 'gpt-6.3-astra', 'gpt-6.1-terra', 'gpt-5.6-sol', 'gpt-5.5']),
     cliImportKind: 'codex-auth-json',
   }),
   claude: Object.freeze({
@@ -37,7 +37,7 @@ export const SUBSCRIPTION_PROVIDERS = Object.freeze({
     displayName: 'Claude',
     oauthMethods: Object.freeze(['browser', 'copy_code']),
     profile: Object.freeze({ displayName: 'Claude' }),
-    preferredDefaultModels: Object.freeze(['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-sonnet-4-5']),
+    preferredDefaultModels: Object.freeze(['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-sonnet-4-6', 'claude-opus-4-6', 'claude-sonnet-4-5']),
     cliImportKind: 'claude-credentials-json',
   }),
   kimi: Object.freeze({

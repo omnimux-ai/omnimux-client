@@ -1,0 +1,86 @@
+{
+  "task": "fix-p0-model-defaults-recovery",
+  "issues": [1875, 1876, 1877],
+  "date": "2027-01-02",
+  "scope": "F-01 (#1875) BYOK and subscription preset model defaults; F-02 (#1876) failure-recovery classification, channel-aware zh/en copy, and host llm/stream deterministic model_not_found normalization to non-retryable UNKNOWN_MODEL; F-03 part 1 (#1877) omnimux-inspiration default image model and live image probe script. bundled/pricing.json migration split to follow-up PR closing #1877.",
+  "verification": {
+    "buildAll": {
+      "status": "pass",
+      "pluginsBuilt": 15,
+      "durationSec": 78.33
+    },
+    "gates": {
+      "catalogSnapshotCheck": "pass (16 models, baseline untouched)",
+      "verifyModelContractsStrict": "pass (21/21)",
+      "verifyModalityMatrix": "pass (all gaps on baseline)",
+      "verifyDswTokens": "pass (0 undefined references)",
+      "guardPopover": "pass (0 blocking issues)",
+      "prepushCheckInitial": "23/24 pass (only missing ## 旧标准变更 declarations)"
+    },
+    "unitTests": {
+      "textKeyPanel": "7/7 pass",
+      "llmRouteSync": "14/14 pass",
+      "sessionFailureContext": "9/9 pass",
+      "failureRecoveryClassify": "8/8 pass",
+      "failureRecoveryAuto": "5/5 pass",
+      "failureRecoveryComponents": "12/12 pass",
+      "failureRecoverySlotRegistration": "3/3 pass",
+      "promptGenerator": "10/10 pass",
+      "omnimuxInspirationSuite": "pass (266/266 in explore batch, exit 0)"
+    },
+    "bidirectionalRegression": {
+      "F01TextKeyProviders": "reverted exit 1 -> restored 7/7 pass",
+      "F01CliCredentialImport": "reverted exit 1 -> restored 14/14 pass",
+      "F02FailureContext": "reverted exit 1 -> restored 9/9 pass",
+      "F02Classify": "reverted exit 1 -> restored 8/8 pass",
+      "F02TurnFailureRecoveryCard": "reverted exit 1 -> restored 12/12 pass",
+      "F03PromptGenerator": "reverted exit 1 -> restored 10/10 pass"
+    },
+    "chromiumVerification": {
+      "failureRecoveryE2e": "pass (existing light/dark/390px E2E)",
+      "channelAwareProbe": {
+        "status": "pass",
+        "light": {
+          "categories": ["model_not_found", "rate_limit", "channel_unavailable"],
+          "hasOfficialQueueCopy": false,
+          "hasMiddleDot": false,
+          "cooldownCount": 1,
+          "overflowX": false
+        },
+        "dark": {
+          "categories": ["model_not_found", "rate_limit", "channel_unavailable"],
+          "hasOfficialQueueCopy": false,
+          "hasMiddleDot": false,
+          "cooldownCount": 1,
+          "overflowX": false
+        },
+        "darkPopover": {
+          "inViewport": true,
+          "opaqueBg": true,
+          "backdropFilter": "none"
+        },
+        "narrow390px": {
+          "categories": ["model_not_found", "rate_limit", "channel_unavailable"],
+          "hasOfficialQueueCopy": false,
+          "hasMiddleDot": false,
+          "cooldownCount": 1,
+          "overflowX": false
+        }
+      },
+      "visualScreenshots": "not committed to Git per tracked-media policy"
+    },
+    "liveImageProbe": {
+      "script": "plugins/scripts/verify-omnimux-image-live.mjs",
+      "resolvedModel": "gpt-image-2.6",
+      "submitHttpStatus": 200,
+      "terminalStatus": "SUCCESS",
+      "outputBytes": 1943115,
+      "elapsedMs": 39222,
+      "videoRequestsSent": 0
+    },
+    "untestedOrDeferred": [
+      "bundled/pricing.json offline default replacement split to follow-up PR (Track A2) to isolate 49 Hub test fixtures, auto-serving-manifest.json drop acknowledgements, and verify-cross-plugin-model-alignment.mjs key-order check",
+      "Full desktop app E2E with live BYOK chat turn not re-run in this worktree PR; covered by host llm/stream unit regression and client Chromium probes"
+    ]
+  }
+}

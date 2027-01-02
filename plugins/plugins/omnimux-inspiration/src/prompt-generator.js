@@ -4,7 +4,7 @@
  * Synthesizes direct generation prompts based on content deconstruction
  * and metadata, targeting:
  * - Video: Seedance 2.5 (seedance-2-5), category "seedance 2.5"
- * - Image: GPT Image 2.5 (gpt-image-2.5), category "GPT image2.5"
+ * - Image: GPT Image 2.6 (gpt-image-2.6), category "GPT image2.6"
  */
 
 /**
@@ -94,8 +94,8 @@ export function buildDirectGenerationPrompt(item, mediaType = 'video') {
 export const SEEDANCE_CATEGORY = 'seedance 2.5'
 export const SEEDANCE_MODEL = 'seedance-2-5'
 
-export const GPT_IMAGE_CATEGORY = 'GPT image2.5'
-export const GPT_IMAGE_MODEL = 'gpt-image-2.5'
+export const GPT_IMAGE_CATEGORY = 'GPT image2.6'
+export const GPT_IMAGE_MODEL = 'gpt-image-2.6'
 
 /**
  * Resolve standard category for an inspiration item based on media type.
