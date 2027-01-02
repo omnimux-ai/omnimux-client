@@ -50,6 +50,7 @@ import { createWorkflowAssetSources } from './library/workflowAssetSources.ts';
 import { createWorkflowDispatcher, registerWorkflowRoutes } from './routes/canvasRoutes';
 import { DEV_FAILURE_FILE_NAME, withDevFailureRecorder } from './devFailureRecorder';
 import { registerWorkflowAgentSeats } from './agent/agentTools';
+import { createWorkflowRunCostEstimator } from './agent/agentReadTools.ts';
 import { createDirectorSessionFactory } from './director/directorSession.ts';
 import { createDirectorHost } from './director/directorHost.ts';
 import { createDirectorOperations } from './director/directorOperations.ts';
@@ -255,8 +256,53 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
     canAccessWorkspace,
   });
 
+  const getActiveView = (sessionId?: string) => {
+    const mailbox = typeof ctx.get === 'function' ? ctx.get('workbenchMailbox') : undefined;
+    if (mailbox && typeof mailbox === 'object' && typeof (mailbox as { getActiveView?: unknown }).getActiveView === 'function') {
+      return (mailbox as {
+        getActiveView: (sid?: string) => {
+          ok?: boolean;
+          uiContext?: {
+            view?: { kind?: string; extra?: { workspaceId?: string } } | null;
+          } | null;
+        };
+      }).getActiveView(sessionId);
+    }
+    return { ok: false };
+  };
+  // Optional hub seam: Catalog v1.1 DTO for the compat kernel (Issue
+  // #466). Read lazily at mutation time; null → fail closed.
+  const getCatalog = () => {
+    const seam = typeof ctx.get === 'function' ? ctx.get('modelCatalog') : undefined;
+    if (seam && typeof seam === 'object' && typeof (seam as { list?: unknown }).list === 'function') {
+      try {
+        return (seam as { list: () => unknown }).list();
+      } catch (err) {
+        console.warn('[omnimux-workflow] modelCatalog.list() failed:', err instanceof Error ? err.message : String(err));
+        return null;
+      }
+    }
+    return null;
+  };
+  const estimateRunCost = createWorkflowRunCostEstimator({
+    store,
+    executionManager,
+    projectStore,
+    sessionPageStore,
+    resolveSessionWorkspaceDir: readSessionWorkspaceDir,
+    resolveProjectFile: (workspaceId, relativePath) => assetsStore.resolveProjectFile(workspaceId, relativePath),
+    resolveAssetsRoot,
+    getCatalog,
+    getExecutionCatalog: () => gateway.capabilities(),
+    getActiveView,
+  });
+  const workflowService = {
+    ...headlessSeam,
+    estimateRunCost,
+  };
+
   if (typeof ctx.provide === 'function') {
-    ctx.provide('omnimux-workflow', headlessSeam);
+    ctx.provide('omnimux-workflow', workflowService);
     ctx.provide('workflowAssetSources', createWorkflowAssetSources(projectStore, paths.workspacesDir));
     ctx.provide('workflowClip', createWorkflowClipService({
       store,
@@ -266,7 +312,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
       resolveNodeSources: workflowMedia.resolveNodeSources,
     }));
   }
-  (ctx as Record<string, unknown>)['omnimux-workflow'] = headlessSeam;
+  (ctx as Record<string, unknown>)['omnimux-workflow'] = workflowService;
 
   const disposers: Array<() => void> = [];
 
@@ -396,26 +442,6 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
   // Mounts when either seat is present; wrapped in ctx.effect for disposal.
   if (ctx.tools || ctx.systemPrompt) {
     const mountAgent = () => {
-      // Optional hub seam: last-known UI viewport for default workspace targeting.
-      // Vertical package must not import hub — only ctx.get('workbenchMailbox').
-      const mailbox = typeof ctx.get === 'function' ? ctx.get('workbenchMailbox') : undefined;
-      const getActiveView =
-        mailbox && typeof mailbox === 'object' && typeof (mailbox as { getActiveView?: unknown }).getActiveView === 'function'
-          ? (mailbox as { getActiveView: (sessionId?: string) => unknown }).getActiveView.bind(mailbox)
-          : undefined;
-      // Optional hub seam: Catalog v1.1 DTO for the compat kernel (Issue
-      // #466). Read lazily at mutation time; null → fail closed.
-      const getCatalog = () => {
-        const seam = typeof ctx.get === 'function' ? ctx.get('modelCatalog') : undefined;
-        if (seam && typeof seam === 'object' && typeof (seam as { list?: unknown }).list === 'function') {
-          try {
-            return (seam as { list: () => unknown }).list();
-          } catch {
-            return null;
-          }
-        }
-        return null;
-      };
       disposers.push(
         registerWorkflowAgentSeats(ctx, {
           store,
@@ -450,14 +476,7 @@ export function mountWorkflowHost(ctx: HostContext, opts: MountWorkflowHostOptio
           getCatalog,
           getExecutionCatalog: () => gateway.capabilities(),
           getGenerationPreferences: () => generationPreferences.get().lastModelByType,
-          getActiveView: getActiveView as
-            | ((sessionId?: string) => {
-                ok?: boolean;
-                uiContext?: {
-                  view?: { kind?: string; extra?: { workspaceId?: string } } | null;
-                } | null;
-              })
-            | undefined,
+          getActiveView,
         }),
       );
     };

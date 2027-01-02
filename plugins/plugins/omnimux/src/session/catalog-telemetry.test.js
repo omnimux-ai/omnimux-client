@@ -205,3 +205,49 @@ test('catalog telemetry counts cloud hits for inspiration_search and assets_sear
   assert.equal(unshadowed?.hitCount, 12)
   assert.equal(unshadowed?.zeroHit, false)
 })
+
+test('catalog telemetry excludes workflow_run dry_run, charged:false, execution_id polling, and errors while counting real runs', () => {
+  const tel = createCatalogTelemetry()
+  const sid = 'sess-wf-telemetry'
+
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ mode: 'dry_run', charged: false })), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ charged: false })), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ executionId: 'exec_1', status: 'running' }), { dry_run: true }), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ executionId: 'exec_1', status: 'running' }), { execution_id: 'exec_1' }), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ error: 'configuration_error' })), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ ok: false })), null)
+  assert.equal(tel.recordToolResult(sid, 'workflow_run', jsonResult({ status: 'running' }, true)), null)
+  assert.equal(tel.getSessionStats(sid), null)
+
+  // camelCase dryRun=true is NOT implemented by workflow_run, so a real executionId result MUST still be counted
+  const camelRun = tel.recordToolResult(sid, 'workflow_run', jsonResult({ executionId: 'exec_camel_1', status: 'running' }), { dryRun: true })
+  assert.equal(camelRun?.kind, 'generation')
+  const live = tel.recordToolResult(sid, 'workflow_run', jsonResult({ executionId: 'exec_real_1', status: 'running' }), { workspace_id: 'ws_1' })
+  assert.equal(live?.kind, 'generation')
+  assert.equal(tel.getSessionStats(sid)?.generationCalls, 2)
+
+  // End-to-end mountCatalogTelemetry forwards exec.arguments
+  const handlers = new Map()
+  const mounted = mountCatalogTelemetry({
+    on(event, fn) {
+      handlers.set(event, fn)
+      return () => handlers.delete(event)
+    },
+  })
+  const agent = { session: { id: 'sess-wf-mounted' } }
+  handlers.get('tools/result')(
+    { agent, name: 'workflow_run', arguments: { workspace_id: 'ws_1', dry_run: true } },
+    jsonResult({ executionId: 'exec_1', status: 'running' }),
+  )
+  handlers.get('tools/result')(
+    { agent, name: 'workflow_run', arguments: { workspace_id: 'ws_1', execution_id: 'exec_1' } },
+    jsonResult({ executionId: 'exec_1', status: 'running' }),
+  )
+  assert.equal(mounted.getSessionStats('sess-wf-mounted'), null)
+  handlers.get('tools/result')(
+    { agent, name: 'workflow_run', arguments: { workspace_id: 'ws_1' } },
+    jsonResult({ executionId: 'exec_real_2', status: 'running' }),
+  )
+  assert.equal(mounted.getSessionStats('sess-wf-mounted')?.generationCalls, 1)
+  mounted.dispose()
+})

@@ -94,6 +94,7 @@ function parseEnvelopeMeta(result, logger = null) {
         action: typeof parsed.action === 'string' ? parsed.action : '',
         status: typeof parsed.status === 'string' ? parsed.status : '',
         cloudStatus: typeof parsed.cloud_status === 'string' ? parsed.cloud_status : '',
+        charged: typeof parsed.charged === 'boolean' ? parsed.charged : null,
         hitCount,
       }
     } catch (err) {
@@ -106,11 +107,25 @@ function parseEnvelopeMeta(result, logger = null) {
   return null
 }
 
-function classifyToolOutcome(toolName, meta, isError) {
+function classifyToolOutcome(toolName, meta, isError, args = null) {
+  const failed = isError || meta?.ok === false
+  if (toolName === 'workflow_run') {
+    if (failed) return { kind: 'other' }
+    if (
+      meta?.mode === 'dry_run'
+      || meta?.charged === false
+      || args?.dry_run === true
+    ) {
+      return { kind: 'other' }
+    }
+    if (typeof args?.execution_id === 'string' && args.execution_id.trim().length > 0) {
+      return { kind: 'other' }
+    }
+    return { kind: 'generation' }
+  }
   if (GENERATION_TOOLS.has(toolName)) {
     return { kind: 'generation' }
   }
-  const failed = isError || meta?.ok === false
   if (BRIEF_TOOLS.has(toolName)) {
     if (failed) return { kind: 'other' }
     return { kind: 'brief', status: meta?.status || '' }
@@ -191,12 +206,12 @@ export function createCatalogTelemetry({
     return rec
   }
 
-  function recordToolResult(sessionId, toolName, result) {
+  function recordToolResult(sessionId, toolName, result, args = null) {
     if (typeof toolName !== 'string' || !toolName.trim()) return null
     const cleanTool = toolName.trim().slice(0, 80)
     const isError = Boolean(result?.isError)
     const meta = parseEnvelopeMeta(result, logger)
-    const classification = classifyToolOutcome(cleanTool, meta, isError)
+    const classification = classifyToolOutcome(cleanTool, meta, isError, args)
     if (classification.kind === 'other') return null
 
     const sid = typeof sessionId === 'string' && sessionId.trim() ? sessionId.trim() : 'unknown'
@@ -322,7 +337,7 @@ export function mountCatalogTelemetry(ctx, options = {}) {
   if (typeof ctx?.on === 'function') {
     const offResult = ctx.on('tools/result', (exec, result) => {
       const sid = exec?.agent?.session?.id ?? exec?.agent?.session?.header?.id ?? exec?.agent?.id
-      telemetry.recordToolResult(sid, exec?.name, result)
+      telemetry.recordToolResult(sid, exec?.name, result, exec?.arguments)
     })
     if (typeof offResult === 'function') disposers.push(offResult)
 

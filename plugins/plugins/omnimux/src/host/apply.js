@@ -534,6 +534,14 @@ export function apply(ctx, config = {}) {
       args: exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {},
       sessionModelId: sessionModelPreference.get(exec?.agent?.session?.id)?.modelId ?? null,
     }),
+    evaluateWorkflowRunCost: async (exec) => {
+      const workflowSeam = typeof ctx.get === 'function' ? ctx.get('omnimux-workflow') : undefined
+      if (!workflowSeam || typeof workflowSeam.estimateRunCost !== 'function') {
+        throw new Error('omnimux-workflow cost estimator seam is unavailable')
+      }
+      const args = exec?.arguments && typeof exec.arguments === 'object' ? exec.arguments : {}
+      return workflowSeam.estimateRunCost(args, exec)
+    },
   })
   mountTweetWriter(ctx, {
     hub,

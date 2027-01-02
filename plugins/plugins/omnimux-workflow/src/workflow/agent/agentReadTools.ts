@@ -153,6 +153,186 @@ export function createWorkflowListTool(deps: WorkflowAgentDeps): AgentToolSpec {
   };
 }
 
+export interface WorkflowRunCostQuote {
+  status: 'exempt' | 'invalid' | 'free' | 'quoted' | 'unknown';
+  reason?: string;
+  workspaceId?: string;
+  workspaceName?: string;
+  executionMode?: 'full' | 'subset' | 'single';
+  totalNodes?: number;
+  mediaNodeCount?: number;
+  mediaUnitCount?: number;
+  billedMediaNodeCount?: number;
+  byokNodeCount?: number;
+  totalKnownPoints?: number;
+  unknownCostNodes?: string[];
+  priceStatus?: 'free' | 'quoted' | 'unknown' | 'byok';
+  items?: ReturnType<typeof estimateSubgraphCost>['items'];
+}
+
+export function createWorkflowRunCostEstimator(
+  deps: Pick<
+    WorkflowAgentDeps,
+    | 'store'
+    | 'executionManager'
+    | 'getActiveView'
+    | 'projectStore'
+    | 'sessionPageStore'
+    | 'resolveSessionWorkspaceDir'
+    | 'resolveProjectFile'
+    | 'resolveAssetsRoot'
+    | 'getCatalog'
+    | 'getExecutionCatalog'
+  >,
+) {
+  const { store, executionManager, getActiveView } = deps;
+  return async function estimateRunCost(
+    args: Record<string, unknown>,
+    exec?: unknown,
+  ): Promise<WorkflowRunCostQuote> {
+    const safeArgs = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    if (safeArgs.dry_run === true) {
+      return { status: 'exempt', reason: 'dry-run' };
+    }
+    if (safeArgs.execution_id !== undefined) {
+      return { status: 'exempt', reason: 'execution-id' };
+    }
+    if (safeArgs.max_parallel !== undefined && !isValidMaxParallel(safeArgs.max_parallel)) {
+      return { status: 'invalid', reason: 'invalid-max-parallel' };
+    }
+
+    const workspaceId = readString(safeArgs, 'workspace_id');
+    const workspaceName = readString(safeArgs, 'workspace_name');
+    const sessionContext = extractSessionContext(exec);
+    const resolved = resolveWorkspace(store, workspaceId, workspaceName, {
+      getActiveView,
+      projectStore: deps.projectStore,
+      sessionPageStore: deps.sessionPageStore,
+      resolveSessionWorkspaceDir: deps.resolveSessionWorkspaceDir,
+      sessionContext,
+    });
+    if ('error' in resolved) {
+      return { status: 'invalid', reason: 'workspace-unresolved' };
+    }
+    const workspace = resolved.snapshot;
+
+    let mode: 'full' | 'subset' | 'single';
+    let selected;
+    try {
+      mode = toExecutionMode(safeArgs.mode);
+      const nodeIds = normalizeNodeIds(safeArgs.node_ids);
+      selected = resolveExecutionSubgraph({
+        nodes: workspace.nodes,
+        edges: workspace.edges,
+        executionMode: mode,
+        nodeIds,
+      });
+    } catch (error) {
+      console.debug('[workflow_run:cost-guard] invalid subgraph or mode:', error instanceof Error ? error.message : String(error));
+      return { status: 'invalid', reason: 'invalid-subgraph-or-empty' };
+    }
+    if (selected.nodes.length === 0) {
+      return { status: 'invalid', reason: 'invalid-subgraph-or-empty' };
+    }
+
+    const readCatalog = deps.getExecutionCatalog ?? deps.getCatalog;
+    let loadedCatalog: CapabilityCatalog | null = null;
+    const cachedReadCatalog = readCatalog
+      ? async () => {
+        if (!loadedCatalog) {
+          loadedCatalog = (await readCatalog()) as CapabilityCatalog | null;
+        }
+        return loadedCatalog;
+      }
+      : undefined;
+
+    const { subgraph, readiness, sourceGraph } = await prepareExecutionAdmission(
+      workspace.id,
+      workspace,
+      selected,
+      mode,
+      executionManager,
+      cachedReadCatalog,
+      deps.resolveProjectFile,
+    );
+    if (readiness) {
+      return { status: 'invalid', reason: 'configuration-error' };
+    }
+    if (
+      subgraphContainsMediaGenerate(subgraph.nodes as Array<{ type?: string; data?: Record<string, unknown> }>)
+      && !store.resolveProjectRoot(workspace.id)
+      && !deps.resolveAssetsRoot?.(workspace.id)
+    ) {
+      return { status: 'invalid', reason: 'project-required' };
+    }
+
+    let catalogForEstimate = loadedCatalog ?? (sourceGraph as { catalog?: CapabilityCatalog | null }).catalog ?? null;
+    if (!catalogForEstimate && cachedReadCatalog) {
+      catalogForEstimate = await cachedReadCatalog().catch((err) => {
+        console.warn('[workflow_run:cost-guard] failed to load catalog:', err instanceof Error ? err.message : String(err));
+        return null;
+      });
+    }
+    const costEstimate = estimateSubgraphCost(
+      subgraph.nodes as Array<{ id: string; type?: string; data?: Record<string, unknown> }>,
+      catalogForEstimate,
+    );
+    if (costEstimate.items.length === 0) {
+      return {
+        status: 'free',
+        workspaceId: workspace.id,
+        workspaceName: workspace.name,
+        executionMode: mode,
+        totalNodes: subgraph.nodes.length,
+        mediaNodeCount: 0,
+        mediaUnitCount: 0,
+        billedMediaNodeCount: 0,
+        byokNodeCount: 0,
+        totalKnownPoints: 0,
+        unknownCostNodes: [],
+        priceStatus: 'free',
+        items: [],
+      };
+    }
+
+    const nodesById = new Map(
+      (subgraph.nodes as Array<{ id: string; type?: string; data?: Record<string, unknown> }>).map((n) => [n.id, n]),
+    );
+    let mediaUnitCount = 0;
+    for (const item of costEstimate.items) {
+      if (item.type === 'image') {
+        const node = nodesById.get(item.nodeId);
+        const params = node ? readCanvasParams(node) : {};
+        const rawN = Number(params.n ?? node?.data?.n);
+        mediaUnitCount += Number.isFinite(rawN) && rawN > 1 ? Math.floor(rawN) : 1;
+      } else {
+        mediaUnitCount += 1;
+      }
+    }
+    const byokNodeCount = costEstimate.items.filter((i) => i.priceStatus === 'byok').length;
+    const billedMediaNodeCount = costEstimate.items.length - byokNodeCount;
+    const priceStatus = costEstimate.unknownCostNodes.length > 0
+      ? 'unknown'
+      : (billedMediaNodeCount === 0 ? 'byok' : 'quoted');
+
+    return {
+      status: priceStatus === 'unknown' ? 'unknown' : 'quoted',
+      workspaceId: workspace.id,
+      workspaceName: workspace.name,
+      executionMode: mode,
+      totalNodes: subgraph.nodes.length,
+      mediaNodeCount: costEstimate.items.length,
+      mediaUnitCount,
+      billedMediaNodeCount,
+      byokNodeCount,
+      totalKnownPoints: costEstimate.totalKnownPoints,
+      unknownCostNodes: costEstimate.unknownCostNodes,
+      priceStatus,
+      items: costEstimate.items,
+    };
+  };
+}
+
 export function createWorkflowRunTool(deps: WorkflowAgentDeps): AgentToolSpec {
   const { store, executionManager, mediaDir, getActiveView } = deps;
   async function report(executionId: string, workspace: CanvasWorkspaceSnapshot, args: Record<string, unknown>) {
