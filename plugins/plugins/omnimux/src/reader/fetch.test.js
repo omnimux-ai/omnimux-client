@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { OmnimuxError } from '../errors/omnimux-error.js'
-import { READER_GROUP, READER_UNAVAILABLE_MESSAGE, resolveReaderBaseUrl } from './client.js'
+import { DEFAULT_READER_TIMEOUT_MS, READER_GROUP, READER_MODEL, READER_UNAVAILABLE_MESSAGE, resolveReaderBaseUrl } from './client.js'
 import { clipPageContent, fetchPage, normalizePageUrl } from './fetch.js'
 
 describe('normalizePageUrl', () => {
@@ -74,13 +74,15 @@ describe('fetchPage', () => {
     assert.equal(seen.url, 'https://api.omnimux.ai/v1/reader')
     assert.equal(seen.init.method, 'POST')
     assert.equal(READER_GROUP, 'data-reader')
+    assert.equal(READER_MODEL, 'web-reader-v1')
+    assert.equal(DEFAULT_READER_TIMEOUT_MS, 30_000)
     assert.equal(seen.init.headers['X-Omnimux-Group'], 'data-reader')
-    assert.equal(JSON.parse(String(seen.init.body)).model, 'jina-reader-v1')
+    assert.equal(JSON.parse(String(seen.init.body)).model, 'web-reader-v1')
     assert.equal(JSON.parse(String(seen.init.body)).url, 'https://example.com/')
     assert.match(String(seen.init.headers.authorization), /^Bearer sk-test$/)
     assert.deepEqual(result, {
       mode: 'live',
-      model: 'jina-reader-v1',
+      model: 'web-reader-v1',
       url: 'https://example.com/',
       title: 'Example Domain',
       pageContent: markdown,
