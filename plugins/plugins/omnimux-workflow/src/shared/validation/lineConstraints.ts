@@ -86,7 +86,7 @@ export function effectiveVideoOperations(group: CatalogChannelGroupDto | undefin
 
 export interface EffectiveImageGroupSelection {
   model: CatalogModelDto;
-  group: CatalogChannelGroupDto;
+  group?: CatalogChannelGroupDto;
 }
 
 export function hasEffectiveImageOperations(group: CatalogChannelGroupDto): boolean {
@@ -106,6 +106,7 @@ export function effectiveImageOperations(group: CatalogChannelGroupDto | undefin
  * Resolve the active official image group when it declares `effectiveOperations`.
  * Unlike video, omitting `routing` falls back to the gateway default line, and an
  * undeclared compat group returns null so callers keep the un-narrowed model contract.
+ * Invalid versions, conflicting selectors, or excluded defaults fail closed (`{ model }`).
  */
 export function resolveEffectiveImageGroup(
   catalog: CapabilityCatalog | null | undefined,
@@ -116,16 +117,25 @@ export function resolveEffectiveImageGroup(
   if (!id) return null;
   const model = Array.isArray(catalog?.models)
     ? catalog.models.find(row => row.id === id || row.aliases?.includes(id)) : undefined;
-  const { requestedGroups, sourceType } = readChannelRouting(routing, inlineGroup);
+  const { requestedGroups, pinnedGroup, allowedGroups, sourceType } = readChannelRouting(routing, inlineGroup);
   if (!model || sourceType === 'byok'
     || (requestedGroups.length > 0 && requestedGroups.every(group => isByokGroup(group)))) return null;
   if (model.effectiveImageVersion === undefined) return null;
-  if (model.visible === false || model.selectable === false) return null;
+  if (model.visible === false || model.selectable === false) return { model };
+  if (model.effectiveImageVersion === 'invalid') return { model };
+  if (
+    requestedGroups.length > 1
+    || (pinnedGroup && allowedGroups.length > 0 && !allowedGroups.some(g => g.toLowerCase() === pinnedGroup.toLowerCase()))
+  ) {
+    return { model };
+  }
   const available = (model.channelGroups ?? []).filter(candidate => isChannelGroupAvailable(candidate) && !isByokGroup(candidate));
   const selected = requestedGroups.length > 0
     ? findSelectedChannelGroup(available, routing, inlineGroup, true)
     : findDefaultChannelGroup(available);
-  if (!selected || !groupMatchesEffectiveImageVersion(selected, model.effectiveImageVersion)) return null;
+  if (!selected) return available.length > 0 || requestedGroups.length > 0 ? { model } : null;
+  if (selected.effectiveOperations === undefined) return null;
+  if (!groupMatchesEffectiveImageVersion(selected, model.effectiveImageVersion)) return { model };
   return { model, group: selected };
 }
 
@@ -563,7 +573,7 @@ export function narrowCatalogByRouting<C>(
   }
   const managedImage = resolveEffectiveImageGroup(catalog as unknown as CapabilityCatalog, modelId, routing);
   if (managedImage) {
-    const operations = effectiveImageOperations(managedImage.group);
+    const operations = managedImage.group ? effectiveImageOperations(managedImage.group) : [];
     const projectedModel = { ...managedImage.model, parameters: {}, operations, effectiveImageProjection: true };
     return {
       ...catalogRecord,

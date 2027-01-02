@@ -208,11 +208,22 @@ function toLocalOperation(gatewayOperation, localModel, profiles, family, option
     .filter(Boolean)
   const parameters = localParameterDefinitions(gatewayOperation.parameters, options.effective === true)
   let resolutionDerivedFromOutputSizes = false
-  if ((!options.effective || family === 'image') && !parameters.resolution) {
+  if (!options.effective && !parameters.resolution) {
     const resolution = resolutionFromOutputSizes(output.sizes, parameters.size?.defaultValue)
     if (resolution) {
       parameters.resolution = resolution
       resolutionDerivedFromOutputSizes = true
+    }
+  } else if (options.effective && family === 'image' && !parameters.resolution) {
+    // Only derive semantic K-tiers (1K/1.5K/2K/4K/8K) on effective image variants;
+    // never synthesize a fake 1K parameter from pixel size lists.
+    const sizes = stringList(output.sizes).map((value) => value.trim())
+    if (sizes.length > 0 && sizes.every((value) => /^\d+(?:\.\d+)?k$/i.test(value))) {
+      const resolution = resolutionFromOutputSizes(sizes, parameters.size?.defaultValue)
+      if (resolution) {
+        parameters.resolution = resolution
+        resolutionDerivedFromOutputSizes = true
+      }
     }
   }
   const localModelParameters = localModel?.parameters && typeof localModel.parameters === 'object'

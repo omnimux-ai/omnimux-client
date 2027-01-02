@@ -770,7 +770,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
   );
 
   // Reconcile persisted image params when implicit op transitions (e.g. connecting
-  // a reference image switches T2I -> I2I) drop previously valid values like "auto".
+  // a reference image switches T2I -> I2I) drop previously valid values or change casing.
   useEffect(() => {
     if (materialType !== 'image' || !managedImage?.group || !imageEffectiveParams) return;
     const liveState = useCanvasStore.getState();
@@ -778,15 +778,21 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
     const liveNode = liveState.nodes.find((node) => node.id === nodeId);
     if (liveNode && liveNode.data.params !== params) return;
     const patch: Record<string, unknown> = {};
-    for (const field of ['aspectRatio', 'resolution'] as const) {
-      const options = imageEffectiveParams.schema[field]?.options;
+    for (const field of ['aspectRatio', 'resolution', 'quality', 'background', 'outputFormat'] as const) {
+      const def = imageEffectiveParams.schema[field];
+      const options = def?.options;
       const saved = params[field];
       const nextVal = imageEffectiveParams[field];
-      if (
-        typeof saved === 'string' && saved.trim()
-        && Array.isArray(options) && options.length > 0
-        && !options.some((opt) => opt.value === saved)
-        && typeof nextVal === 'string' && nextVal.trim()
+      if (typeof saved !== 'string' || !saved.trim() || !Array.isArray(options) || options.length === 0) continue;
+      const caseInsensitive = Boolean((def as { caseInsensitive?: boolean } | undefined)?.caseInsensitive);
+      const matched = options.find((opt) =>
+        caseInsensitive ? opt.value.toLowerCase() === saved.toLowerCase() : opt.value === saved);
+      if (matched) {
+        if (matched.value !== saved) patch[field] = matched.value;
+      } else if (
+        typeof nextVal === 'string' && nextVal.trim()
+        && nextVal !== saved
+        && options.some((opt) => opt.value === nextVal)
       ) {
         patch[field] = nextVal;
       }
@@ -900,11 +906,17 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         const targetCatalogModel = activeCatalog?.models?.find(
           (row) => row.id === newModelId || row.aliases?.includes(newModelId),
         ) ?? newModelItem;
+        const resolvedOpId = nextOperation ?? (newModelId === params.model
+          ? effectiveOperationId
+          : resolveInputAssignment({
+            catalog: activeCatalog, modelId: newModelId, fingerprint, outputType: outputTypeForCompat,
+            preferredOperationId, slotBindings: nodeData.slotBindings, ignoredEdgeIds: nodeData.slotStandbyEdgeIds,
+          }).operationId);
         const contract = buildChannelContract(
           newModelId,
           matchedGroup,
           undefined,
-          deriveChannelBaseConstraints(targetCatalogModel, nextOperation, matchedGroup),
+          deriveChannelBaseConstraints(targetCatalogModel, resolvedOpId, matchedGroup),
         );
         nextParams = reconcileParamsWithContract(nextParams, contract).nextParams;
       }
@@ -917,7 +929,7 @@ const GenerationConfigPanel: React.FC<ConfigPanelProps> = ({
         toast.error(error instanceof Error ? error.message : t('panel.preferenceSaveFailed'));
       });
     },
-    [filteredModels.options, activeCatalog, materialType, onUpdateNodeData, params, upstreamSnapshots, localPrompt, fingerprint, outputTypeForCompat, preferredOperationId, t, parameterSelections, modelItem, effectiveRuntimeSettings, nodeData.slotBindings, nodeData.slotStandbyEdgeIds, commitManagedVideoSelection],
+    [filteredModels.options, activeCatalog, materialType, onUpdateNodeData, params, upstreamSnapshots, localPrompt, fingerprint, outputTypeForCompat, preferredOperationId, effectiveOperationId, t, parameterSelections, modelItem, effectiveRuntimeSettings, nodeData.slotBindings, nodeData.slotStandbyEdgeIds, commitManagedVideoSelection],
   );
 
   const isMusicOperation = opsState.selectedOperationId === 'text_to_music';

@@ -444,12 +444,14 @@ export function projectChannelGroups(modelId, snapshot, model) {
     : (effectiveImageVer !== undefined ? (model?.effectiveImageOperations ?? {}) : {});
   const supportedGroups = effectiveVideoVer !== undefined
     ? new Set(Object.keys(operationsByGroup).filter((group) => operationsByGroup[group].length > 0))
-    : effectiveImageVer !== undefined
-      ? new Set(
-        (findSnapshotModel(snapshot, model?.id ?? modelId)?.enableGroups ?? []).filter((group) =>
-          !(Object.hasOwn(operationsByGroup, group) && operationsByGroup[group].length === 0)),
-      )
-      : undefined;
+    : effectiveImageVer === 'invalid'
+      ? new Set()
+      : effectiveImageVer !== undefined
+        ? new Set(
+          (findSnapshotModel(snapshot, model?.id ?? modelId)?.enableGroups ?? []).filter((group) =>
+            !(Object.hasOwn(operationsByGroup, group) && operationsByGroup[group].length === 0)),
+        )
+        : undefined;
   const groups = getModelChannelGroups(modelId, snapshot, supportedGroups);
   return groups.map((group) => {
     const wireGroup = group.wireGroup || group.id;

@@ -100,15 +100,21 @@ export function buildCanvasErrorLineSwitchPatch(
     model: model.id,
     routing: baseRouting,
   };
+  const hasActiveSlotBinding = args.nodeData.slotBindings && typeof args.nodeData.slotBindings === 'object'
+    ? Object.values(args.nodeData.slotBindings).some((items) =>
+      Array.isArray(items) && items.some((occupant) => occupant && occupant.use !== 'inactive'))
+    : false;
+  const resolvedOperation = typeof currentParams.operation === 'string' && currentParams.operation.trim()
+    ? currentParams.operation.trim()
+    : args.nodeData.materialType === 'image'
+      ? (args.nodeData.executionErrorDetail?.operation?.trim()
+        || (hasActiveSlotBinding ? 'image_to_image' : 'text_to_image'))
+      : undefined;
   const contract = buildChannelContract(
     model.id,
     targetGroup,
     undefined,
-    deriveChannelBaseConstraints(
-      model,
-      typeof currentParams.operation === 'string' ? currentParams.operation : undefined,
-      targetGroup,
-    ),
+    deriveChannelBaseConstraints(model, resolvedOperation, targetGroup),
   );
   const reconciled = reconcileParamsWithContract(nextParams, contract).nextParams;
 

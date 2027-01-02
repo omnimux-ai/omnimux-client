@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { after, describe, it } from 'node:test'
 import { buildSync } from 'esbuild'
 import { narrowCatalogByRouting, resolveEffectiveImageGroup } from './lineConstraints.ts'
-import { resolveCanvasSubmission } from '../../workflow/seam/submitGuard.ts'
+import { resolveCanvasSubmission, resolveExecutorSubmission } from '../../workflow/seam/submitGuard.ts'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tempDir = mkdtempSync(join(tmpdir(), 'omnimux-effective-image-'))
@@ -262,5 +262,74 @@ describe('workflow effective_image narrowing and reconciliation', () => {
       dest: '/tmp/out.png',
     }, catalog)
     assert.equal(ok.aspectRatio, '1:1')
+  })
+
+  it('invalid effectiveImageVersion and conflicting/multi-group selectors fail closed', () => {
+    const catalog = makeCatalog()
+    const invalidCatalog = structuredClone(catalog)
+    invalidCatalog.models[0].effectiveImageVersion = 'invalid'
+    const invalidSel = resolveEffectiveImageGroup(invalidCatalog, 'gpt-image-2.6', undefined)
+    assert.ok(invalidSel && !invalidSel.group)
+    const invalidNarrow = narrowCatalogByRouting(invalidCatalog, 'gpt-image-2.6', undefined)
+    assert.deepEqual(invalidNarrow.models[0].operations, [])
+
+    const multiSel = resolveEffectiveImageGroup(catalog, 'gpt-image-2.6', { allowedGroups: ['default', 'gpt-image-2.6-eco'] })
+    assert.ok(multiSel && !multiSel.group)
+    assert.throws(() => resolveExecutorSubmission({
+      capability: 'image',
+      model: 'gpt-image-2.6',
+      prompt: 'edit',
+      allowedGroups: ['default', 'gpt-image-2.6-eco'],
+      dest: '/tmp/out.png',
+    }, catalog), /line_selection_required|请选择当前可用的生成线路/)
+  })
+
+  it('switchLinePlan infers implicit image_to_image from active slotBindings when operation is omitted', () => {
+    const catalog = makeCatalog()
+    const switched = buildCanvasErrorLineSwitchPatch({
+      catalog,
+      targetGroupId: 'gpt-image-2.6-eco',
+      nodeData: {
+        materialType: 'image',
+        status: 'failed',
+        slotBindings: {
+          reference_image: [{ edgeId: 'e1', sourceNodeId: 'n1', use: 'active' }],
+        },
+        params: {
+          model: 'gpt-image-2.6',
+          aspectRatio: 'auto',
+          resolution: '4K',
+          routing: { strategy: 'auto', allowedGroups: ['default'] },
+        },
+      },
+    })
+    assert.equal(switched?.params.aspectRatio, '1:1')
+    assert.equal(switched?.params.resolution, '2K')
+  })
+
+  it('resolveExecutorSubmission narrows image catalog before inferring omitted operation', () => {
+    const catalog = makeCatalog()
+    catalog.models[0].channelGroups[1].effectiveOperations = [
+      catalog.models[0].channelGroups[1].effectiveOperations[0], // text_to_image only
+    ]
+    const ref = {
+      type: 'image',
+      role: 'reference',
+      targetSlot: 'reference_image',
+      pathOrUrl: 'https://media.example.test/ref.png',
+      sourceNodeId: 'img-1',
+      edgeId: 'e-1',
+      mimeType: 'image/png',
+      sizeBytes: 128,
+    }
+    assert.throws(() => resolveExecutorSubmission({
+      capability: 'image',
+      model: 'gpt-image-2.6',
+      prompt: 'edit',
+      aspectRatio: '1:1',
+      allowedGroups: ['gpt-image-2.6-eco'],
+      references: [ref],
+      dest: '/tmp/out.png',
+    }, catalog), /role_conflict|operation_incompatible|operation-not-allowed|不存在|不支持|无法/)
   })
 })

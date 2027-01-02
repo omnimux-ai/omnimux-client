@@ -44,12 +44,21 @@ function submissionModel(req: SubmitRequest, catalog: CapabilityCatalog) {
 }
 
 /** Only the executor may resolve an omitted operation using the shared canvas policy. */
-export function resolveExecutorSubmission(req: SubmitRequest, catalog: CapabilityCatalog, options: SubmissionValidationOptions = {}): SubmitRequest {
-  if (req.operation !== undefined) return resolveCanvasSubmission(req, catalog, options);
+export function resolveExecutorSubmission(req: SubmitRequest, inputCatalog: CapabilityCatalog, options: SubmissionValidationOptions = {}): SubmitRequest {
+  if (req.operation !== undefined) return resolveCanvasSubmission(req, inputCatalog, options);
   const requestedModel = typeof req.model === 'string' ? req.model.trim() : '';
-  if (req.capability === 'video' && resolveEffectiveVideoGroup(catalog, requestedModel || catalog.defaults?.video, req)) {
+  if (req.capability === 'video' && resolveEffectiveVideoGroup(inputCatalog, requestedModel || inputCatalog.defaults?.video, req)) {
     throw new SeamGatewayError('operation-required', '请选择生成方式后再提交');
   }
+  const managedImage = req.capability === 'image'
+    ? resolveEffectiveImageGroup(inputCatalog, requestedModel || inputCatalog.defaults?.image, req)
+    : null;
+  if (managedImage && !managedImage.group) {
+    throw new SeamGatewayError('line_selection_required', '请选择当前可用的生成线路');
+  }
+  const catalog = managedImage
+    ? narrowCatalogByRouting(inputCatalog, requestedModel || inputCatalog.defaults?.image, req, { ...req }) ?? inputCatalog
+    : inputCatalog;
   const model = submissionModel(req, catalog);
   const state = buildEffectiveOpsUiState({
     catalog, modelId: model.id, outputType: req.capability, fingerprint: submissionFingerprint(req),
@@ -58,7 +67,7 @@ export function resolveExecutorSubmission(req: SubmitRequest, catalog: Capabilit
   if (state.blockGenerate || !state.selectedOperationId) {
     throw new SeamGatewayError(state.reasonCode ?? 'operation-required', state.reasonMessage ?? '请选择生成方式');
   }
-  return resolveCanvasSubmission({ ...req, model: model.id, operation: state.selectedOperationId }, catalog, options);
+  return resolveCanvasSubmission({ ...req, model: model.id, operation: state.selectedOperationId }, inputCatalog, options);
 }
 
 /** SubmitGuard: accepting connections is not sufficient to submit a new task. */
@@ -77,6 +86,7 @@ export function resolveCanvasSubmission(req: SubmitRequest, inputCatalog: Capabi
   const required = variant && requiredEffectiveVideoParameter(variant, defaultedParams);
   if (required) throw new SeamGatewayError('parameter_required', `请设置参数「${formatRequiredParameterLabel(required)}」`);
   const managedImage = req.capability === 'image' ? resolveEffectiveImageGroup(inputCatalog, modelId, req) : null;
+  if (managedImage && !managedImage.group) throw new SeamGatewayError('line_selection_required', '请选择当前可用的生成线路');
   const catalog = managed
     ? narrowCatalogByRouting(inputCatalog, modelId, req, { ...params, operation: variant?.id }) ?? inputCatalog
     : managedImage

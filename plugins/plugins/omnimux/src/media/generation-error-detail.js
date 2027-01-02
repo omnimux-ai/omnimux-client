@@ -197,10 +197,13 @@ function groupSupportsOperation(contractModel, groupRow, targetOperation) {
     return true
   }
   if (entries.some((op) => op.id === targetOperation)) return true
+  const effectiveMap = asRecord(contractModel?.effectiveVideoOperations)
+    || asRecord(contractModel?.effectiveImageOperations)
+  const wireKey = readText(groupRow?.wireGroup) || readText(groupRow?.id)
   const hasExplicitGroupFilter = Boolean(
     asRecord(groupRow?.constraints)?.operations !== undefined
     || asRecord(contractModel?.effectiveVideoOperations)
-    || asRecord(contractModel?.effectiveImageOperations),
+    || (effectiveMap && wireKey && Object.hasOwn(effectiveMap, wireKey)),
   )
   return !hasExplicitGroupFilter && entries.length === 0
 }

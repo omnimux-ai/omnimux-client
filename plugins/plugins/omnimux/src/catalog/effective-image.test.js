@@ -222,4 +222,117 @@ test('guardSubmit enforces per-group effective_image params while preserving def
     assets: [refAsset],
   }, { index: t2iRuntime.index, snapshot: t2iSnap, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
   assert.equal(t2iReject.ok, false)
+
+  // Multi-group allowedGroups validates against every declared group (no bypass via default)
+  const multiReject = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'image_to_image',
+    allowedGroups: ['default', 'gpt-image-2.6-eco'],
+    prompt: 'edit',
+    aspectRatio: 'auto',
+    assets: [refAsset],
+  }, { index: runtime.index, snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(multiReject.ok, false)
+  assert.equal(multiReject.details?.field, 'aspectRatio')
+
+  // Conflicting group selectors fail closed
+  const conflictGroup = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'image_to_image',
+    group: 'default',
+    allowedGroups: ['gpt-image-2.6-eco'],
+    prompt: 'edit',
+    aspectRatio: 'auto',
+    assets: [refAsset],
+  }, { index: runtime.index, snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(conflictGroup.ok, false)
+  assert.equal(conflictGroup.details?.reason, 'effective_image_group_unavailable')
+
+  const conflictInline = guardSubmit({
+    model: 'gpt-image-2.6@default',
+    operation: 'image_to_image',
+    group: 'gpt-image-2.6-eco',
+    prompt: 'edit',
+    aspectRatio: 'auto',
+    assets: [refAsset],
+  }, { index: runtime.index, snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(conflictInline.ok, false)
+  assert.ok(['unknown_model', 'operation_incompatible'].includes(conflictInline.code))
+
+  // Excluded explicit default_group fails closed when group is omitted
+  const emptyDefPayload = buildPayload({ includeEmptyGroup: true })
+  const emptyDefSnap = normalizePricingPayload(emptyDefPayload).snapshot
+  const emptyDefRuntime = getRuntimeContractIndex({ snapshot: emptyDefSnap })
+  const emptyDefReject = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'text_to_image',
+    prompt: 'landscape',
+  }, { index: emptyDefRuntime.index, snapshot: emptyDefSnap, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(emptyDefReject.ok, false)
+  assert.equal(emptyDefReject.details?.reason, 'effective_image_group_unavailable')
+})
+
+test('malformed effective_image groups and index/snapshot version drift fail closed', () => {
+  const missingGroups = buildPayload()
+  missingGroups.data[0].effective_image = { version: 'validver12345678' }
+  const normalized = normalizePricingPayload(missingGroups)
+  assert.equal(normalized.issues.some((i) => i.code === 'invalid-effective-image'), true)
+  const badModel = normalized.snapshot.models.find((m) => m.id === 'gpt-image-2.6')
+  assert.equal(badModel.effectiveImage.version, 'invalid')
+
+  const badRuntime = getRuntimeContractIndex({ snapshot: normalized.snapshot })
+  const runtimeModel = badRuntime.index.get('gpt-image-2.6')
+  assert.deepEqual(projectChannelGroups('gpt-image-2.6', normalized.snapshot, runtimeModel), [])
+
+  const badGuard = guardSubmit({
+    model: 'gpt-image-2.6',
+    operation: 'text_to_image',
+    prompt: 'landscape',
+  }, { index: badRuntime.index, snapshot: normalized.snapshot, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(badGuard.ok, false)
+  assert.equal(badGuard.details?.reason, 'effective_image_group_unavailable')
+
+  const { snapshot: snapA } = normalizePricingPayload(buildPayload())
+  const runtimeA = getRuntimeContractIndex({ snapshot: snapA })
+  const driftPayload = buildPayload()
+  driftPayload.data[0].effective_image.version = 'different0000000'
+  const { snapshot: snapB } = normalizePricingPayload(driftPayload)
+  const driftGuard = guardSubmit({
+    model: 'gpt-image-2.6',
+    group: 'default',
+    operation: 'text_to_image',
+    prompt: 'landscape',
+  }, { index: runtimeA.index, snapshot: snapB, seam: 'imageGenerate', capability: 'image', outputType: 'image' })
+  assert.equal(driftGuard.ok, false)
+  assert.equal(driftGuard.details?.reason, 'effective_image_group_unavailable')
+})
+
+test('effective_image derives semantic K-tier resolution from output.sizes but never synthesizes 1K from pixel lists', () => {
+  const payload = buildPayload()
+  payload.data[0].effective_image.groups.default = [
+    {
+      id: 'text_to_image',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }],
+      parameters: [{ name: 'aspect_ratio', type: 'enum', enum: PIXEL_ENUM, default: '1:1' }],
+      output: { type: 'image', sizes: ['1024x1024', '1536x1024'] },
+    },
+  ]
+  payload.data[0].effective_image.groups['gpt-image-2.6-eco'] = [
+    {
+      id: 'text_to_image',
+      executable: true,
+      inputs: [{ slot: 'prompt', type: 'text', required: true }],
+      parameters: [{ name: 'aspect_ratio', type: 'enum', enum: PIXEL_ENUM, default: '1:1' }],
+      output: { type: 'image', sizes: ['1K', '2K'] },
+    },
+  ]
+  const { snapshot } = normalizePricingPayload(payload)
+  const runtime = getRuntimeContractIndex({ snapshot })
+  const model = runtime.index.get('gpt-image-2.6')
+  assert.equal(model.effectiveImageOperations.default[0].parameters.resolution, undefined)
+  assert.deepEqual(
+    model.effectiveImageOperations['gpt-image-2.6-eco'][0].parameters.resolution.options.map((o) => o.value),
+    ['1K', '2K'],
+  )
 })
