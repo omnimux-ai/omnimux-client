@@ -32,6 +32,7 @@ const fixture = vi.hoisted(() => ({
   failureReportFile: vi.fn(async (): Promise<string | undefined> => undefined),
   dragResource: vi.fn(async (_address: string, _signal: AbortSignal): Promise<null> => null),
   inspectQuit: vi.fn((): Promise<{ activeTasks: boolean, scheduledTasks: boolean }> | undefined => undefined),
+  setPowerSuspended: vi.fn(),
   saveStartupTimeout: vi.fn(),
   saveAppIcon: vi.fn(),
   dockIcon: vi.fn(),
@@ -90,6 +91,7 @@ vi.mock('../src/desktop-runtime.ts', async () => { const { NextProfiles } = awai
   failureReportFile = fixture.failureReportFile
   dragResource = fixture.dragResource
   inspectQuit = fixture.inspectQuit
+  setPowerSuspended = fixture.setPowerSuspended
   saveStartupTimeout = fixture.saveStartupTimeout
   saveAppIcon(value: unknown) {
     if (value !== 'default') throw new Error('Invalid app icon')
@@ -3068,6 +3070,27 @@ it.each(['darwin', 'win32'] as const)('quits without asking when %s ends the ses
     app.quit()
     await vi.waitFor(() => expect(fixture.close).toHaveBeenCalledOnce())
     expect(dialog.showMessageBox).toHaveBeenCalledTimes(platformName === 'win32' ? 0 : 1)
+  } finally {
+    Object.defineProperty(process, 'platform', platform)
+    vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })
+  }
+})
+
+it('forwards powerMonitor suspend and resume transitions to the runtime', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'next-power-state-'))
+  vi.stubEnv('DSH_DESKTOP_NEXT_HOME', home)
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+  try {
+    fixture.setPowerSuspended.mockClear()
+    const { app, powerMonitor } = await launchForQuit('darwin', { activeTasks: false, scheduledTasks: false })
+    powerMonitor.emit('suspend')
+    powerMonitor.emit('resume')
+    expect(fixture.setPowerSuspended.mock.calls).toEqual([[true], [false]])
+    app.quit()
+    await vi.waitFor(() => expect(fixture.close).toHaveBeenCalledOnce())
+    powerMonitor.emit('suspend')
+    powerMonitor.emit('resume')
+    expect(fixture.setPowerSuspended.mock.calls).toEqual([[true], [false]])
   } finally {
     Object.defineProperty(process, 'platform', platform)
     vi.unstubAllEnvs(); rmSync(home, { recursive: true, force: true })

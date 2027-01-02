@@ -829,6 +829,8 @@ async function main(): Promise<void> {
   const hostPrep = prepareHostEnvironment()
   // The macOS and Linux power-off notification arrives before the terminate request.
   if (process.platform !== 'win32') powerMonitor.on('shutdown', () => { shutdown.setSessionEnding(true) })
+  powerMonitor.on('suspend', () => { if (!shutdown.isQuitting()) runtime.setPowerSuspended(true) })
+  powerMonitor.on('resume', () => { if (!shutdown.isQuitting()) runtime.setPowerSuspended(false) })
   rendererEvidence.start()
   let inputRevision = 0
   let inputBlocked = false
