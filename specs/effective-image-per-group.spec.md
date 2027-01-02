@@ -35,7 +35,16 @@
 
 - 输入范围：`effective_image` 缺失/非法 `groups` 或 `version: 'invalid'`、索引与快照 `effectiveImage.version` 漂移、多组 `allowedGroups`、冲突的 `group`/`allowedGroups`/`@group` 选择器、被排除的显式 `default_group`、像素与语义 K 档 `output.sizes`，以及省略 `params.operation` 但存在活跃 `slotBindings` 的隐式 `image_to_image` 节点。
 - 性质：畸形契约、版本漂移、冲突选择器与被排除的显式 `default_group` 均须 fail-closed 不回退宽泛 `contract`；多组 `allowedGroups` 须逐一校验所有已声明分组；`effective: true` 下仅语义 K 档 `output.sizes` 推导 `resolution`；切线路与 `resolveExecutorSubmission` 须基于窄化后的操作集与隐式 `image_to_image` 执行参数自愈与拒收。
-- 属性用例：`plugins/plugins/omnimux/src/catalog/effective-image.test.js`、`plugins/plugins/omnimux-workflow/src/shared/validation/effectiveImage.test.mjs`
-- 撤回后失败：在提交 `39a1091ab`（修复前）上，`projectChannelGroups` 与 `guardSubmit` 会对缺失 `groups` / `version: 'invalid'` / 版本漂移及多组 `allowedGroups` 回退到宽泛模型契约放行 `aspectRatio: 'auto'`，像素 `output.sizes` 会误合成 `resolution: '1K'`，且 `switchLinePlan` 会回退 `effectiveOps[0]` 漏掉隐式图生图自愈（独立审查 `REQUEST_CHANGES` 复现）。
-- 恢复后通过：应用提交 `61cee485d` 后，实跑 `node --test plugins/plugins/omnimux/src/catalog/effective-image.test.js`（5/5 PASS）、`node --import ./test-setup.mjs --test src/shared/validation/effectiveImage.test.mjs`（7/7 PASS）、`omnimux` 全量测试与 `omnimux-workflow` 全量测试（4680/4680 PASS），均退出码 0。
-- 边界备注：`ConfigPanel` 隐式操作参数自愈 `useEffect` 与 `effectiveImageVersion` 全链路透传的边界由代码审阅与真实浏览器交互验证覆盖，未单独新增 JSDOM 渲染回归。
+- 属性用例：`plugins/plugins/omnimux/src/catalog/effective-image.test.js`
+- 撤回后失败：在提交 `39a1091ab`（修复前）上，`projectChannelGroups` 与 `guardSubmit` 会对缺失 `groups` / `version: 'invalid'` / 版本漂移及多组 `allowedGroups` 回退到宽泛模型契约放行 `aspectRatio: 'auto'`，像素 `output.sizes` 会误合成 `resolution: '1K'`（独立审查 `REQUEST_CHANGES` 复现）。
+- 恢复后通过：应用提交 `61cee485d` 后，实跑 `node --test plugins/plugins/omnimux/src/catalog/effective-image.test.js`（5/5 PASS）及 `omnimux` 全量测试均退出码 0。
+- 边界备注：`effectiveImageVersion` 全链路透传的边界由代码审阅覆盖，未在本 PR 扩展。
+
+### 工作流隐式 `image_to_image` 切线路自愈与提交前窄化
+
+- 输入范围：省略 `params.operation` 但存在活跃 `slotBindings` 的 `gpt-image-2.6` 图像节点从 `default` 切到 `gpt-image-2.6-eco`，以及 `effectiveImageVersion: 'invalid'`、多组 `allowedGroups` 与 `text_to_image` 专属分组的 `resolveExecutorSubmission` 提交。
+- 性质：`switchLinePlan` 须按隐式 `image_to_image` 自愈 `auto` -> `1:1` 与 `4K` -> `2K`；畸形版本或多组冲突须 fail-closed 拦截；`resolveExecutorSubmission` 须先窄化目录再推导操作。
+- 属性用例：`plugins/plugins/omnimux-workflow/src/shared/validation/effectiveImage.test.mjs`
+- 撤回后失败：在提交 `39a1091ab`（修复前）上，`switchLinePlan` 回退 `effectiveOps[0]` 漏掉隐式图生图自愈，且 `resolveEffectiveImageGroup` 对 `invalid` 版本与多组冲突返回 `null` 放行宽泛契约（独立审查 `REQUEST_CHANGES` 复现）。
+- 恢复后通过：应用提交 `61cee485d` 后，实跑 `node --import ./test-setup.mjs --test src/shared/validation/effectiveImage.test.mjs`（7/7 PASS）及 `omnimux-workflow` 全量测试（4680/4680 PASS），均退出码 0。
+- 边界备注：`ConfigPanel` 隐式操作参数自愈 `useEffect` 的边界由代码审阅与真实浏览器交互验证覆盖，未单独新增 JSDOM 渲染回归。
