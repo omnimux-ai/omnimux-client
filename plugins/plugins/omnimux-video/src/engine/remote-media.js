@@ -11,6 +11,7 @@ import {
   REDIRECT_STATUSES,
   createPinnedLookup,
   isPrivateHostname,
+  isReviewedSocialMediaCdnHost,
   normalizeHostname,
   resolvePublicHost,
 } from '../../lib/host-kit.js'
@@ -26,20 +27,20 @@ const REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS = new Set([
   'media.aftermark.workers.dev',
 ])
 
-function isReviewedOfficialVideoMediaHost(hostname) {
+function isReviewedVideoMediaProxyHost(hostname) {
   if (typeof hostname !== 'string') return false
   const raw = hostname.toLowerCase()
   if (!raw || /[\s[\]%]/.test(raw) || raw.startsWith('.') || raw.includes('..') || /\.{2,}$/.test(raw)) return false
   const clean = normalizeHostname(raw)
   if (!clean || isIP(clean) !== 0 || isPrivateHostname(clean, { allowPublicIpv6Literal: true })) return false
-  return REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS.has(clean) || clean.endsWith('.omnimux.ai')
+  return REVIEWED_OFFICIAL_VIDEO_MEDIA_HOSTS.has(clean) || isReviewedSocialMediaCdnHost(clean)
 }
 
 export async function assertSafeRemoteMediaUrl(rawUrl, lookup = dnsLookup) {
   try {
     return await resolvePublicHost(rawUrl, {
       lookup,
-      allowSyntheticProxy: isReviewedOfficialVideoMediaHost,
+      allowSyntheticProxy: isReviewedVideoMediaProxyHost,
     })
   } catch (err) {
     if (err?.code === 'disallowed-protocol') {
