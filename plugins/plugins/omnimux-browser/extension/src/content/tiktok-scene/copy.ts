@@ -41,7 +41,7 @@ const ZH: TiktokCopy = {
   menu: {
     video: '下载视频',
     audio: '下载音频',
-    save: '收藏到灵感库',
+    save: '收藏到灵感采集',
   },
   failed: (outcome) => {
     if (outcome.code === 'unreachable') return '未连接 OmniMux 桌面端，请先启动后再试'
@@ -56,7 +56,7 @@ const EN: TiktokCopy = {
   menu: {
     video: 'Download video',
     audio: 'Download audio',
-    save: 'Save to library',
+    save: 'Save to Inspiration Capture',
   },
   failed: (outcome) => {
     if (outcome.code === 'unreachable') return 'OmniMux is not running. Start it and retry.'

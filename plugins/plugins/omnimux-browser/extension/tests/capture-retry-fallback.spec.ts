@@ -35,8 +35,8 @@ describe('回退原因 toast（#3505）', () => {
     for (const reason of reasons) {
       const zh = saveFallbackToast(reason, 'zh')
       const en = saveFallbackToast(reason, 'en')
-      assert.match(zh, /^已保存到灵感库（.+已转云端解析）$/)
-      assert.match(en, /^Saved to Inspiration Library \(.+parsed in the cloud\)$/)
+      assert.match(zh, /^已保存到灵感采集（.+已转云端解析）$/)
+      assert.match(en, /^Saved to Inspiration Capture \(.+parsed in the cloud\)$/)
     }
     assert.match(saveFallbackToast('capture-unavailable', 'zh'), /内容脚本未就绪/)
     assert.match(saveFallbackToast('capture-empty', 'zh'), /未提取到作品/)
@@ -46,8 +46,8 @@ describe('回退原因 toast（#3505）', () => {
 
   it('未知原因有默认文案，且不等于成功文案', () => {
     const unknown = saveFallbackToast('something-else', 'zh')
-    assert.equal(unknown, '已保存到灵感库（内页采集失败，已转云端解析）')
-    assert.notEqual(unknown, '已保存到灵感库')
+    assert.equal(unknown, '已保存到灵感采集（内页采集失败，已转云端解析）')
+    assert.notEqual(unknown, '已保存到灵感采集')
   })
 })
 

@@ -98,9 +98,9 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
   })
 
   describe('按钮文案 zh/en', () => {
-    it('灵感库 idle 保持原动作文案', () => {
-      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'idle', locale: 'zh' }), '保存到灵感库')
-      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'idle', locale: 'en' }), 'Save to Inspiration Library')
+    it('灵感采集 idle 保持原动作文案', () => {
+      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'idle', locale: 'zh' }), '保存到灵感采集')
+      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'idle', locale: 'en' }), 'Save to Inspiration Capture')
     })
 
     it('账号主页 idle 写明去向', () => {
@@ -118,11 +118,11 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
       assert.equal(saveButtonLabel({ target: 'account', status: 'saved', locale: 'en' }), 'Added to monitor')
     })
 
-    it('灵感库成功态维持作品语义', () => {
-      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'zh' }), '已保存到灵感库')
+    it('灵感采集成功态维持作品语义', () => {
+      assert.equal(saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'zh' }), '已保存到灵感采集')
       assert.equal(
         saveButtonLabel({ target: 'inspiration', status: 'saved', locale: 'en' }),
-        'Saved to Inspiration Library',
+        'Saved to Inspiration Capture',
       )
     })
 
@@ -134,8 +134,8 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
       // 失败态必须回到可重试的动作文案。
       assert.equal(accountZhFailed, '保存账号到监控')
       assert.equal(accountEnFailed, 'Save account to monitor')
-      assert.equal(inspirationZhFailed, '保存到灵感库')
-      assert.equal(inspirationEnFailed, 'Save to Inspiration Library')
+      assert.equal(inspirationZhFailed, '保存到灵感采集')
+      assert.equal(inspirationEnFailed, 'Save to Inspiration Capture')
       assert.ok(!accountZhFailed.includes('✓'))
       assert.ok(!accountEnFailed.includes('✓'))
       assert.ok(!inspirationZhFailed.includes('✓'))
@@ -191,9 +191,9 @@ describe('保存目标分流：host 分类 → 账号监控 / 灵感库 (#3454)'
       )
     })
 
-    it('灵感库沿用现有成功文案', () => {
-      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'zh'), '已保存到灵感库')
-      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'en'), 'Saved to Inspiration Library')
+    it('灵感采集沿用现有成功文案', () => {
+      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'zh'), '已保存到灵感采集')
+      assert.equal(saveSuccessToast({ target: 'inspiration' }, 'en'), 'Saved to Inspiration Capture')
     })
 
     it('431 与普通失败各有明确文案', () => {
@@ -332,8 +332,8 @@ describe('后台 / 面板调用路径文本契约 (#3454)', () => {
     assert.ok(appCode.includes('saveSuccessToast('))
     assert.ok(appCode.includes('saveFailureToast('))
     // 文案已抽到可测模块，JSX 里不再内联成功文案。
-    assert.ok(!appCode.includes("locale === 'en' ? 'Saved to Inspiration Library'"))
-    assert.ok(copyCode.includes('Saved to Inspiration Library'))
+    assert.ok(!appCode.includes("locale === 'en' ? 'Saved to Inspiration Capture'"))
+    assert.ok(copyCode.includes('Saved to Inspiration Capture'))
   })
 
   it('面板成功/失败反馈按后台返回的 target 区分，而不是按分类猜测', () => {

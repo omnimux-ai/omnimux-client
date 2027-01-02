@@ -52,7 +52,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
       { name: 'add-file', description: '文件和文件夹 / Files and folders' },
       { name: 'add-from-library', description: '从资产库选择 / Add from library' },
       { name: 'add-from-product', description: '从商品库选择 / Choose from product library' },
-      { name: 'add-from-inspiration', description: '从灵感库选择 / Choose from inspiration library' },
+      { name: 'add-from-inspiration', description: '从灵感采集选择 / Choose from Inspiration Capture' },
       { name: 'compact', description: '压缩较早的历史对话上下文' },
       { name: 'feedback', description: '记录本轮会话评价或问题' },
       { name: 'permission', description: '切换运行权限预设 (沙箱/免审批)' },
@@ -67,7 +67,7 @@ describe('e2e: 会话输入框原生回形针隐藏与加号菜单四项收敛',
     assert.equal(result.length, 4, '最终菜单条目必须严格为 4 项')
     assert.deepEqual(
       result.map((r) => r.name),
-      ['文件和文件夹', '从资产库选择', '从商品库选择', '从灵感库选择']
+      ['文件和文件夹', '从资产库选择', '从商品库选择', '从灵感采集选择']
     )
     assert.deepEqual(
       result.map((r) => r.rawName),

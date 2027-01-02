@@ -135,7 +135,7 @@ test('resolveCommandDisplayName localizes command names on the left', () => {
   assert.equal(resolveCommandDisplayName('add-file', zhLocale), '文件和文件夹')
   assert.equal(resolveCommandDisplayName('add-from-library', zhLocale), '从资产库选择')
   assert.equal(resolveCommandDisplayName('add-from-product', zhLocale), '从商品库选择')
-  assert.equal(resolveCommandDisplayName('add-from-inspiration', zhLocale), '从灵感库选择')
+  assert.equal(resolveCommandDisplayName('add-from-inspiration', zhLocale), '从灵感采集选择')
   assert.equal(resolveCommandDisplayName('compact', zhLocale), '压缩历史')
   assert.equal(resolveCommandDisplayName('feedback', zhLocale), '会话反馈')
   assert.equal(resolveCommandDisplayName('permission', zhLocale), '权限预设')
@@ -1106,7 +1106,7 @@ test('syncMenuIcons handles English command names seamlessly', () => {
     <div class="menu">
       <button role="option"><span class="iRJKyq_itemName">Choose from asset library</span></button>
       <button role="option"><span class="iRJKyq_itemName">Choose from product library</span></button>
-      <button role="option"><span class="iRJKyq_itemName">Choose from inspiration library</span></button>
+      <button role="option"><span class="iRJKyq_itemName">Choose from Inspiration Capture</span></button>
       <button role="option"><span class="iRJKyq_itemName">Upload media or files</span></button>
     </div>
   `)

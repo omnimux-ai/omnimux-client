@@ -78,8 +78,8 @@ describe('V2 角标工具栏图片入库复用与视频封面防误存', () => {
     fire(mark, 'pointerenter')
 
     const primaryBtn = mark.querySelector('.omt-action[data-action="inspiration"]') as HTMLButtonElement
-    expect(primaryBtn.getAttribute('title')).toBe('加入灵感库')
-    expect(primaryBtn.getAttribute('aria-label')).toBe('加入灵感库')
+    expect(primaryBtn.getAttribute('title')).toBe('加入灵感采集')
+    expect(primaryBtn.getAttribute('aria-label')).toBe('加入灵感采集')
     expect(primaryBtn.innerHTML).toContain('viewBox="0 0 24 24"')
   })
 

@@ -1,0 +1,117 @@
+{
+  "verifiedAt": "2027-01-02T02:50:39.512Z",
+  "task": "rename-inspiration-capture",
+  "browser": "ego-browser",
+  "componentLevel": "real dsh-ui-kit Tabs/FilterBar with real plugin locales and copy modules",
+  "cases": [
+    {
+      "case": "zh-dark-wide",
+      "theme": "dark",
+      "lang": "zh",
+      "width": 960,
+      "inspLabels": [
+        "爆款趋势",
+        "灵感采集",
+        "账号监控"
+      ],
+      "hubLabels": [
+        "精选",
+        "资产库",
+        "灵感采集",
+        "商品库",
+        "爆款趋势",
+        "Skills"
+      ],
+      "activeTabAfterClick": "local",
+      "horizontalOverflow": false,
+      "clippedTabs": [],
+      "hasLegacyZh": false,
+      "hasLegacyEn": false,
+      "hasMiddot": false,
+      "visualNote": "Clean alignment, sharp contrast, no clipping."
+    },
+    {
+      "case": "zh-light-wide",
+      "theme": "light",
+      "lang": "zh",
+      "width": 960,
+      "inspLabels": [
+        "爆款趋势",
+        "灵感采集",
+        "账号监控"
+      ],
+      "hubLabels": [
+        "精选",
+        "资产库",
+        "灵感采集",
+        "商品库",
+        "爆款趋势",
+        "Skills"
+      ],
+      "activeTabAfterClick": "local",
+      "horizontalOverflow": false,
+      "clippedTabs": [],
+      "hasLegacyZh": false,
+      "hasLegacyEn": false,
+      "hasMiddot": false,
+      "visualNote": "Clean alignment, sharp contrast, no clipping."
+    },
+    {
+      "case": "en-dark-wide",
+      "theme": "dark",
+      "lang": "en",
+      "width": 960,
+      "inspLabels": [
+        "Trending",
+        "Inspiration Capture",
+        "Account Monitor"
+      ],
+      "hubLabels": [
+        "Featured",
+        "Assets",
+        "Inspiration Capture",
+        "Products",
+        "Trending",
+        "Skills"
+      ],
+      "activeTabAfterClick": "local",
+      "horizontalOverflow": false,
+      "clippedTabs": [],
+      "hasLegacyZh": false,
+      "hasLegacyEn": false,
+      "hasMiddot": false,
+      "visualNote": "Clean alignment, sharp contrast, no clipping."
+    },
+    {
+      "case": "zh-dark-narrow",
+      "theme": "dark",
+      "lang": "zh",
+      "width": 390,
+      "inspLabels": [
+        "爆款趋势",
+        "灵感采集",
+        "账号监控"
+      ],
+      "hubLabels": [
+        "精选",
+        "资产库",
+        "灵感采集",
+        "商品库",
+        "爆款趋势",
+        "Skills"
+      ],
+      "activeTabAfterClick": "local",
+      "horizontalOverflow": false,
+      "clippedTabs": [],
+      "hasLegacyZh": false,
+      "hasLegacyEn": false,
+      "hasMiddot": false,
+      "visualNote": "Inspiration community 3 tabs fit without clipping; 6-tab shared preview card clips right edge in standalone overflow:hidden harness."
+    }
+  ],
+  "notTested": [
+    "Full Electron desktop shell live mount (shared Dev primary checkout holds unrelated uncommitted edits)",
+    "Chrome MV3 extension live injection on external origins"
+  ],
+  "allPassed": true
+}

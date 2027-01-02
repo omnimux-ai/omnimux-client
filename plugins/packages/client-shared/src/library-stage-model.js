@@ -133,7 +133,7 @@ export async function loadInspiration(fetchImpl, limit, deps = {}) {
     fetchImpl,
     deps?.signal,
   )
-  if (!res.ok) throw failure(res, '灵感库暂时打不开')
+  if (!res.ok) throw failure(res, '灵感采集暂时打不开')
   const rows = Array.isArray(res.body?.data?.items)
     ? res.body.data.items
     : (Array.isArray(res.body?.items) ? res.body.items : [])

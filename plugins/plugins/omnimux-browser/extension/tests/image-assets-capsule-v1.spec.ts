@@ -182,7 +182,7 @@ describe('capsule primary slot: video unchanged', () => {
     const capsule = MediaCapsule.create(hoverCopy('zh'))
     capsule.render(VIDEO)
     const primary = primaryButton(capsule)
-    expect(primary.getAttribute('aria-label')).toBe('加入灵感库')
+    expect(primary.getAttribute('aria-label')).toBe('加入灵感采集')
     expect(iconName(primary)).toBe('bulb')
   })
 
@@ -585,7 +585,7 @@ describe('overlay image action', () => {
     expect(sendMessage).toHaveBeenCalledWith(expect.objectContaining({
       type: 'DSH_MEDIA_TO_INSPIRATION',
     }))
-    expect(primary().getAttribute('aria-label')).toBe('加入灵感库')
+    expect(primary().getAttribute('aria-label')).toBe('加入灵感采集')
   })
 
   it('keeps the download action on the download channel for images', async () => {

@@ -26,7 +26,7 @@ describe('hub apply composition', () => {
       { name: 'add-file', description: '文件和文件夹 / Files and folders' },
       { name: 'add-from-library', description: '从资产库选择 / Choose from asset library' },
       { name: 'add-from-product', description: '从商品库选择 / Choose from product library' },
-      { name: 'add-from-inspiration', description: '从灵感库选择 / Choose from inspiration library' },
+      { name: 'add-from-inspiration', description: '从灵感采集选择 / Choose from Inspiration Capture' },
     ])
     for (const definition of definitions) {
       assert.equal(Object.hasOwn(definition, 'input'), false)

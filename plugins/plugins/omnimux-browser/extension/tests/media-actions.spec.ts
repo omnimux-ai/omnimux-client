@@ -63,7 +63,7 @@ describe('add to inspiration library', () => {
 
     expect(outcome.ok).toBe(true)
     expect(outcome.status).toBe('saved')
-    expect(outcome.message).toBe('已加入灵感库')
+    expect(outcome.message).toBe('已加入灵感采集')
     expect(postToBackground).toHaveBeenCalledWith({
       type: RUNTIME_MESSAGE.mediaToInspiration,
       payload: PAYLOAD,

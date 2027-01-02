@@ -155,7 +155,7 @@ export const MediaSnifferBar = memo(function MediaSnifferBar({
               onClick={() => onSaveToInspiration?.(previewItem)}
             >
               <SaveIcon size={13} />
-              <span>{locale === 'en' ? 'Save' : '保存到灵感库'}</span>
+              <span>{locale === 'en' ? 'Save' : '保存到灵感采集'}</span>
             </button>
           </div>
         </div>

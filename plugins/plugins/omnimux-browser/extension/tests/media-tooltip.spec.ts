@@ -225,9 +225,9 @@ describe('overlay structure', () => {
     const tooltip = MediaTooltip.create(() => 120)
     shadow.appendChild(tooltip.element)
 
-    tooltip.show('已加入灵感库', anchor(400, 400), VIEWPORT)
+    tooltip.show('已加入灵感采集', anchor(400, 400), VIEWPORT)
     expect(tooltip.visible).toBe(true)
-    expect(tooltip.element.querySelector('.white-tooltip-text')?.textContent).toBe('已加入灵感库')
+    expect(tooltip.element.querySelector('.white-tooltip-text')?.textContent).toBe('已加入灵感采集')
 
     tooltip.hide()
     expect(tooltip.visible).toBe(false)

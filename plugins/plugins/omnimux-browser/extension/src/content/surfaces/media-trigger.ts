@@ -661,7 +661,7 @@ export function initMediaTrigger(
 
 /** The label each action carries, in the panel's language. */
 const ACTION_LABEL: Readonly<Record<'inspiration' | 'download' | 'attach', string>> = {
-  inspiration: '加入灵感库',
+  inspiration: '加入灵感采集',
   download: '下载',
   attach: '加入对话',
 }

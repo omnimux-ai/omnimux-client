@@ -22,7 +22,7 @@ test('AC-1 加号菜单仅四项且中文文案对齐图 2', () => {
   assert.match(i18nSource, /name: '文件和文件夹'/);
   assert.match(i18nSource, /name: '从资产库选择'/);
   assert.match(i18nSource, /name: '从商品库选择'/);
-  assert.match(i18nSource, /name: '从灵感库选择'/);
+  assert.match(i18nSource, /name: '从灵感采集选择'/);
   assert.match(i18nSource, /'add-from-product'/);
   assert.match(i18nSource, /'add-from-inspiration'/);
 });

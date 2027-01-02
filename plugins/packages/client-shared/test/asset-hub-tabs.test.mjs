@@ -25,7 +25,7 @@ describe('Shared Tabs Catalog (共享契约层单一真源) 规格与规范测�
     const tabMap = Object.fromEntries(SHARED_PRIMARY_TABS.map((t) => [t.id, t]))
     assert.deepEqual(tabMap.featured, { id: 'featured', nameZh: '精选', nameEn: 'Featured', iconName: 'book-open' })
     assert.deepEqual(tabMap.assets, { id: 'assets', nameZh: '资产库', nameEn: 'Assets', iconName: 'folder' })
-    assert.deepEqual(tabMap.inspiration, { id: 'inspiration', nameZh: '灵感库', nameEn: 'Inspiration', iconName: 'lightbulb' })
+    assert.deepEqual(tabMap.inspiration, { id: 'inspiration', nameZh: '灵感采集', nameEn: 'Inspiration Capture', iconName: 'lightbulb' })
     assert.deepEqual(tabMap.products, { id: 'products', nameZh: '商品库', nameEn: 'Products', iconName: 'shopping-bag' })
     assert.deepEqual(tabMap.trending, { id: 'trending', nameZh: '爆款趋势', nameEn: 'Trending', iconName: 'trending-up' })
     assert.deepEqual(tabMap.skills, { id: 'skills', nameZh: 'Skills', nameEn: 'Skills', iconName: 'zap' })

@@ -317,7 +317,7 @@ describe('B. pure-white tooltip placement and top-edge flip', () => {
   it('applies the flip to the real node, not only to the geometry helper', () => {
     const tooltip = MediaTooltip.create(() => TOOLTIP_BOX.width)
     const anchor = rect(600, 2, 30, 30)
-    tooltip.show('加入灵感库', anchor, VIEWPORT)
+    tooltip.show('加入灵感采集', anchor, VIEWPORT)
 
     expect(tooltip.element.getAttribute('data-side')).toBe('below')
     expect(Number.parseFloat(tooltip.element.style.top)).toBeGreaterThanOrEqual(anchor.bottom)
